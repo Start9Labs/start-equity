@@ -5,6 +5,10 @@
 | `server/` | Express backend (TypeScript, Node 24). Serves the API under `/_api/*` and the built frontend everywhere else. |
 | `web/`    | Angular + Taiga UI frontend.                                                                                  |
 
+## Theme
+
+Light and dark, from one token sheet: `web/src/theme.scss` overrides the `--tui-*` tokens under `:root, [tuiTheme='light']` and `[tuiTheme='dark']`. Taiga's `TUI_DARK_MODE` signal picks the theme — it follows the OS preference until `set()` pins a choice in localStorage, and `reset()` follows the OS again.
+
 ## Request flow
 
 ```

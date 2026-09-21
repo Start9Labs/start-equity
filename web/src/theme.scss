@@ -1,0 +1,150 @@
+:root,
+[tuiTheme='light'] {
+  color-scheme: light;
+
+  --tui-background-base-alt: rgba(250, 250, 250, 1);
+  --tui-background-accent-1: rgba(53, 96, 240, 1);
+  --tui-background-accent-1-hover: rgba(50, 92, 227, 1);
+  --tui-background-accent-1-pressed: rgba(50, 92, 227, 1);
+  --tui-background-accent-2: rgba(180, 59, 201, 1);
+  --tui-background-accent-2-hover: rgba(166, 0, 191, 1);
+  --tui-background-accent-2-pressed: rgba(166, 0, 191, 1);
+
+  --tui-status-negative: rgba(236, 46, 52, 1);
+  --tui-status-negative-pale: color-mix(
+    in hsl,
+    var(--tui-status-negative) 12%,
+    transparent
+  );
+  --tui-status-negative-pale-hover: color-mix(
+    in hsl,
+    var(--tui-status-negative) 24%,
+    transparent
+  );
+  --tui-status-positive: rgba(0, 151, 0, 1);
+  --tui-status-positive-pale: color-mix(
+    in hsl,
+    var(--tui-status-positive) 12%,
+    transparent
+  );
+  --tui-status-positive-pale-hover: color-mix(
+    in hsl,
+    var(--tui-status-positive) 24%,
+    transparent
+  );
+  --tui-status-warning: rgba(255, 179, 0, 1);
+  --tui-status-warning-pale: color-mix(
+    in hsl,
+    var(--tui-status-warning) 12%,
+    transparent
+  );
+  --tui-status-warning-pale-hover: color-mix(
+    in hsl,
+    var(--tui-status-warning) 24%,
+    transparent
+  );
+  --tui-status-info: rgba(53, 96, 240, 1);
+  --tui-status-info-pale: color-mix(
+    in hsl,
+    var(--tui-status-info) 12%,
+    transparent
+  );
+  --tui-status-info-pale-hover: color-mix(
+    in hsl,
+    var(--tui-status-info) 24%,
+    transparent
+  );
+
+  --tui-text-primary: rgba(11, 12, 16, 1);
+  --tui-text-secondary: rgba(11, 12, 16, 0.65);
+  --tui-text-tertiary: rgba(11, 12, 16, 0.4);
+  --tui-text-action: rgba(53, 96, 240, 1);
+  --tui-text-action-hover: rgba(50, 92, 227, 1);
+  --tui-text-positive: rgba(0, 151, 0, 1);
+  --tui-text-positive-hover: rgba(0, 151, 0, 1);
+  --tui-text-negative: rgba(236, 46, 52, 1);
+  --tui-text-negative-hover: rgba(236, 46, 52, 1);
+}
+
+[tuiTheme='dark'] {
+  color-scheme: dark;
+
+  --tui-background-base: rgba(23, 23, 23, 1);
+  --tui-background-base-alt: rgba(25, 25, 26, 1);
+  --tui-background-neutral-1: rgba(255, 255, 255, 0.06);
+  --tui-background-neutral-1-hover: rgba(255, 255, 255, 0.12);
+  --tui-background-neutral-1-pressed: rgba(255, 255, 255, 0.18);
+  --tui-background-neutral-2: rgba(255, 255, 255, 0.16);
+  --tui-background-neutral-2-hover: rgba(255, 255, 255, 0.2);
+  --tui-background-neutral-2-pressed: rgba(255, 255, 255, 0.24);
+
+  --tui-background-accent-1: rgba(53, 96, 240, 1);
+  --tui-background-accent-1-hover: rgba(50, 92, 227, 1);
+  --tui-background-accent-1-pressed: rgba(50, 92, 227, 1);
+  --tui-background-accent-2: rgba(180, 59, 201, 1);
+  --tui-background-accent-2-hover: rgba(166, 0, 191, 1);
+  --tui-background-accent-2-pressed: rgba(166, 0, 191, 1);
+
+  --tui-background-elevation-1: rgba(35, 36, 42, 1);
+  --tui-background-elevation-2: rgba(44, 45, 51, 1);
+  --tui-background-elevation-3: rgba(52, 53, 59, 1);
+
+  --tui-border-normal: rgba(255, 255, 255, 0.14);
+  --tui-border-hover: rgba(255, 255, 255, 0.4);
+
+  --tui-status-negative: rgba(236, 46, 52, 1);
+  --tui-status-negative-pale: color-mix(
+    in hsl,
+    var(--tui-status-negative) 12%,
+    transparent
+  );
+  --tui-status-negative-pale-hover: color-mix(
+    in hsl,
+    var(--tui-status-negative) 24%,
+    transparent
+  );
+  --tui-status-positive: rgba(0, 151, 0, 1);
+  --tui-status-positive-pale: color-mix(
+    in hsl,
+    var(--tui-status-positive) 12%,
+    transparent
+  );
+  --tui-status-positive-pale-hover: color-mix(
+    in hsl,
+    var(--tui-status-positive) 24%,
+    transparent
+  );
+  --tui-status-warning: rgba(255, 179, 0, 1);
+  --tui-status-warning-pale: color-mix(
+    in hsl,
+    var(--tui-status-warning) 12%,
+    transparent
+  );
+  --tui-status-warning-pale-hover: color-mix(
+    in hsl,
+    var(--tui-status-warning) 24%,
+    transparent
+  );
+  --tui-status-info: rgba(53, 96, 240, 1);
+  --tui-status-info-pale: color-mix(
+    in hsl,
+    var(--tui-status-info) 12%,
+    transparent
+  );
+  --tui-status-info-pale-hover: color-mix(
+    in hsl,
+    var(--tui-status-info) 24%,
+    transparent
+  );
+  --tui-status-neutral: rgba(137, 137, 137, 1);
+
+  --tui-text-primary: rgba(255, 255, 255, 1);
+  --tui-text-secondary: rgba(255, 255, 255, 0.7);
+  --tui-text-tertiary: rgba(255, 255, 255, 0.5);
+  --tui-text-action: rgba(53, 96, 240, 1);
+  --tui-text-action-hover: rgba(50, 92, 227, 1);
+  --tui-text-positive: rgba(0, 151, 0, 1);
+  --tui-text-positive-hover: rgba(0, 151, 0, 1);
+  --tui-text-negative: rgba(236, 46, 52, 1);
+  --tui-text-negative-hover: rgba(236, 46, 52, 1);
+}

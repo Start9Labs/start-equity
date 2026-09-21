@@ -32,6 +32,7 @@
             ],
             "styles": [
               "node_modules/@taiga-ui/styles/taiga-ui-theme.less",
+              "src/theme.scss",
               "src/styles.scss"
             ]
           },
