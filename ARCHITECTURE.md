@@ -4,7 +4,7 @@
 | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | `engine/` | The domain, as a pure TypeScript package: OCF types, the ledger fold, vesting, a synthetic reference company. No Angular, no Node APIs, no I/O. |
 | `server/` | Express backend (TypeScript, Node 24). Serves the API under `/_api/*` and the built frontend everywhere else.                                   |
-| `web/`    | Angular + Taiga UI frontend.                                                                                                                    |
+| `web/`    | Angular + Taiga UI frontend. Loads the OCF package through `ApiService` and computes every view with the engine in the browser.                 |
 
 `server/` and `web/` both take `engine/` as a `file:../engine` dependency, so one implementation of the cap table math runs in the browser and on the server.
 
@@ -17,6 +17,10 @@ Nothing stores a balance. `snapshot(package, asOf)` folds every transaction date
 Vesting evaluates OCF `VestingTerms` — the condition graph of start, absolute, relative and event triggers — or an issuance's explicit `vestings`, into a dated schedule that sums to the security's quantity under its allocation type, and `vestedAsOf` reads it at a date. A cancellation or repurchase stops the clock on that security. Every quantity, price and ratio is a `decimal.js` value; OCF `Numeric` strings go in and come out.
 
 `src/fixture/reference-company.ts` is Example Robotics, Inc.: an invented company whose history covers SAFEs at two caps converting at a priced round into per-cap preferred classes, founders' stock and an option grant on a cliff schedule, an RSA on bespoke tranches, a secondary sale, and two departures. It is the engine's test matrix, validated against the vendored schemas, and the frontend's demo data.
+
+## The frontend
+
+`ApiService` is abstract; `MockApiService` answers with the reference company and is what runs today (`tuiProvide(ApiService, MockApiService)` in `app.config.ts`). `CapTableService` holds the loaded package, the as-of date (the `asOf` query parameter, preserved across navigation), and `snapshot` as a `computed` over both — every page reads that one signal. Routes: `/cap-table` (holdings by stakeholder, classes, plans), `/stakeholders` and `/stakeholders/:id`, `/securities` and `/securities/:id` (history and vesting schedule). Tables self-label their cells for the mobile layout.
 
 ## Theme
 

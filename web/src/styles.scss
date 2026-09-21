@@ -8,3 +8,64 @@ body {
   background: var(--tui-background-base);
   color: var(--tui-text-primary);
 }
+
+.g-table {
+  inline-size: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+
+  th,
+  td {
+    block-size: var(--tui-height-m);
+    padding: 0 1rem;
+    text-align: start;
+    background: transparent;
+    border: 0;
+    border-block-end: 1px solid var(--tui-border-normal);
+  }
+
+  tbody tr:last-child td,
+  tfoot tr:last-child td {
+    border-block-end: 0;
+  }
+
+  tfoot td {
+    font-weight: bold;
+  }
+}
+
+.g-num {
+  text-align: end !important;
+  font-variant-numeric: tabular-nums;
+}
+
+tui-root._mobile .g-table {
+  thead {
+    display: none;
+  }
+
+  tr {
+    display: block;
+    padding-block: 0.5rem;
+    border-block-end: 1px solid var(--tui-border-normal);
+  }
+
+  td {
+    display: flex;
+    gap: 1rem;
+    justify-content: space-between;
+    block-size: auto;
+    padding-block: 0.25rem;
+    border: 0;
+  }
+
+  td[data-label]::before {
+    content: attr(data-label);
+    color: var(--tui-text-secondary);
+    text-align: start;
+  }
+
+  td._empty {
+    display: none;
+  }
+}
