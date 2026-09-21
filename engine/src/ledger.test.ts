@@ -135,6 +135,39 @@ describe('snapshot', () => {
     )
   })
 
+  test('a split rescales tranches and accelerations recorded before it', () => {
+    const s = snapshot(
+      company(
+        stock('s1', '2024-01-01', '100', {
+          vestings: [
+            { date: '2024-06-01', amount: '50' },
+            { date: '2025-06-01', amount: '50' },
+          ],
+        }),
+        {
+          id: 'va',
+          object_type: 'TX_VESTING_ACCELERATION',
+          security_id: 's1',
+          date: '2024-02-01',
+          quantity: '10',
+          reason_text: 'test',
+        },
+        {
+          id: 'split',
+          object_type: 'TX_STOCK_CLASS_SPLIT',
+          stock_class_id: 'common',
+          date: '2024-03-01',
+          split_ratio: { numerator: '3', denominator: '1' },
+        },
+      ),
+      '2024-12-31',
+    )
+    const sec = s.securities.get('s1')!
+    assert.equal(n(sec.outstanding), 300)
+    assert.equal(n(sec.vested), 30 + 150)
+    assert.equal(n(sec.unvested), 120)
+  })
+
   test('a retracted security never counts', () => {
     const s = snapshot(
       company(stock('s1', '2024-01-01', '100'), {

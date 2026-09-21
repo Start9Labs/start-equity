@@ -1,5 +1,5 @@
 import { earliest } from './dates.ts'
-import { dec, Decimal, sum, ZERO } from './decimal.ts'
+import { dec, Decimal, numeric, sum, ZERO } from './decimal.ts'
 import type {
   IsoDate,
   Numeric,
@@ -46,6 +46,8 @@ export interface Security {
   cancelled: Decimal
   repurchased: Decimal
   exercised: Decimal
+  /** Splits applied since issuance; amounts recorded before one are scaled by it. */
+  splits: { date: IsoDate; ratio: Decimal }[]
   /** The whole schedule; `vested` is what counts as of the snapshot date. */
   schedule: Tranche[]
   vested: Decimal
@@ -289,6 +291,7 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
       cancelled: ZERO,
       repurchased: ZERO,
       exercised: ZERO,
+      splits: [],
       schedule: [],
       vested: ZERO,
       unvested: ZERO,
@@ -489,6 +492,7 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
           ] as const) {
             sec[key] = sec[key].mul(ratio)
           }
+          sec.splits.push({ date: tx.date, ratio })
         }
         for (const [id, plan] of plans) {
           if (plan.stock_class_ids?.includes(tx.stock_class_id)) {
@@ -529,14 +533,31 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
     if (termsId && !terms.has(termsId)) {
       throw new EngineError(`${issuance.id}: no vesting terms ${termsId}`)
     }
+    const scaleAfter = (date: IsoDate) =>
+      sec.splits
+        .filter(split => split.date > date)
+        .reduce((factor, split) => factor.mul(split.ratio), dec(1))
     sec.schedule = vestingSchedule({
       quantity: sec.quantity,
       issuanceDate: sec.date,
       terms: termsId ? terms.get(termsId) : undefined,
-      vestings: 'vestings' in issuance ? issuance.vestings : undefined,
-      transactions: sec.transactions.filter((tx): tx is VestingTransaction =>
-        isVestingTransaction(tx),
-      ),
+      vestings:
+        'vestings' in issuance
+          ? issuance.vestings?.map(v => ({
+              ...v,
+              amount: numeric(dec(v.amount).mul(scaleAfter(sec.date))),
+            }))
+          : undefined,
+      transactions: sec.transactions
+        .filter((tx): tx is VestingTransaction => isVestingTransaction(tx))
+        .map(tx =>
+          tx.object_type === 'TX_VESTING_ACCELERATION'
+            ? {
+                ...tx,
+                quantity: numeric(dec(tx.quantity).mul(scaleAfter(tx.date))),
+              }
+            : tx,
+        ),
     })
     const vestedRaw = vestedAsOf(
       sec.schedule,
