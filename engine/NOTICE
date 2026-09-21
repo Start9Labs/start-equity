@@ -1,0 +1,7 @@
+Copyright © 2024 Open Cap Table Coalition. This software or document includes
+material copied from or derived from the Open Cap Format (OCF) schema files,
+https://github.com/Open-Cap-Table-Coalition/Open-Cap-Format-OCF/tree/v1.2.0/schema
+
+The schema files under schema/ocf/ are verbatim copies; src/ocf/generated.ts is
+derived from them. Both are used under the OCF Schema and Documentation License;
+the coalition's code components are under the Apache License 2.0.

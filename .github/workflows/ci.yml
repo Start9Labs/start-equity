@@ -16,13 +16,17 @@ jobs:
           cache: npm
           cache-dependency-path: |
             package-lock.json
+            engine/package-lock.json
             server/package-lock.json
             web/package-lock.json
       - run: npm ci --ignore-scripts
+      - run: npm ci --prefix engine
       - run: npm ci --prefix server
       - run: npm ci --prefix web
       - run: npm run check
       - run: npm test
+      - name: Generated OCF types are current
+        run: npm run generate --prefix engine && git diff --exit-code -- engine/src/ocf/generated.ts
 
   image:
     needs: check

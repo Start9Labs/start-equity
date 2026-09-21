@@ -20,12 +20,13 @@ How to work in this repo, for humans and AI agents alike. `ARCHITECTURE.md` says
 
 ```sh
 npm ci                   # root: prettier, husky, lint-staged
+npm ci --prefix engine
 npm ci --prefix server
 npm ci --prefix web
-npm run dev              # server on :3000 with --watch, ng serve on :4200 proxying /_api
+npm run dev              # engine under tsc --watch, server on :3000 with --watch, ng serve on :4200 proxying /_api
 ```
 
-`npm run check` runs Prettier and type-checks both projects; `npm test` runs the server's `node:test` suites. CI runs both on every push and pull request.
+`npm run check` runs Prettier, builds the engine and type-checks all three packages; `npm test` runs the engine's and the server's `node:test` suites. CI runs both on every push and pull request, and fails if `engine/src/ocf/generated.ts` is out of date.
 
 ## Branch, commit, PR
 
@@ -35,6 +36,9 @@ npm run dev              # server on :3000 with --watch, ng serve on :4200 proxy
 
 ## Operating rules
 
+- **Work in the order engine → frontend → server.** A capability exists in `engine/` first, with a test against the reference company; the frontend consumes it through the mock API; the server persists it last. Never model equity in a component or a route handler.
+- **The engine is framework-free.** No Angular, no Node APIs, no I/O, no floats: `engine/tsconfig.json` sets `lib` to ES2023 alone and `types` to none, and that is the rule, not an oversight.
+- **Never edit `engine/src/ocf/generated.ts`.** Change the vendored schema (`npm run vendor -- <tag>` in `engine/`) and run `npm run generate`; the file carries the coalition's notice and CI diffs it.
 - **Frontend: the `start9-frontend` skill is the standard, not neighbouring code.** Read it before writing a component, and verify every Taiga API against the docs.
 - **Prettier is enforced by the pre-commit hook.** Never `git commit --no-verify`; fix the formatting.
 - **Fixtures are synthetic.** Never commit a real cap table export, or any real person's or company's ownership data, under any path.

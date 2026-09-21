@@ -1,0 +1,197 @@
+import { addDays, addMonths } from './dates.ts'
+import { dec, Decimal, sum, ZERO } from './decimal.ts'
+import type {
+  AllocationType,
+  IsoDate,
+  Vesting,
+  VestingCondition,
+  VestingTerms,
+  VestingTransaction,
+} from './ocf/index.ts'
+import { EngineError } from './package.ts'
+
+export interface Tranche {
+  date: IsoDate
+  quantity: Decimal
+  conditionId?: string
+}
+
+export interface VestingInput {
+  quantity: Decimal
+  issuanceDate: IsoDate
+  terms?: VestingTerms
+  /** Explicit dates and amounts on the issuance; wins over `terms`. */
+  vestings?: Vesting[]
+  transactions?: VestingTransaction[]
+}
+
+/** Every tranche the security will ever vest, in date order, summing to its quantity. */
+export function vestingSchedule({
+  quantity,
+  issuanceDate,
+  terms,
+  vestings,
+  transactions = [],
+}: VestingInput): Tranche[] {
+  const scheduled = vestings
+    ? vestings.map(v => ({ date: v.date, quantity: dec(v.amount) }))
+    : terms
+      ? fromTerms(quantity, issuanceDate, terms, transactions)
+      : [{ date: issuanceDate, quantity }]
+
+  const accelerated = transactions
+    .filter(tx => tx.object_type === 'TX_VESTING_ACCELERATION')
+    .map(tx => ({ date: tx.date, quantity: dec(tx.quantity) }))
+
+  return capAt(quantity, sortByDate([...scheduled, ...accelerated]))
+}
+
+export const vestedAsOf = (schedule: Tranche[], asOf: IsoDate): Decimal =>
+  sum(schedule.filter(t => t.date <= asOf).map(t => t.quantity))
+
+function fromTerms(
+  quantity: Decimal,
+  issuanceDate: IsoDate,
+  terms: VestingTerms,
+  transactions: VestingTransaction[],
+): Tranche[] {
+  const conditions = new Map(terms.vesting_conditions.map(c => [c.id, c]))
+  const triggered = new Map<string, IsoDate>()
+  const occurrences: { date: IsoDate; condition: VestingCondition }[] = []
+
+  const dateOf = (id: string, seen: string[] = []): IsoDate | undefined => {
+    if (triggered.has(id)) return triggered.get(id)
+    if (seen.includes(id)) {
+      throw new EngineError(
+        `${terms.id}: vesting conditions form a cycle at ${id}`,
+      )
+    }
+    const condition = conditions.get(id)
+    if (!condition) {
+      throw new EngineError(`${terms.id}: no vesting condition ${id}`)
+    }
+    const dates = occurrenceDates(condition, [...seen, id])
+    const last = dates.at(-1)
+    if (last) triggered.set(id, last)
+    for (const date of dates) occurrences.push({ date, condition })
+    return last
+  }
+
+  const occurrenceDates = (
+    condition: VestingCondition,
+    seen: string[],
+  ): IsoDate[] => {
+    const { trigger } = condition
+    switch (trigger.type) {
+      case 'VESTING_START_DATE':
+        return [
+          transactions.find(
+            tx =>
+              tx.object_type === 'TX_VESTING_START' &&
+              tx.vesting_condition_id === condition.id,
+          )?.date ?? issuanceDate,
+        ]
+      case 'VESTING_SCHEDULE_ABSOLUTE':
+        return [trigger.date]
+      case 'VESTING_EVENT': {
+        const event = transactions.find(
+          tx =>
+            tx.object_type === 'TX_VESTING_EVENT' &&
+            tx.vesting_condition_id === condition.id,
+        )
+        return event ? [event.date] : []
+      }
+      case 'VESTING_SCHEDULE_RELATIVE': {
+        const base = dateOf(trigger.relative_to_condition_id, seen)
+        if (!base) return []
+        const { period } = trigger
+        return Array.from({ length: period.occurrences }, (_, i) =>
+          period.type === 'DAYS'
+            ? addDays(base, period.length * (i + 1))
+            : addMonths(base, period.length * (i + 1), period.day_of_month),
+        )
+      }
+    }
+  }
+
+  for (const condition of terms.vesting_conditions) dateOf(condition.id)
+
+  const exact = occurrences.map(({ date, condition }) => ({
+    date,
+    conditionId: condition.id,
+    quantity: exactAmount(quantity, condition),
+  }))
+  const remainders = exact.filter(t => t.quantity === undefined)
+  if (remainders.length) {
+    const rest = quantity.minus(
+      sum(exact.flatMap(t => (t.quantity === undefined ? [] : [t.quantity]))),
+    )
+    for (const t of remainders) t.quantity = rest.div(remainders.length)
+  }
+
+  return allocate(
+    terms.allocation_type,
+    sortByDate(exact.map(t => ({ ...t, quantity: t.quantity ?? ZERO }))).filter(
+      t => !t.quantity.isZero(),
+    ),
+  )
+}
+
+/** Undefined marks a `remainder` portion, filled in once the others are known. */
+function exactAmount(
+  quantity: Decimal,
+  condition: VestingCondition,
+): Decimal | undefined {
+  if (condition.quantity !== undefined) return dec(condition.quantity)
+  const portion = condition.portion
+  if (!portion) return ZERO
+  if (portion.remainder) return undefined
+  return quantity.mul(portion.numerator).div(portion.denominator)
+}
+
+function allocate(type: AllocationType, tranches: Tranche[]): Tranche[] {
+  if (type === 'FRACTIONAL' || tranches.length === 0) return tranches
+  if (type === 'CUMULATIVE_ROUNDING' || type === 'CUMULATIVE_ROUND_DOWN') {
+    const round = type === 'CUMULATIVE_ROUNDING' ? 'round' : 'floor'
+    let exact = ZERO
+    let allocated = ZERO
+    return tranches.map(t => {
+      exact = exact.plus(t.quantity)
+      const cumulative = exact.toDecimalPlaces(10)[round]()
+      const quantity = cumulative.minus(allocated)
+      allocated = cumulative
+      return { ...t, quantity }
+    })
+  }
+  const floors = tranches.map(t => ({ ...t, quantity: t.quantity.floor() }))
+  const leftover = sum(tranches.map(t => t.quantity))
+    .round()
+    .minus(sum(floors.map(t => t.quantity)))
+    .toNumber()
+  const front = type.startsWith('FRONT')
+  const single = type.endsWith('SINGLE_TRANCHE')
+  const order = front ? floors : [...floors].reverse()
+  if (single) {
+    order[0]!.quantity = order[0]!.quantity.plus(leftover)
+  } else {
+    for (let i = 0; i < leftover; i++) {
+      const t = order[i % order.length]!
+      t.quantity = t.quantity.plus(1)
+    }
+  }
+  return floors
+}
+
+/** Accelerations can push the running total past the grant; later tranches absorb the excess. */
+function capAt(quantity: Decimal, tranches: Tranche[]): Tranche[] {
+  let remaining = quantity
+  return tranches.flatMap(t => {
+    if (remaining.isZero()) return []
+    const q = Decimal.min(t.quantity, remaining)
+    remaining = remaining.minus(q)
+    return [{ ...t, quantity: q }]
+  })
+}
+
+const sortByDate = <T extends { date: IsoDate }>(items: T[]): T[] =>
+  [...items].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))

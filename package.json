@@ -7,10 +7,10 @@
     "node": ">=24"
   },
   "scripts": {
-    "dev": "concurrently -k -n server,web -c cyan,magenta \"npm run dev --prefix server\" \"npm start --prefix web\"",
-    "build": "npm run build --prefix web && npm run build --prefix server",
-    "check": "prettier --check . && npm run check --prefix server && npm run check --prefix web",
-    "test": "npm test --prefix server",
+    "dev": "concurrently -k -n engine,server,web -c gray,cyan,magenta \"npm run dev --prefix engine\" \"npm run dev --prefix server\" \"npm start --prefix web\"",
+    "build": "npm run build --prefix engine && npm run build --prefix web && npm run build --prefix server",
+    "check": "prettier --check . && npm run build --prefix engine && npm run check --prefix engine && npm run check --prefix server && npm run check --prefix web",
+    "test": "npm test --prefix engine && npm test --prefix server",
     "format": "prettier --write .",
     "prepare": "husky"
   },

@@ -1,4 +1,12 @@
+FROM --platform=$BUILDPLATFORM node:24-alpine AS engine
+WORKDIR /app/engine
+COPY engine/package.json engine/package-lock.json ./
+RUN npm ci
+COPY engine ./
+RUN npm run build && npm prune --omit=dev
+
 FROM --platform=$BUILDPLATFORM node:24-alpine AS web
+COPY --from=engine /app/engine /app/engine
 WORKDIR /app/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
@@ -6,6 +14,7 @@ COPY web ./
 RUN npm run build
 
 FROM --platform=$BUILDPLATFORM node:24-alpine AS server
+COPY --from=engine /app/engine /app/engine
 WORKDIR /app/server
 COPY server/package.json server/package-lock.json ./
 RUN npm ci
@@ -15,6 +24,9 @@ RUN npm run build && npm prune --omit=dev
 FROM node:24-alpine
 ENV NODE_ENV=production
 WORKDIR /app/server
+COPY --from=engine /app/engine/package.json /app/engine/package.json
+COPY --from=engine /app/engine/dist /app/engine/dist
+COPY --from=engine /app/engine/node_modules /app/engine/node_modules
 COPY --from=server /app/server/package.json ./
 COPY --from=server /app/server/node_modules ./node_modules
 COPY --from=server /app/server/build ./build

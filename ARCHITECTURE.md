@@ -1,9 +1,22 @@
 # Architecture
 
-| Directory | What                                                                                                          |
-| --------- | ------------------------------------------------------------------------------------------------------------- |
-| `server/` | Express backend (TypeScript, Node 24). Serves the API under `/_api/*` and the built frontend everywhere else. |
-| `web/`    | Angular + Taiga UI frontend.                                                                                  |
+| Directory | What                                                                                                                                            |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `engine/` | The domain, as a pure TypeScript package: OCF types, the ledger fold, vesting, a synthetic reference company. No Angular, no Node APIs, no I/O. |
+| `server/` | Express backend (TypeScript, Node 24). Serves the API under `/_api/*` and the built frontend everywhere else.                                   |
+| `web/`    | Angular + Taiga UI frontend.                                                                                                                    |
+
+`server/` and `web/` both take `engine/` as a `file:../engine` dependency, so one implementation of the cap table math runs in the browser and on the server.
+
+## The engine
+
+The data model is the [Open Cap Format](https://github.com/Open-Cap-Table-Coalition/Open-Cap-Format-OCF): a `Package` is an OCF package in memory — the issuer, stakeholders, stock classes, plans, vesting terms, valuations and documents, plus an append-only list of transactions. `engine/schema/ocf/` holds the vendored schemas (`npm run vendor` refreshes them from a tag) and `src/ocf/generated.ts` the TypeScript types generated from them (`npm run generate`; CI fails if it is stale). `src/ocf/index.ts` is the curated surface: the object and transaction unions the rest of the engine uses.
+
+Nothing stores a balance. `snapshot(package, asOf)` folds every transaction dated on or before `asOf` — issuances first within a day, so same-day transfers and balance securities resolve — into per-security state (outstanding, status, what was transferred, cancelled, repurchased or exercised), then aggregates holdings per stakeholder, per stock class and per plan, and totals. Fully diluted is as-converted stock plus unexercised awards plus warrants plus the unallocated pool; convertibles are reported beside it, not inside it. A reference to a security, class, plan, stakeholder or vesting terms that isn't in the package is an error, as is taking more than a security has outstanding: the fold refuses to guess.
+
+Vesting evaluates OCF `VestingTerms` — the condition graph of start, absolute, relative and event triggers — or an issuance's explicit `vestings`, into a dated schedule that sums to the security's quantity under its allocation type, and `vestedAsOf` reads it at a date. A cancellation or repurchase stops the clock on that security. Every quantity, price and ratio is a `decimal.js` value; OCF `Numeric` strings go in and come out.
+
+`src/fixture/reference-company.ts` is Example Robotics, Inc.: an invented company whose history covers SAFEs at two caps converting at a priced round into per-cap preferred classes, founders' stock and an option grant on a cliff schedule, an RSA on bespoke tranches, a secondary sale, and two departures. It is the engine's test matrix, validated against the vendored schemas, and the frontend's demo data.
 
 ## Theme
 
@@ -19,6 +32,6 @@ reverse proxy → start-equity (:3000)
 
 ## Build
 
-The Dockerfile builds `web/` and `server/` on the build host's architecture, then assembles a `node:24-alpine` runtime image per target platform (amd64, arm64) holding `server/build`, its production `node_modules`, and `web/dist/web/browser`. CI pushes it to `ghcr.io/start9labs/start-equity`.
+The Dockerfile builds `engine/`, `web/` and `server/` on the build host's architecture, then assembles a `node:24-alpine` runtime image per target platform (amd64, arm64) holding the engine's `dist` and production `node_modules`, `server/build` with its production `node_modules`, and `web/dist/web/browser`. CI pushes it to `ghcr.io/start9labs/start-equity`.
 
-In development the server runs its TypeScript directly (`node --watch src/index.ts`, so the code is limited to what Node's type stripping accepts — `erasableSyntaxOnly`), and `ng serve` proxies `/_api` to it.
+In development the engine compiles to `dist/` under `tsc --watch`, the server runs its TypeScript directly (`node --watch src/index.ts`, so the code is limited to what Node's type stripping accepts — `erasableSyntaxOnly`), and `ng serve` proxies `/_api` to it.

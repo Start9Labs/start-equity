@@ -1,0 +1,189 @@
+import type {
+  ConvertibleAcceptance,
+  ConvertibleCancellation,
+  ConvertibleConversion,
+  ConvertibleIssuance,
+  ConvertibleRetraction,
+  ConvertibleTransfer,
+  Document,
+  EquityCompensationAcceptance,
+  EquityCompensationCancellation,
+  EquityCompensationExercise,
+  EquityCompensationIssuance,
+  EquityCompensationRelease,
+  EquityCompensationRetraction,
+  EquityCompensationTransfer,
+  Financing,
+  Issuer,
+  IssuerAuthorizedSharesAdjustment,
+  Stakeholder,
+  StockAcceptance,
+  StockCancellation,
+  StockClass,
+  StockClassAuthorizedSharesAdjustment,
+  StockClassConversionRatioAdjustment,
+  StockClassSplit,
+  StockConversion,
+  StockIssuance,
+  StockLegendTemplate,
+  StockPlan,
+  StockPlanPoolAdjustment,
+  StockPlanReturnToPool,
+  StockReissuance,
+  StockRepurchase,
+  StockRetraction,
+  StockTransfer,
+  Valuation,
+  VestingAcceleration,
+  VestingEvent,
+  VestingStart,
+  VestingTerms,
+  WarrantAcceptance,
+  WarrantCancellation,
+  WarrantExercise,
+  WarrantIssuance,
+  WarrantRetraction,
+  WarrantTransfer,
+} from './generated.ts'
+
+export type {
+  AllocationType,
+  CompensationType,
+  ConvertibleAcceptance,
+  ConvertibleCancellation,
+  ConvertibleConversion,
+  ConvertibleIssuance,
+  ConvertibleRetraction,
+  ConvertibleTransfer,
+  ConvertibleType,
+  Document,
+  EquityCompensationAcceptance,
+  EquityCompensationCancellation,
+  EquityCompensationExercise,
+  EquityCompensationIssuance,
+  EquityCompensationRelease,
+  EquityCompensationRetraction,
+  EquityCompensationTransfer,
+  Financing,
+  Issuer,
+  IssuerAuthorizedSharesAdjustment,
+  Monetary,
+  Numeric,
+  OptionType,
+  Ratio,
+  Stakeholder,
+  StakeholderRelationshipType,
+  StakeholderType,
+  StockAcceptance,
+  StockCancellation,
+  StockClass,
+  StockClassAuthorizedSharesAdjustment,
+  StockClassConversionRatioAdjustment,
+  StockClassSplit,
+  StockClassType,
+  StockConversion,
+  StockIssuance,
+  StockIssuanceType,
+  StockLegendTemplate,
+  StockPlan,
+  StockPlanCancellationBehaviorType,
+  StockPlanPoolAdjustment,
+  StockPlanReturnToPool,
+  StockReissuance,
+  StockRepurchase,
+  StockRetraction,
+  StockTransfer,
+  TerminationWindow,
+  Valuation,
+  Vesting,
+  VestingAcceleration,
+  VestingCondition,
+  VestingConditionPortion,
+  VestingDayOfMonth,
+  VestingEvent,
+  VestingStart,
+  VestingTerms,
+  WarrantAcceptance,
+  WarrantCancellation,
+  WarrantExercise,
+  WarrantIssuance,
+  WarrantRetraction,
+  WarrantTransfer,
+} from './generated.ts'
+
+export type IsoDate = string
+
+export type SecurityIssuance =
+  | StockIssuance
+  | EquityCompensationIssuance
+  | ConvertibleIssuance
+  | WarrantIssuance
+
+export type VestingTransaction =
+  VestingStart | VestingEvent | VestingAcceleration
+
+export type SecurityTransaction =
+  | SecurityIssuance
+  | VestingTransaction
+  | StockTransfer
+  | StockCancellation
+  | StockRepurchase
+  | StockAcceptance
+  | StockRetraction
+  | StockReissuance
+  | StockConversion
+  | EquityCompensationExercise
+  | EquityCompensationCancellation
+  | EquityCompensationRelease
+  | EquityCompensationRetraction
+  | EquityCompensationAcceptance
+  | EquityCompensationTransfer
+  | ConvertibleConversion
+  | ConvertibleCancellation
+  | ConvertibleAcceptance
+  | ConvertibleRetraction
+  | ConvertibleTransfer
+  | WarrantExercise
+  | WarrantCancellation
+  | WarrantAcceptance
+  | WarrantRetraction
+  | WarrantTransfer
+  | StockPlanReturnToPool
+
+export type Transaction =
+  | SecurityTransaction
+  | StockClassSplit
+  | StockClassAuthorizedSharesAdjustment
+  | StockClassConversionRatioAdjustment
+  | StockPlanPoolAdjustment
+  | IssuerAuthorizedSharesAdjustment
+
+export type OcfObject =
+  | Issuer
+  | Stakeholder
+  | StockClass
+  | StockPlan
+  | VestingTerms
+  | Valuation
+  | StockLegendTemplate
+  | Financing
+  | Document
+  | Transaction
+
+export const isSecurityTransaction = (
+  tx: Transaction,
+): tx is SecurityTransaction => 'security_id' in tx
+
+export const isIssuance = (tx: Transaction): tx is SecurityIssuance =>
+  tx.object_type === 'TX_STOCK_ISSUANCE' ||
+  tx.object_type === 'TX_EQUITY_COMPENSATION_ISSUANCE' ||
+  tx.object_type === 'TX_PLAN_SECURITY_ISSUANCE' ||
+  tx.object_type === 'TX_CONVERTIBLE_ISSUANCE' ||
+  tx.object_type === 'TX_WARRANT_ISSUANCE'
+
+export const isVestingTransaction = (
+  tx: Transaction,
+): tx is VestingTransaction =>
+  tx.object_type === 'TX_VESTING_START' ||
+  tx.object_type === 'TX_VESTING_EVENT' ||
+  tx.object_type === 'TX_VESTING_ACCELERATION'
