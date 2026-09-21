@@ -34,6 +34,17 @@ npm run dev              # engine under tsc --watch, server on :3000 with --watc
 - Commits: lowercase imperative one-liners.
 - A push to `master` builds and pushes `ghcr.io/start9labs/start-equity:latest`.
 
+## Working with a real export
+
+A real cap table export never enters the repo, a fixture, CI, or an agent's context. To share one safely, run the two scripts under `scripts/pulley/` yourself:
+
+```sh
+node scripts/pulley/inspect.mjs export.xlsx manifest.json          # the workbook's shape, no values
+node scripts/pulley/obfuscate.mjs export.xlsx map.json shared.xlsx # pseudonymized copy
+```
+
+`inspect` writes sheet names, header rows, and per-column kinds, formats, formulas and masked value shapes; header rows are the only cells copied verbatim, so read the manifest before sharing it. `obfuscate` takes a map of which columns are names, emails, phones, addresses, tax ids or free text and rewrites them with consistent pseudonyms, keeping quantities, prices and dates; it leaves the real-to-fake table beside the original.
+
 ## Operating rules
 
 - **Work in the order engine → frontend → server.** A capability exists in `engine/` first, with a test against the reference company; the frontend consumes it through the mock API; the server persists it last. Never model equity in a component or a route handler.
