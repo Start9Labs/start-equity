@@ -38,6 +38,7 @@ npm run dev              # engine under tsc --watch, server on :3000 with --watc
 
 - **Work in the order engine → frontend → server.** A capability exists in `engine/` first, with a test against the reference company; the frontend consumes it through the mock API; the server persists it last. Never model equity in a component or a route handler.
 - **The engine is framework-free.** No Angular, no Node APIs, no I/O, no floats: `engine/tsconfig.json` sets `lib` to ES2023 alone and `types` to none, and that is the rule, not an oversight.
+- **The engine never returns a plausible wrong number.** An input it can't compute exactly throws `EngineError`. If a supported transaction type misbehaves for some shape of data, fix it or make that shape an error before the change lands — never document it as a limitation.
 - **Never edit `engine/src/ocf/generated.ts`.** Change the vendored schema (`npm run vendor -- <tag>` in `engine/`) and run `npm run generate`; the file carries the coalition's notice and CI diffs it.
 - **Frontend: the `start9-frontend` skill is the standard, not neighbouring code.** Read it before writing a component, and verify every Taiga API against the docs.
 - **Prettier is enforced by the pre-commit hook.** Never `git commit --no-verify`; fix the formatting.
