@@ -14,6 +14,7 @@ describe('reference company', () => {
     const s = snapshot(referenceCompany, '2023-02-01')
     assert.equal(n(s.totals.outstanding), 8_000_000)
     assert.equal(n(s.totals.fullyDiluted), 8_000_000)
+    assert.deepEqual([...s.stockClasses.keys()], ['cls-common'])
     assert.equal(s.stockPlans.size, 0)
     assert.equal(n(s.holdings.get('sh-ada')?.ownership), 0.5)
   })
@@ -22,7 +23,7 @@ describe('reference company', () => {
     const s = snapshot(referenceCompany, '2023-12-31')
     assert.equal(n(s.totals.outstanding), 8_100_000)
     assert.equal(n(s.totals.equityCompensation), 168_000)
-    assert.equal(n(s.totals.convertibles), 750_000)
+    assert.equal(n(s.totals.convertibles.get('USD')), 750_000)
     const plan = s.stockPlans.get('plan-2023')!
     assert.equal(n(plan.awards), 168_000)
     assert.equal(n(plan.issued), 100_000)
@@ -34,7 +35,7 @@ describe('reference company', () => {
 
   test('the Seed round converts each SAFE into its own preferred class', () => {
     const s = snapshot(referenceCompany, '2024-06-30')
-    assert.equal(n(s.totals.convertibles), 0)
+    assert.equal(s.totals.convertibles.size, 0)
     assert.equal(s.securities.get('sec-safe-1')?.status, 'converted')
     assert.equal(n(s.stockClasses.get('cls-seed')?.outstanding), 1_500_000)
     assert.equal(n(s.stockClasses.get('cls-seed-1')?.outstanding), 1_000_000)

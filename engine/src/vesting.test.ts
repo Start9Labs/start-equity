@@ -273,4 +273,40 @@ describe('vestingSchedule', () => {
     assert.equal(vestedAsOf(schedule, '2030-01-01').toNumber(), 48000)
     assert.equal(schedule.at(-1)?.date, '2026-09-01')
   })
+
+  test('an explicit schedule must allocate the whole security exactly', () => {
+    assert.throws(
+      () =>
+        vestingSchedule({
+          quantity: dec(100),
+          issuanceDate: '2024-01-01',
+          vestings: [{ date: '2025-01-01', amount: '90' }],
+        }),
+      /explicit vesting schedule totals 90, expected 100/,
+    )
+    assert.throws(
+      () =>
+        vestingSchedule({
+          quantity: dec(100),
+          issuanceDate: '2024-01-01',
+          vestings: [{ date: '2025-01-01', amount: '110' }],
+        }),
+      /vesting schedule totals 110, exceeding 100/,
+    )
+  })
+
+  test('negative vesting amounts are rejected', () => {
+    assert.throws(
+      () =>
+        vestingSchedule({
+          quantity: dec(100),
+          issuanceDate: '2024-01-01',
+          vestings: [
+            { date: '2025-01-01', amount: '-10' },
+            { date: '2026-01-01', amount: '110' },
+          ],
+        }),
+      /vesting tranche must not be negative/,
+    )
+  })
 })

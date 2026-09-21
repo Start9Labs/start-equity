@@ -6,7 +6,6 @@ import type {
   SecurityIssuance,
   SecurityTransaction,
   StockClass,
-  StockPlan,
   StockPlanCancellationBehaviorType,
   Transaction,
   VestingTransaction,
@@ -38,6 +37,8 @@ export interface Security {
   issuance: SecurityIssuance
   stockClassId?: string
   stockPlanId?: string
+  /** Investment currency for a convertible. */
+  currency?: string
   /** Shares as issued; for a convertible, the amount invested. */
   quantity: Decimal
   outstanding: Decimal
@@ -63,7 +64,8 @@ export interface Holding {
   equityCompensation: Decimal
   equityCompensationVested: Decimal
   warrants: Decimal
-  convertibles: Decimal
+  /** Outstanding investment amounts by currency. */
+  convertibles: Map<string, Decimal>
   fullyDiluted: Decimal
   ownership: Decimal
 }
@@ -88,6 +90,8 @@ export interface PlanState {
 
 export interface Snapshot {
   asOf: IsoDate
+  /** Issuer-level authorized shares, when supplied by OCF. */
+  issuerAuthorized?: ClassState['authorized']
   securities: Map<string, Security>
   holdings: Map<string, Holding>
   stockClasses: Map<string, ClassState>
@@ -100,24 +104,50 @@ export interface Snapshot {
     poolAvailable: Decimal
     /** As-converted stock + unexercised awards + warrants + unallocated pool; convertibles excluded. */
     fullyDiluted: Decimal
-    convertibles: Decimal
+    /** Outstanding investment amounts by currency. */
+    convertibles: Map<string, Decimal>
   }
 }
 
-const ratioOf = (ratio: { numerator: Numeric; denominator: Numeric }) =>
-  dec(ratio.numerator).div(ratio.denominator)
+const positive = (value: Decimal, context: string): Decimal => {
+  if (!value.isFinite() || !value.gt(0)) {
+    throw new EngineError(`${context} must be positive`)
+  }
+  return value
+}
+
+const nonNegative = (value: Decimal, context: string): Decimal => {
+  if (!value.isFinite() || value.isNegative()) {
+    throw new EngineError(`${context} must not be negative`)
+  }
+  return value
+}
+
+const ratioOf = (
+  ratio: { numerator: Numeric; denominator: Numeric },
+  context: string,
+) =>
+  positive(dec(ratio.numerator), `${context} numerator`).div(
+    positive(dec(ratio.denominator), `${context} denominator`),
+  )
 
 const classRatio = (cls: StockClass): Decimal => {
+  if ((cls.conversion_rights?.length ?? 0) > 1) {
+    throw new EngineError(`${cls.id}: multiple conversion rights are ambiguous`)
+  }
   const right = cls.conversion_rights?.[0]
   return right?.conversion_mechanism.type === 'RATIO_CONVERSION'
-    ? ratioOf(right.conversion_mechanism.ratio)
+    ? ratioOf(right.conversion_mechanism.ratio, `${cls.id}: conversion ratio`)
     : dec(1)
 }
 
 const authorizedOf = (
   value: Numeric | 'UNLIMITED' | 'NOT APPLICABLE',
+  context: string,
 ): ClassState['authorized'] =>
-  value === 'UNLIMITED' || value === 'NOT APPLICABLE' ? value : dec(value)
+  value === 'UNLIMITED' || value === 'NOT APPLICABLE'
+    ? value
+    : nonNegative(dec(value), context)
 
 const kindOf = (tx: SecurityIssuance): SecurityKind => {
   switch (tx.object_type) {
@@ -133,14 +163,39 @@ const kindOf = (tx: SecurityIssuance): SecurityKind => {
 }
 
 const issuedQuantity = (tx: SecurityIssuance): Decimal => {
+  let quantity: Decimal
   switch (tx.object_type) {
     case 'TX_CONVERTIBLE_ISSUANCE':
-      return dec(tx.investment_amount.amount)
+      quantity = dec(tx.investment_amount.amount)
+      break
     case 'TX_WARRANT_ISSUANCE':
-      return dec(tx.quantity ?? 0)
+      if (tx.quantity === undefined) {
+        throw new EngineError(`${tx.id}: warrant quantity is required`)
+      }
+      quantity = dec(tx.quantity)
+      break
     default:
-      return dec(tx.quantity)
+      quantity = dec(tx.quantity)
   }
+  return positive(quantity, `${tx.id}: quantity`)
+}
+
+const expectedKind = (objectType: string): SecurityKind | undefined => {
+  if (
+    objectType.startsWith('TX_STOCK_') &&
+    !objectType.startsWith('TX_STOCK_PLAN_')
+  ) {
+    return 'stock'
+  }
+  if (
+    objectType.startsWith('TX_EQUITY_COMPENSATION_') ||
+    objectType.startsWith('TX_PLAN_SECURITY_')
+  ) {
+    return 'equity_compensation'
+  }
+  if (objectType.startsWith('TX_CONVERTIBLE_')) return 'convertible'
+  if (objectType.startsWith('TX_WARRANT_')) return 'warrant'
+  return undefined
 }
 
 /** Issuances first within a day so same-day transfers and balances resolve. */
@@ -157,24 +212,78 @@ const inLedgerOrder = (transactions: Transaction[]): Transaction[] =>
 
 /** The cap table as of a date: a fold over every transaction dated on or before it. */
 export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
-  const stakeholderIds = new Set(pkg.stakeholders.map(s => s.id))
-  const classes = new Map(pkg.stockClasses.map(c => [c.id, c]))
-  const plans = new Map(pkg.stockPlans.map(p => [p.id, p]))
-  const terms = new Map(pkg.vestingTerms.map(t => [t.id, t]))
+  const uniqueMap = <T extends { id: string }>(
+    values: T[],
+    label: string,
+  ): Map<string, T> => {
+    const result = new Map<string, T>()
+    for (const value of values) {
+      if (result.has(value.id)) {
+        throw new EngineError(`duplicate ${label} ${value.id}`)
+      }
+      result.set(value.id, value)
+    }
+    return result
+  }
+
+  const stakeholders = uniqueMap(pkg.stakeholders, 'stakeholder')
+  const classes = uniqueMap(pkg.stockClasses, 'stock class')
+  const plans = uniqueMap(pkg.stockPlans, 'stock plan')
+  const terms = uniqueMap(pkg.vestingTerms, 'vesting terms')
+  for (const plan of plans.values()) {
+    for (const id of plan.stock_class_ids ?? []) {
+      if (!classes.has(id)) {
+        throw new EngineError(`${plan.id}: no stock class ${id}`)
+      }
+    }
+  }
+  for (const cls of classes.values()) {
+    for (const right of cls.conversion_rights ?? []) {
+      const id = right.converts_to_stock_class_id
+      if (id && !classes.has(id)) {
+        throw new EngineError(`${cls.id}: no stock class ${id}`)
+      }
+      if (id && classes.get(id)?.conversion_rights?.length) {
+        throw new EngineError(
+          `${cls.id}: chained conversion rights are ambiguous`,
+        )
+      }
+    }
+  }
+  uniqueMap(pkg.transactions, 'transaction')
+  const allSecurityIds = new Set<string>()
+  for (const tx of pkg.transactions) {
+    if (!isIssuance(tx)) continue
+    if (allSecurityIds.has(tx.security_id)) {
+      throw new EngineError(`duplicate security ${tx.security_id}`)
+    }
+    allSecurityIds.add(tx.security_id)
+  }
   const securities = new Map<string, Security>()
   const vestingStops = new Map<string, IsoDate>()
-  const planOfResulting = new Map<string, string>()
 
+  let issuerAuthorized =
+    pkg.issuer.initial_shares_authorized === undefined
+      ? undefined
+      : authorizedOf(
+          pkg.issuer.initial_shares_authorized,
+          `${pkg.issuer.id}: authorized shares`,
+        )
   const stockClasses = new Map<string, ClassState>(
-    pkg.stockClasses.map(c => [
-      c.id,
-      {
-        authorized: authorizedOf(c.initial_shares_authorized),
-        conversionRatio: classRatio(c),
-        outstanding: ZERO,
-        asConverted: ZERO,
-      },
-    ]),
+    pkg.stockClasses
+      .filter(c => !c.board_approval_date || c.board_approval_date <= asOf)
+      .map(c => [
+        c.id,
+        {
+          authorized: authorizedOf(
+            c.initial_shares_authorized,
+            `${c.id}: authorized shares`,
+          ),
+          conversionRatio: classRatio(c),
+          outstanding: ZERO,
+          asConverted: ZERO,
+        },
+      ]),
   )
   const stockPlans = new Map<string, PlanState>(
     pkg.stockPlans
@@ -182,7 +291,10 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
       .map(p => [
         p.id,
         {
-          reserved: dec(p.initial_shares_reserved),
+          reserved: nonNegative(
+            dec(p.initial_shares_reserved),
+            `${p.id}: reserved shares`,
+          ),
           awards: ZERO,
           issued: ZERO,
           retired: ZERO,
@@ -191,18 +303,17 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
       ]),
   )
 
-  const security = (tx: { id: string; security_id: string }): Security => {
-    const found = securities.get(tx.security_id)
-    if (!found) {
-      throw new EngineError(`${tx.id}: no security ${tx.security_id}`)
-    }
+  const securityById = (id: string, txId: string): Security => {
+    const found = securities.get(id)
+    if (!found) throw new EngineError(`${txId}: no security ${id}`)
     if (found.status === 'retracted') {
-      throw new EngineError(
-        `${tx.id}: security ${tx.security_id} was retracted`,
-      )
+      throw new EngineError(`${txId}: security ${id} was retracted`)
     }
     return found
   }
+
+  const security = (tx: { id: string; security_id: string }): Security =>
+    securityById(tx.security_id, tx.id)
 
   const stockClass = (id: string, txId: string): ClassState => {
     const found = stockClasses.get(id)
@@ -232,6 +343,57 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
     }
   }
 
+  const inheritSecurity = (
+    source: Security,
+    resulting: Security,
+    txId: string,
+  ) => {
+    if (resulting.kind !== source.kind) {
+      throw new EngineError(
+        `${txId}: ${resulting.id} is ${resulting.kind}, expected ${source.kind}`,
+      )
+    }
+    for (const key of ['stockClassId', 'stockPlanId', 'currency'] as const) {
+      if (source[key] && resulting[key] && source[key] !== resulting[key]) {
+        throw new EngineError(
+          `${txId}: ${resulting.id} does not preserve ${source[key]}`,
+        )
+      }
+      resulting[key] ??= source[key]
+    }
+  }
+
+  const resultingOfKind = (
+    tx: { id: string; resulting_security_ids: string[] },
+    kind: SecurityKind,
+  ): Security[] =>
+    tx.resulting_security_ids.map(id => {
+      const resulting = securityById(id, tx.id)
+      if (resulting.kind !== kind) {
+        throw new EngineError(
+          `${tx.id}: ${id} is ${resulting.kind}, expected ${kind}`,
+        )
+      }
+      return resulting
+    })
+
+  const validateTransfer = (
+    sec: Security,
+    tx: { id: string; resulting_security_ids: string[] },
+    quantity: Decimal,
+  ) => {
+    const resulting = tx.resulting_security_ids.map(id =>
+      securityById(id, tx.id),
+    )
+    for (const output of resulting) inheritSecurity(sec, output, tx.id)
+    const total = sum(resulting.map(output => output.outstanding))
+    if (!total.eq(quantity)) {
+      throw new EngineError(
+        `${tx.id}: resulting securities have ${total}, expected ${quantity}`,
+      )
+    }
+  }
+
   /** Take `quantity` off a security; with a balance security the rest lives on there. */
   const consume = (
     sec: Security,
@@ -241,10 +403,26 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
     counter: 'transferred' | 'cancelled' | 'repurchased' | 'exercised' | null,
     balanceId: string | undefined,
   ) => {
+    positive(quantity, `${tx.id}: quantity`)
     if (quantity.gt(sec.outstanding)) {
       throw new EngineError(
         `${tx.id}: ${quantity} exceeds the ${sec.outstanding} outstanding on ${sec.id}`,
       )
+    }
+    if (balanceId) {
+      const balance = securityById(balanceId, tx.id)
+      inheritSecurity(sec, balance, tx.id)
+      if (balance.stakeholderId !== sec.stakeholderId) {
+        throw new EngineError(
+          `${tx.id}: balance security ${balance.id} changed stakeholder`,
+        )
+      }
+      const expected = sec.outstanding.minus(quantity)
+      if (!balance.outstanding.eq(expected)) {
+        throw new EngineError(
+          `${tx.id}: balance security ${balance.id} has ${balance.outstanding}, expected ${expected}`,
+        )
+      }
     }
     if (counter) sec[counter] = sec[counter].plus(quantity)
     sec.outstanding = balanceId ? ZERO : sec.outstanding.minus(quantity)
@@ -261,7 +439,7 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
         `${tx.id}: security ${tx.security_id} already issued`,
       )
     }
-    if (!stakeholderIds.has(tx.stakeholder_id)) {
+    if (!stakeholders.has(tx.stakeholder_id)) {
       throw new EngineError(`${tx.id}: no stakeholder ${tx.stakeholder_id}`)
     }
     const kind = kindOf(tx)
@@ -270,8 +448,7 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
         ? tx.stock_class_id
         : undefined
     const stockPlanId =
-      ('stock_plan_id' in tx && tx.stock_plan_id) ||
-      planOfResulting.get(tx.security_id)
+      'stock_plan_id' in tx && tx.stock_plan_id ? tx.stock_plan_id : undefined
     if (stockClassId) stockClass(stockClassId, tx.id)
     if (stockPlanId) stockPlan(stockPlanId, tx.id)
     const quantity = issuedQuantity(tx)
@@ -284,6 +461,10 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
       issuance: tx,
       stockClassId,
       stockPlanId,
+      currency:
+        tx.object_type === 'TX_CONVERTIBLE_ISSUANCE'
+          ? tx.investment_amount.currency
+          : undefined,
       quantity,
       outstanding: quantity,
       status: 'outstanding',
@@ -301,6 +482,38 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
 
   const apply = (tx: Transaction) => {
     if (isIssuance(tx)) return issue(tx)
+    if ('security_id' in tx) {
+      const sec = securities.get(tx.security_id)
+      if (!sec && isVestingTransaction(tx)) {
+        if (!allSecurityIds.has(tx.security_id)) {
+          throw new EngineError(`${tx.id}: no security ${tx.security_id}`)
+        }
+      } else {
+        const found = security(tx)
+        const kind = expectedKind(tx.object_type)
+        if (kind && found.kind !== kind) {
+          throw new EngineError(
+            `${tx.id}: ${found.id} is ${found.kind}, expected ${kind}`,
+          )
+        }
+      }
+    }
+    if ('balance_security_id' in tx && tx.balance_security_id) {
+      securityById(tx.balance_security_id, tx.id)
+    }
+    if ('resulting_security_ids' in tx) {
+      const ids = new Set<string>()
+      for (const id of tx.resulting_security_ids) {
+        if (ids.has(id)) {
+          throw new EngineError(`${tx.id}: duplicate resulting security ${id}`)
+        }
+        if ('balance_security_id' in tx && tx.balance_security_id === id) {
+          throw new EngineError(`${tx.id}: ${id} is both resulting and balance`)
+        }
+        securityById(id, tx.id)
+        ids.add(id)
+      }
+    }
     switch (tx.object_type) {
       case 'TX_VESTING_START':
       case 'TX_VESTING_EVENT':
@@ -314,24 +527,32 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
       case 'TX_STOCK_TRANSFER':
       case 'TX_EQUITY_COMPENSATION_TRANSFER':
       case 'TX_PLAN_SECURITY_TRANSFER':
-      case 'TX_WARRANT_TRANSFER':
+      case 'TX_WARRANT_TRANSFER': {
+        const sec = security(tx)
+        const quantity = dec(tx.quantity)
+        validateTransfer(sec, tx, quantity)
         return consume(
-          security(tx),
+          sec,
           tx,
-          dec(tx.quantity),
+          quantity,
           'transferred',
           'transferred',
           tx.balance_security_id,
         )
-      case 'TX_CONVERTIBLE_TRANSFER':
+      }
+      case 'TX_CONVERTIBLE_TRANSFER': {
+        const sec = security(tx)
+        const quantity = dec(tx.amount.amount)
+        validateTransfer(sec, tx, quantity)
         return consume(
-          security(tx),
+          sec,
           tx,
-          dec(tx.amount.amount),
+          quantity,
           'transferred',
           'transferred',
           tx.balance_security_id,
         )
+      }
       case 'TX_STOCK_CANCELLATION':
       case 'TX_EQUITY_COMPENSATION_CANCELLATION':
       case 'TX_PLAN_SECURITY_CANCELLATION':
@@ -375,8 +596,18 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
       case 'TX_EQUITY_COMPENSATION_EXERCISE':
       case 'TX_PLAN_SECURITY_EXERCISE': {
         const sec = security(tx)
-        for (const id of tx.resulting_security_ids) {
-          if (sec.stockPlanId) planOfResulting.set(id, sec.stockPlanId)
+        for (const resulting of resultingOfKind(tx, 'stock')) {
+          const { id } = resulting
+          if (
+            sec.stockPlanId &&
+            resulting.stockPlanId &&
+            resulting.stockPlanId !== sec.stockPlanId
+          ) {
+            throw new EngineError(
+              `${tx.id}: ${id} does not preserve ${sec.stockPlanId}`,
+            )
+          }
+          resulting.stockPlanId ??= sec.stockPlanId
         }
         return consume(
           sec,
@@ -390,8 +621,18 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
       case 'TX_EQUITY_COMPENSATION_RELEASE':
       case 'TX_PLAN_SECURITY_RELEASE': {
         const sec = security(tx)
-        for (const id of tx.resulting_security_ids) {
-          if (sec.stockPlanId) planOfResulting.set(id, sec.stockPlanId)
+        for (const resulting of resultingOfKind(tx, 'stock')) {
+          const { id } = resulting
+          if (
+            sec.stockPlanId &&
+            resulting.stockPlanId &&
+            resulting.stockPlanId !== sec.stockPlanId
+          ) {
+            throw new EngineError(
+              `${tx.id}: ${id} does not preserve ${sec.stockPlanId}`,
+            )
+          }
+          resulting.stockPlanId ??= sec.stockPlanId
         }
         return consume(
           sec,
@@ -404,6 +645,7 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
       }
       case 'TX_WARRANT_EXERCISE': {
         const sec = security(tx)
+        resultingOfKind(tx, 'stock')
         return consume(
           sec,
           tx,
@@ -414,6 +656,7 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
         )
       }
       case 'TX_STOCK_CONVERSION':
+        resultingOfKind(tx, 'stock')
         return consume(
           security(tx),
           tx,
@@ -424,6 +667,7 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
         )
       case 'TX_CONVERTIBLE_CONVERSION': {
         const sec = security(tx)
+        resultingOfKind(tx, 'stock')
         return consume(
           sec,
           tx,
@@ -435,6 +679,7 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
       }
       case 'TX_STOCK_REISSUANCE': {
         const sec = security(tx)
+        resultingOfKind(tx, 'stock')
         return consume(sec, tx, sec.outstanding, 'reissued', null, undefined)
       }
       case 'TX_STOCK_RETRACTION':
@@ -449,27 +694,45 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
       }
       case 'TX_STOCK_PLAN_RETURN_TO_POOL': {
         const plan = stockPlan(tx.stock_plan_id, tx.id)
-        plan.retired = plan.retired.minus(tx.quantity)
+        const quantity = positive(dec(tx.quantity), `${tx.id}: quantity`)
+        if (quantity.gt(plan.retired)) {
+          throw new EngineError(
+            `${tx.id}: ${quantity} exceeds the ${plan.retired} retired from ${tx.stock_plan_id}`,
+          )
+        }
+        plan.retired = plan.retired.minus(quantity)
         return
       }
       case 'TX_STOCK_PLAN_POOL_ADJUSTMENT':
-        stockPlan(tx.stock_plan_id, tx.id).reserved = dec(tx.shares_reserved)
+        stockPlan(tx.stock_plan_id, tx.id).reserved = nonNegative(
+          dec(tx.shares_reserved),
+          `${tx.id}: reserved shares`,
+        )
         return
       case 'TX_STOCK_CLASS_AUTHORIZED_SHARES_ADJUSTMENT':
-        stockClass(tx.stock_class_id, tx.id).authorized = dec(
-          tx.new_shares_authorized,
+        stockClass(tx.stock_class_id, tx.id).authorized = nonNegative(
+          dec(tx.new_shares_authorized),
+          `${tx.id}: authorized shares`,
         )
         return
       case 'TX_STOCK_CLASS_CONVERSION_RATIO_ADJUSTMENT':
         stockClass(tx.stock_class_id, tx.id).conversionRatio = ratioOf(
           tx.new_ratio_conversion_mechanism.ratio,
+          `${tx.id}: conversion ratio`,
         )
         return
       case 'TX_ISSUER_AUTHORIZED_SHARES_ADJUSTMENT':
+        if (tx.issuer_id && tx.issuer_id !== pkg.issuer.id) {
+          throw new EngineError(`${tx.id}: no issuer ${tx.issuer_id}`)
+        }
+        issuerAuthorized = nonNegative(
+          dec(tx.new_shares_authorized),
+          `${tx.id}: authorized shares`,
+        )
         return
       case 'TX_STOCK_CLASS_SPLIT': {
         const cls = stockClass(tx.stock_class_id, tx.id)
-        const ratio = ratioOf(tx.split_ratio)
+        const ratio = ratioOf(tx.split_ratio, `${tx.id}: split ratio`)
         if (cls.authorized instanceof Decimal) {
           cls.authorized = cls.authorized.mul(ratio)
         }
@@ -584,7 +847,7 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
         equityCompensation: ZERO,
         equityCompensationVested: ZERO,
         warrants: ZERO,
-        convertibles: ZERO,
+        convertibles: new Map(),
         fullyDiluted: ZERO,
         ownership: ZERO,
       },
@@ -625,9 +888,14 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
       case 'warrant':
         holding.warrants = holding.warrants.plus(sec.outstanding)
         break
-      case 'convertible':
-        holding.convertibles = holding.convertibles.plus(sec.outstanding)
+      case 'convertible': {
+        const currency = sec.currency!
+        holding.convertibles.set(
+          currency,
+          (holding.convertibles.get(currency) ?? ZERO).plus(sec.outstanding),
+        )
         break
+      }
     }
   }
 
@@ -648,6 +916,14 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
   const equityCompensation = byKind('equity_compensation')
   const warrants = byKind('warrant')
   const poolAvailable = sum([...stockPlans.values()].map(p => p.available))
+  const convertibles = new Map<string, Decimal>()
+  for (const sec of all.filter(s => s.kind === 'convertible')) {
+    const currency = sec.currency!
+    convertibles.set(
+      currency,
+      (convertibles.get(currency) ?? ZERO).plus(sec.outstanding),
+    )
+  }
   const fullyDiluted = asConverted
     .plus(equityCompensation)
     .plus(warrants)
@@ -664,6 +940,7 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
 
   return {
     asOf,
+    issuerAuthorized,
     securities,
     holdings,
     stockClasses,
@@ -675,7 +952,7 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
       warrants,
       poolAvailable,
       fullyDiluted,
-      convertibles: byKind('convertible'),
+      convertibles,
     },
   }
 }

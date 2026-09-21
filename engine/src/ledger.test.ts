@@ -234,4 +234,202 @@ describe('snapshot', () => {
       new EngineError('c1: 11 exceeds the 10 outstanding on s1'),
     )
   })
+
+  test('negative quantities cannot increase a security', () => {
+    assert.throws(
+      () =>
+        snapshot(
+          company(stock('s1', '2024-01-01', '10'), {
+            id: 'c1',
+            object_type: 'TX_STOCK_CANCELLATION',
+            security_id: 's1',
+            date: '2024-02-01',
+            quantity: '-1',
+            reason_text: 'test',
+          }),
+          '2024-12-31',
+        ),
+      new EngineError('c1: quantity must be positive'),
+    )
+  })
+
+  test('balance and resulting securities must conserve a transfer', () => {
+    const transfer: Transaction = {
+      id: 't1',
+      object_type: 'TX_STOCK_TRANSFER',
+      security_id: 's1',
+      date: '2024-02-01',
+      quantity: '4',
+      resulting_security_ids: ['s2'],
+      balance_security_id: 's3',
+    }
+    assert.throws(
+      () =>
+        snapshot(
+          company(
+            stock('s1', '2024-01-01', '10'),
+            transfer,
+            stock('s2', '2024-02-01', '3', { stakeholder_id: 'sh-2' }),
+            stock('s3', '2024-02-01', '6'),
+          ),
+          '2024-12-31',
+        ),
+      new EngineError('t1: resulting securities have 3, expected 4'),
+    )
+  })
+
+  test('ignored transaction types still require a real matching security', () => {
+    assert.throws(
+      () =>
+        snapshot(
+          company({
+            id: 'v1',
+            object_type: 'TX_VESTING_START',
+            security_id: 'missing',
+            date: '2024-01-01',
+            vesting_condition_id: 'start',
+          }),
+          '2024-12-31',
+        ),
+      new EngineError('v1: no security missing'),
+    )
+    assert.throws(
+      () =>
+        snapshot(
+          company(stock('s1', '2024-01-01', '10'), {
+            id: 'w1',
+            object_type: 'TX_WARRANT_CANCELLATION',
+            security_id: 's1',
+            date: '2024-02-01',
+            quantity: '1',
+            reason_text: 'test',
+          }),
+          '2024-12-31',
+        ),
+      new EngineError('w1: s1 is stock, expected warrant'),
+    )
+  })
+
+  test('an exercise keeps resulting stock inside its plan', () => {
+    const pkg = company(
+      {
+        id: 'tx-option',
+        object_type: 'TX_EQUITY_COMPENSATION_ISSUANCE',
+        security_id: 'option',
+        custom_id: 'OPTION',
+        date: '2024-01-01',
+        stakeholder_id: 'sh-1',
+        stock_plan_id: 'plan',
+        stock_class_id: 'common',
+        compensation_type: 'OPTION_NSO',
+        option_grant_type: 'NSO',
+        quantity: '100',
+        exercise_price: { amount: '1', currency: 'USD' },
+        expiration_date: '2034-01-01',
+        termination_exercise_windows: [],
+        security_law_exemptions: [],
+      },
+      {
+        id: 'exercise',
+        object_type: 'TX_EQUITY_COMPENSATION_EXERCISE',
+        security_id: 'option',
+        date: '2024-02-01',
+        quantity: '40',
+        resulting_security_ids: ['shares'],
+      },
+      stock('shares', '2024-02-01', '40'),
+    )
+    pkg.stockPlans = [
+      {
+        id: 'plan',
+        object_type: 'STOCK_PLAN',
+        plan_name: 'Plan',
+        initial_shares_reserved: '1000',
+        stock_class_ids: ['common'],
+      },
+    ]
+    const s = snapshot(pkg, '2024-12-31')
+    assert.equal(s.securities.get('shares')?.stockPlanId, 'plan')
+    assert.equal(n(s.stockPlans.get('plan')?.awards), 60)
+    assert.equal(n(s.stockPlans.get('plan')?.issued), 40)
+    assert.equal(n(s.stockPlans.get('plan')?.available), 900)
+    assert.equal(n(s.totals.fullyDiluted), 1000)
+  })
+
+  test('issuer authorized-share adjustments are reflected as of date', () => {
+    const pkg = company({
+      id: 'a1',
+      object_type: 'TX_ISSUER_AUTHORIZED_SHARES_ADJUSTMENT',
+      issuer_id: 'issuer',
+      date: '2024-04-01',
+      new_shares_authorized: '2000',
+      board_approval_date: '2024-04-01',
+      stockholder_approval_date: '2024-04-01',
+    })
+    assert.equal(snapshot(pkg, '2024-03-31').issuerAuthorized, undefined)
+    assert.equal(String(snapshot(pkg, '2024-04-01').issuerAuthorized), '2000')
+  })
+
+  test('convertible investment amounts remain separated by currency', () => {
+    const convertible = (
+      id: string,
+      amount: string,
+      currency: string,
+    ): Transaction => ({
+      id: `tx-${id}`,
+      object_type: 'TX_CONVERTIBLE_ISSUANCE',
+      security_id: id,
+      custom_id: id,
+      date: '2024-01-01',
+      stakeholder_id: 'sh-1',
+      convertible_type: 'SAFE',
+      investment_amount: { amount, currency },
+      conversion_triggers: [
+        {
+          type: 'UNSPECIFIED',
+          trigger_id: `${id}-trigger`,
+          conversion_right: {
+            type: 'CONVERTIBLE_CONVERSION_RIGHT',
+            conversion_mechanism: {
+              type: 'CUSTOM_CONVERSION',
+              custom_conversion_description: 'test',
+            },
+          },
+        },
+      ],
+      seniority: 1,
+      security_law_exemptions: [],
+    })
+    const s = snapshot(
+      company(
+        convertible('usd', '100', 'USD'),
+        convertible('cad', '200', 'CAD'),
+      ),
+      '2024-12-31',
+    )
+    assert.equal(n(s.totals.convertibles.get('USD')), 100)
+    assert.equal(n(s.totals.convertibles.get('CAD')), 200)
+    assert.equal(n(s.holdings.get('sh-1')?.convertibles.get('CAD')), 200)
+  })
+
+  test('a warrant without a quantity is not reported as zero', () => {
+    assert.throws(
+      () =>
+        snapshot(
+          company({
+            id: 'w1',
+            object_type: 'TX_WARRANT_ISSUANCE',
+            security_id: 'warrant',
+            custom_id: 'W-1',
+            date: '2024-01-01',
+            stakeholder_id: 'sh-1',
+            purchase_price: { amount: '100', currency: 'USD' },
+            exercise_triggers: [],
+            security_law_exemptions: [],
+          }),
+          '2024-12-31',
+        ),
+      new EngineError('w1: warrant quantity is required'),
+    )
+  })
 })

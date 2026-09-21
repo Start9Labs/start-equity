@@ -33,15 +33,40 @@ export function vestingSchedule({
   vestings,
   transactions = [],
 }: VestingInput): Tranche[] {
+  if (!quantity.isFinite() || !quantity.gt(0)) {
+    throw new EngineError('vesting quantity must be positive')
+  }
   const scheduled = vestings
     ? vestings.map(v => ({ date: v.date, quantity: dec(v.amount) }))
     : terms
       ? fromTerms(quantity, issuanceDate, terms, transactions)
       : [{ date: issuanceDate, quantity }]
 
+  for (const tranche of scheduled) {
+    if (!tranche.quantity.isFinite() || tranche.quantity.isNegative()) {
+      throw new EngineError('vesting tranche must not be negative')
+    }
+  }
+  const scheduledTotal = sum(scheduled.map(t => t.quantity))
+  if (scheduledTotal.gt(quantity)) {
+    throw new EngineError(
+      `vesting schedule totals ${scheduledTotal}, exceeding ${quantity}`,
+    )
+  }
+  if (vestings && !scheduledTotal.eq(quantity)) {
+    throw new EngineError(
+      `explicit vesting schedule totals ${scheduledTotal}, expected ${quantity}`,
+    )
+  }
+
   const accelerated = transactions
     .filter(tx => tx.object_type === 'TX_VESTING_ACCELERATION')
     .map(tx => ({ date: tx.date, quantity: dec(tx.quantity) }))
+  for (const tranche of accelerated) {
+    if (!tranche.quantity.isFinite() || !tranche.quantity.gt(0)) {
+      throw new EngineError('vesting acceleration must be positive')
+    }
+  }
 
   return capAt(quantity, sortByDate([...scheduled, ...accelerated]))
 }
@@ -126,6 +151,9 @@ function fromTerms(
     const rest = quantity.minus(
       sum(exact.flatMap(t => (t.quantity === undefined ? [] : [t.quantity]))),
     )
+    if (rest.isNegative()) {
+      throw new EngineError(`${terms.id}: vesting amounts exceed ${quantity}`)
+    }
     for (const t of remainders) t.quantity = rest.div(remainders.length)
   }
 
