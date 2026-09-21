@@ -1,7 +1,11 @@
 import { TitleCasePipe } from '@angular/common'
 import { Component, computed, inject, input } from '@angular/core'
 import { RouterLink } from '@angular/router'
-import type { Security, SecurityTransaction } from '@start-equity/engine'
+import {
+  dec,
+  type Security,
+  type SecurityTransaction,
+} from '@start-equity/engine'
 import { TuiTable } from '@taiga-ui/addon-table'
 import { TuiLink, TuiLoader, TuiTitle } from '@taiga-ui/core'
 import { TuiBadge } from '@taiga-ui/kit'
@@ -93,7 +97,6 @@ interface HistoryRow {
                 <th tuiTh>Date</th>
                 <th tuiTh class="g-num">Vests</th>
                 <th tuiTh class="g-num">Cumulative</th>
-                <th tuiTh>Status</th>
               </tr>
             </thead>
             <tbody>
@@ -105,14 +108,6 @@ interface HistoryRow {
                   </td>
                   <td tuiTd class="g-num" data-label="Cumulative">
                     {{ tranche.cumulative | quantity }}
-                  </td>
-                  <td tuiTd data-label="Status">
-                    <span
-                      tuiBadge
-                      [appearance]="tranche.vested ? 'positive' : 'neutral'"
-                    >
-                      {{ tranche.vested ? 'Vested' : 'Unvested' }}
-                    </span>
                   </td>
                 </tr>
               }
@@ -266,11 +261,10 @@ export default class SecurityDetail {
   protected readonly schedule = computed(() => {
     const security = this.security()
     if (!security) return []
-    const asOf = this.service.asOf()
     let cumulative = security.quantity.minus(security.quantity)
     return security.schedule.map(tranche => {
       cumulative = cumulative.plus(tranche.quantity)
-      return { ...tranche, cumulative, vested: tranche.date <= asOf }
+      return { ...tranche, cumulative }
     })
   })
 }
@@ -281,10 +275,10 @@ function amountOf(tx: SecurityTransaction, currency?: string): string {
   if ('amount' in tx && typeof tx.amount === 'object')
     return formatMoney(tx.amount)
   if ('quantity_converted' in tx && tx.quantity_converted) {
-    return `${Number(tx.quantity_converted).toLocaleString('en-US')}${suffix}`
+    return `${formatQuantity(dec(tx.quantity_converted))}${suffix}`
   }
   if ('quantity' in tx && typeof tx.quantity === 'string') {
-    return Number(tx.quantity).toLocaleString('en-US')
+    return formatQuantity(dec(tx.quantity))
   }
   return ''
 }

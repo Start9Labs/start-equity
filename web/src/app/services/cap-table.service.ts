@@ -1,12 +1,25 @@
 import { computed, inject, Service, signal } from '@angular/core'
 import { toSignal } from '@angular/core/rxjs-interop'
 import { ActivatedRoute, Router } from '@angular/router'
-import { snapshot, type IsoDate, type Package } from '@start-equity/engine'
+import {
+  parseDate,
+  snapshot,
+  type IsoDate,
+  type Package,
+} from '@start-equity/engine'
 import { TuiDay } from '@taiga-ui/cdk'
 import { map } from 'rxjs'
 import { ApiService } from './api.service'
 
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
+const isDate = (value: string | null): value is IsoDate => {
+  if (!value) return false
+  try {
+    parseDate(value)
+    return true
+  } catch {
+    return false
+  }
+}
 
 @Service()
 export class CapTableService {
@@ -20,9 +33,7 @@ export class CapTableService {
     inject(ActivatedRoute).queryParamMap.pipe(
       map(params => {
         const asOf = params.get('asOf')
-        return asOf && ISO_DATE.test(asOf)
-          ? asOf
-          : TuiDay.currentLocal().toJSON()
+        return isDate(asOf) ? asOf : TuiDay.currentLocal().toJSON()
       }),
     ),
     { initialValue: TuiDay.currentLocal().toJSON() },

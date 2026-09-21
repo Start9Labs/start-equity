@@ -20,7 +20,7 @@ Vesting evaluates OCF `VestingTerms` — the condition graph of start, absolute,
 
 ## The frontend
 
-`ApiService` is abstract; `MockApiService` answers with the reference company and is what runs today (`tuiProvide(ApiService, MockApiService)` in `app.config.ts`). `CapTableService` holds the loaded package, the as-of date (the `asOf` query parameter, preserved across navigation), and `snapshot` as a `computed` over both — every page reads that one signal. Routes: `/cap-table` (holdings by stakeholder, classes, plans), `/stakeholders` and `/stakeholders/:id`, `/securities` and `/securities/:id` (history and vesting schedule). Tables self-label their cells for the mobile layout.
+`ApiService` is abstract; `MockApiService` answers with the reference company and is what runs today (`tuiProvide(ApiService, MockApiService)` in `app.config.ts`). The mock lazy-loads the fixture through the engine's `./fixture/reference-company` export; the fixture stays out of the root export so demo data does not inflate the initial bundle. `CapTableService` holds the loaded package, the as-of date (the `asOf` query parameter, preserved across navigation), and `snapshot` as a `computed` over both — every page reads that one signal. Routes: `/cap-table` (holdings by stakeholder, classes, plans), `/stakeholders` and `/stakeholders/:id`, `/securities` and `/securities/:id` (history and vesting schedule). Tables self-label their cells for the mobile layout.
 
 ## Theme
 

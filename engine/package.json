@@ -5,6 +5,16 @@
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./fixture/reference-company": {
+      "types": "./dist/fixture/reference-company.d.ts",
+      "import": "./dist/fixture/reference-company.js"
+    }
+  },
   "engines": {
     "node": ">=24"
   },

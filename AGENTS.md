@@ -26,7 +26,7 @@ npm ci --prefix web
 npm run dev              # engine under tsc --watch, server on :3000 with --watch, ng serve on :4200 proxying /_api
 ```
 
-`npm run check` runs Prettier, builds the engine and type-checks all three packages; `npm test` runs the engine's and the server's `node:test` suites. CI runs both on every push and pull request, and fails if `engine/src/ocf/generated.ts` is out of date.
+`npm run check` runs Prettier, builds the engine and type-checks all three packages; `npm test` runs the engine, server and frontend `node:test` suites. CI runs both on every push and pull request, and fails if `engine/src/ocf/generated.ts` is out of date.
 
 ## Branch, commit, PR
 

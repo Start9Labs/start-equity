@@ -27,7 +27,7 @@ interface Row {
               <th tuiTh [sorter]="byName">Name</th>
               <th tuiTh>Type</th>
               <th tuiTh>Relationship</th>
-              <th tuiTh class="g-num" [sorter]="byShares">Shares</th>
+              <th tuiTh class="g-num" [sorter]="byShares">As converted</th>
               <th tuiTh class="g-num" [sorter]="byAwards">Awards</th>
               <th tuiTh class="g-num" [sorter]="byFullyDiluted">
                 Fully diluted
@@ -49,7 +49,7 @@ interface Row {
                 <td tuiTd data-label="Relationship">
                   {{ row.stakeholder.current_relationship | relationship }}
                 </td>
-                <td tuiTd class="g-num" data-label="Shares">
+                <td tuiTd class="g-num" data-label="As converted">
                   {{ row.holding.asConverted | quantity }}
                 </td>
                 <td tuiTd class="g-num" data-label="Awards">

@@ -18,4 +18,3 @@ export {
   type SecurityStatus,
   type Snapshot,
 } from './ledger.ts'
-export { referenceCompany } from './fixture/reference-company.ts'

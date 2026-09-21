@@ -1,0 +1,21 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { dec } from '@start-equity/engine'
+import { formatMoney, formatQuantity } from './format-values.ts'
+
+test('quantities retain precision above Number.MAX_SAFE_INTEGER', () => {
+  assert.equal(
+    formatQuantity(dec('12345678901234567890.123456789')),
+    '12,345,678,901,234,567,890.123456789',
+  )
+})
+
+test('money retains every OCF decimal digit', () => {
+  assert.equal(
+    formatMoney({
+      amount: '12345678901234567890.123456789',
+      currency: 'USD',
+    }),
+    '$12,345,678,901,234,567,890.123456789',
+  )
+})

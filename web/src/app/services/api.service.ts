@@ -1,5 +1,5 @@
 import { Service } from '@angular/core'
-import { referenceCompany, type Package } from '@start-equity/engine'
+import type { Package } from '@start-equity/engine'
 
 export abstract class ApiService {
   abstract package(): Promise<Package>
@@ -8,6 +8,7 @@ export abstract class ApiService {
 @Service()
 export class MockApiService implements ApiService {
   async package(): Promise<Package> {
-    return referenceCompany
+    return (await import('@start-equity/engine/fixture/reference-company'))
+      .referenceCompany
   }
 }
