@@ -1,0 +1,26 @@
+{
+  "name": "start-equity",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n server,web -c cyan,magenta \"npm run dev --prefix server\" \"npm start --prefix web\"",
+    "build": "npm run build --prefix web && npm run build --prefix server",
+    "check": "prettier --check . && npm run check --prefix server && npm run check --prefix web",
+    "test": "npm test --prefix server",
+    "format": "prettier --write .",
+    "prepare": "husky"
+  },
+  "devDependencies": {
+    "concurrently": "^10.0.5",
+    "husky": "^9.1.7",
+    "lint-staged": "^17.5.1",
+    "prettier": "^3.9.8"
+  },
+  "lint-staged": {
+    "*": "prettier --write --ignore-unknown"
+  }
+}

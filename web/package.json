@@ -1,0 +1,36 @@
+{
+  "name": "@start-equity/web",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "ng": "ng",
+    "start": "ng serve",
+    "build": "ng build",
+    "check": "ng build --configuration development"
+  },
+  "dependencies": {
+    "@angular/common": "^22.1.7",
+    "@angular/compiler": "^22.1.7",
+    "@angular/core": "^22.1.7",
+    "@angular/forms": "^22.1.7",
+    "@angular/platform-browser": "^22.1.7",
+    "@angular/router": "^22.1.7",
+    "@taiga-ui/cdk": "5.24.0",
+    "@taiga-ui/core": "5.24.0",
+    "@taiga-ui/icons": "5.24.0",
+    "@taiga-ui/kit": "5.24.0",
+    "@taiga-ui/layout": "5.24.0",
+    "rxjs": "~7.8.0",
+    "tslib": "^2.8.0"
+  },
+  "devDependencies": {
+    "@angular/build": "^22.1.8",
+    "@angular/cli": "^22.1.8",
+    "@angular/compiler-cli": "^22.1.7",
+    "less": "^4.9.1",
+    "typescript": "~6.0.3"
+  }
+}

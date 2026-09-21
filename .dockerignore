@@ -1,0 +1,9 @@
+.git
+**/node_modules
+**/dist
+**/build
+**/.angular
+data
+.env
+.env.*
+CLAUDE.local.md

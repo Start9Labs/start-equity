@@ -1,0 +1,12 @@
+node_modules/
+dist/
+build/
+.angular/
+data/
+.env
+.env.*
+!.env.sample
+CLAUDE.local.md
+*.tsbuildinfo
+*.log
+.DS_Store
