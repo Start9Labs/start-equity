@@ -29,7 +29,7 @@ npm run dev              # server on :3000 with --watch, ng serve on :4200 proxy
 
 ## Branch, commit, PR
 
-- Default branch `master`, protected: changes land by pull request with signed commits.
+- Default branch `master`. While the repo is private, commit straight to it; signed commits are required. Once public, changes land by pull request, and external contributors fork.
 - Commits: lowercase imperative one-liners.
 - A push to `master` builds and pushes `ghcr.io/start9labs/start-equity:latest`.
 
