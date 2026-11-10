@@ -100,6 +100,7 @@ const manifest = {
       if (rowNumber <= 10 && filled >= 3 && strings === filled) {
         headerRows.push({
           row: rowNumber,
+          filled,
           cells: Object.fromEntries(
             [...Array(row.cellCount)].flatMap((_, i) => {
               const cell = row.getCell(i + 1)
@@ -117,7 +118,16 @@ const manifest = {
       rows: sheet.rowCount,
       columns: sheet.columnCount,
       merged: Object.keys(sheet._merges ?? {}).length,
-      headerRows,
+      // An all-text data row passes the test above too; the header is the widest
+      // candidate, so nothing below the first one that wide is kept.
+      headerRows: headerRows
+        .slice(
+          0,
+          headerRows.findIndex(
+            h => h.filled === Math.max(...headerRows.map(c => c.filled)),
+          ) + 1,
+        )
+        .map(({ filled, ...h }) => h),
       columnSummary: [...columns.values()]
         .sort((a, b) =>
           a.column.localeCompare(b.column, undefined, { numeric: true }),
