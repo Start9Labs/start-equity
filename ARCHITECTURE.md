@@ -18,6 +18,14 @@ Vesting evaluates OCF `VestingTerms` — the condition graph of start, absolute,
 
 `src/fixture/reference-company.ts` is Example Robotics, Inc.: an invented company whose history covers SAFEs at two caps converting at a priced round into per-cap preferred classes, founders' stock and an option grant on a cliff schedule, an RSA on bespoke tranches, a secondary sale, and two departures. It is the engine's test matrix, validated against the vendored schemas, and the frontend's demo data.
 
+### Pulley import
+
+`src/import/pulley/` turns Pulley's "All time" cap table workbook and its Stakeholders export into a `Package`. It reads an I/O-free `Workbook` — sheets of rows of cells, numbers as the decimal text of the stored value — so the `.xlsx` decoding lives with the caller. Columns are found by header text; one stock sheet per class (`<prefix>-<class>`), one sheet per plan, `Convertibles`, and the `Summary`, `Ownership` and `Voting Ownership` reports.
+
+The export names vesting schedules without defining them, and leaves out what OCF requires and Pulley never asks for (formation date, class seniority, votes, a plan's cancellation behaviour), so `PulleySettings` carries them; schedules become `VestingTerms` whose every portion is an exact fraction of the grant. `corrections` replace single cells the operator has checked, such as an implausible date. Pulley retires a whole certificate on a repurchase or transfer and issues a new one for what is left: the `Source`, `Transferred To` and `Converted From` columns link them, the new certificate becomes the transaction's balance or resulting security, and it is dated with that transaction (`adjustments` lists each date moved).
+
+`reconcile` then folds the ledger as of the export's date and sets it beside every figure Pulley reports as a value: per class, per stakeholder and class, per plan, per security outstanding and vested, votes, pool. Pulley writes its totals as formulas without stored results, so those are not read; a formula that is a bare constant (`=(200000)`) is. The import ties out when every check matches.
+
 ## The frontend
 
 `ApiService` is abstract; `MockApiService` answers with the reference company and is what runs today (`tuiProvide(ApiService, MockApiService)` in `app.config.ts`). The mock lazy-loads the fixture through the engine's `./fixture/reference-company` export; the fixture stays out of the root export so demo data does not inflate the initial bundle. `CapTableService` holds the loaded package, the as-of date (the `asOf` query parameter, preserved across navigation), and `snapshot` as a `computed` over both — every page reads that one signal. Routes: `/cap-table` (holdings by stakeholder, classes, plans), `/stakeholders` and `/stakeholders/:id`, `/securities` and `/securities/:id` (history and vesting schedule). Tables self-label their cells for the mobile layout.

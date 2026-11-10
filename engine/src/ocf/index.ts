@@ -71,6 +71,7 @@ export type {
   Numeric,
   OptionType,
   Ratio,
+  SecurityExemption,
   Stakeholder,
   StakeholderRelationshipType,
   StakeholderType,

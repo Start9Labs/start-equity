@@ -1,0 +1,227 @@
+import { dec } from '../../decimal.ts'
+import type { IsoDate, Numeric } from '../../ocf/index.ts'
+import { EngineError } from '../../package.ts'
+
+/** A spreadsheet cell as the decoder found it; numbers keep the decimal text of the stored value. */
+export type Cell =
+  | { text: string }
+  | { number: Numeric }
+  | { date: IsoDate }
+  | { formula: string }
+
+export interface Row {
+  row: number
+  /** Keyed by column letter. */
+  cells: Record<string, Cell>
+}
+
+export interface Sheet {
+  name: string
+  rows: Row[]
+}
+
+export interface Workbook {
+  sheets: Sheet[]
+}
+
+/** An operator's fix for one cell, found by sheet, the row's key value and the column header. */
+export interface Correction {
+  sheet: string
+  key: string
+  column: string
+  value: string
+}
+
+const TOTALS = new Set(['total', 'totals'])
+
+export const slug = (value: string) =>
+  value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+
+export const securityId = (certificate: string) => `sec-${slug(certificate)}`
+
+export const textOf = (cell: Cell | undefined): string | undefined => {
+  if (!cell) return undefined
+  const value =
+    'text' in cell
+      ? cell.text
+      : 'number' in cell
+        ? cell.number
+        : 'date' in cell
+          ? cell.date
+          : undefined
+  const trimmed = value?.trim()
+  return trimmed ? trimmed : undefined
+}
+
+export const sheetNamed = (book: Workbook, name: string): Sheet => {
+  const sheet = book.sheets.find(s => s.name === name)
+  if (!sheet) throw new EngineError(`the workbook has no "${name}" sheet`)
+  return sheet
+}
+
+export const cellAt = (sheet: Sheet, address: string): Cell | undefined => {
+  const [, column, row] = /^([A-Z]+)(\d+)$/.exec(address) ?? []
+  return sheet.rows.find(r => r.row === Number(row))?.cells[column!]
+}
+
+export class Line {
+  readonly sheet: string
+  readonly row: number
+  readonly key: string
+  readonly #cells: Map<string, Cell>
+
+  constructor(
+    sheet: string,
+    row: number,
+    key: string,
+    cells: Map<string, Cell>,
+  ) {
+    this.sheet = sheet
+    this.row = row
+    this.key = key
+    this.#cells = cells
+  }
+
+  #where(column: string) {
+    return `${this.sheet} ${this.key}, ${column}`
+  }
+
+  cell(column: string): Cell | undefined {
+    return this.#cells.get(column)
+  }
+
+  text(column: string): string | undefined {
+    const cell = this.cell(column)
+    if (cell && 'formula' in cell) {
+      throw new EngineError(
+        `${this.#where(column)}: expected a value, found a formula`,
+      )
+    }
+    return textOf(cell)
+  }
+
+  requireText(column: string): string {
+    const value = this.text(column)
+    if (value === undefined)
+      throw new EngineError(`${this.#where(column)} is empty`)
+    return value
+  }
+
+  /** A blank quantity is zero: Pulley leaves unused amount columns empty. */
+  amount(column: string): Numeric {
+    const value = this.number(column)
+    return value ?? '0'
+  }
+
+  number(column: string): Numeric | undefined {
+    const cell = this.cell(column)
+    if (!cell) return undefined
+    if ('formula' in cell) {
+      const constant = /^\(?\s*(-?\d+(?:\.\d+)?)\s*\)?$/.exec(cell.formula)
+      if (constant) return constant[1]!
+      throw new EngineError(
+        `${this.#where(column)}: formula ${cell.formula} has no stored value`,
+      )
+    }
+    const value = textOf(cell)
+    if (value === undefined) return undefined
+    if (!('number' in cell) && !/^-?\d+(\.\d+)?$/.test(value)) {
+      throw new EngineError(
+        `${this.#where(column)}: "${value}" is not a number`,
+      )
+    }
+    if (!dec(value).isFinite())
+      throw new EngineError(
+        `${this.#where(column)}: "${value}" is not a number`,
+      )
+    return value
+  }
+
+  date(column: string): IsoDate | undefined {
+    const cell = this.cell(column)
+    if (!cell) return undefined
+    const value = 'date' in cell ? cell.date : this.text(column)
+    if (value === undefined) return undefined
+    const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
+    const us = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(value)
+    const date = iso
+      ? value
+      : us
+        ? `${us[3]}-${us[1]!.padStart(2, '0')}-${us[2]!.padStart(2, '0')}`
+        : undefined
+    if (!date)
+      throw new EngineError(`${this.#where(column)}: "${value}" is not a date`)
+    const year = Number(date.slice(0, 4))
+    if (year < 1900) {
+      throw new EngineError(
+        `${this.#where(column)}: ${date} is not a plausible date; correct it`,
+      )
+    }
+    return date
+  }
+
+  requireDate(column: string): IsoDate {
+    const value = this.date(column)
+    if (value === undefined)
+      throw new EngineError(`${this.#where(column)} is empty`)
+    return value
+  }
+}
+
+/**
+ * The rows under the header whose `keyColumn` cell holds a value, stopping at a
+ * totals row. Columns are addressed by header text.
+ */
+export function table(
+  sheet: Sheet,
+  keyColumn: string,
+  corrections: Correction[] = [],
+): Line[] {
+  const headerRow = sheet.rows.find(
+    r =>
+      r.row <= 10 && Object.values(r.cells).some(c => textOf(c) === keyColumn),
+  )
+  if (!headerRow) {
+    throw new EngineError(`${sheet.name}: no header row with "${keyColumn}"`)
+  }
+  const headers = new Map<string, string>()
+  for (const [letter, cell] of Object.entries(headerRow.cells)) {
+    const header = textOf(cell)
+    if (header === undefined) continue
+    if ([...headers.values()].includes(header)) {
+      throw new EngineError(`${sheet.name}: header "${header}" appears twice`)
+    }
+    headers.set(letter, header)
+  }
+  const keyLetter = [...headers].find(([, h]) => h === keyColumn)![0]
+  const rows: { row: number; key: string; cells: Map<string, Cell> }[] = []
+  for (const row of sheet.rows.filter(r => r.row > headerRow.row)) {
+    const key = textOf(row.cells[keyLetter])
+    if (key === undefined) continue
+    if (TOTALS.has(key.toLowerCase())) break
+    if (rows.some(r => r.key === key)) {
+      throw new EngineError(`${sheet.name}: "${key}" appears twice`)
+    }
+    const cells = new Map<string, Cell>()
+    for (const [letter, cell] of Object.entries(row.cells)) {
+      const header = headers.get(letter)
+      if (header !== undefined) cells.set(header, cell)
+    }
+    rows.push({ row: row.row, key, cells })
+  }
+  for (const fix of corrections.filter(c => c.sheet === sheet.name)) {
+    const row = rows.find(r => r.key === fix.key)
+    if (!row)
+      throw new EngineError(`correction: ${sheet.name} has no row "${fix.key}"`)
+    if (![...headers.values()].includes(fix.column)) {
+      throw new EngineError(
+        `correction: ${sheet.name} has no column "${fix.column}"`,
+      )
+    }
+    row.cells.set(fix.column, { text: fix.value })
+  }
+  return rows.map(r => new Line(sheet.name, r.row, r.key, r.cells))
+}
