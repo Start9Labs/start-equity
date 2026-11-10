@@ -16,7 +16,7 @@
 //       "Some sheet": { "name": ["B"] }
 //     }
 //   }
-// Columns are named by header text or by letter; "*" applies to every sheet and a
+// Columns are named by header text, or by letter where no header matches; "*" applies to every sheet and a
 // named sheet adds to it. Rows above the header row see only the substitutions;
 // `keep` values (case-insensitive) stay as they are. The pseudonym table maps real
 // values to fake ones, so it stays where the original lives: by default
@@ -123,14 +123,16 @@ for (const sheet of workbook.worksheets) {
   const kindByColumn = new Map()
   for (const kind of KINDS) {
     for (const ref of rules[kind] ?? []) {
-      if (/^[A-Z]{1,3}$/.test(ref)) {
+      let matched = false
+      header?.eachCell({ includeEmpty: false }, (cell, index) => {
+        if (textOf(cell).trim().toLowerCase() === ref.toLowerCase()) {
+          kindByColumn.set(index, kind)
+          matched = true
+        }
+      })
+      // A header such as "SSN" is also a column letter; the header wins.
+      if (!matched && /^[A-Z]{1,3}$/.test(ref))
         kindByColumn.set(sheet.getColumn(ref).number, kind)
-      } else {
-        header?.eachCell({ includeEmpty: false }, (cell, index) => {
-          if (textOf(cell).trim().toLowerCase() === ref.toLowerCase())
-            kindByColumn.set(index, kind)
-        })
-      }
     }
   }
   const counts = {}
