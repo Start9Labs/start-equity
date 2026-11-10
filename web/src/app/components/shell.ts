@@ -169,14 +169,20 @@ import { CapTableService } from '../services/cap-table.service'
 
       main {
         min-inline-size: calc(100vw - 3rem);
-        border: 1rem solid transparent;
+        border: 0.375rem solid transparent;
+      }
+
+      // A page's own heading lines up with the text inside its cards.
+      router-outlet + ::ng-deep * > header[tuiHeader]:first-child {
+        padding-inline: 1.25rem;
       }
 
       tui-scrollbar {
         padding: 0;
 
+        // The thumb's painted 0.25rem, inside a 0.25rem transparent border, lands in main's 0.375rem border.
         > ::ng-deep tui-scroll-controls {
-          transform: translateX(1rem);
+          transform: translateX(0.625rem);
         }
       }
     }

@@ -89,7 +89,7 @@ type ScheduleGroup = FormGroup<{
       </hgroup>
     </header>
 
-    <section tuiCardLarge appearance="floating">
+    <section tuiCardLarge="compact" appearance="floating">
       <header tuiHeader="body-l">
         <tui-icon icon="@tui.file-spreadsheet" />
         <hgroup tuiTitle>
@@ -126,7 +126,12 @@ type ScheduleGroup = FormGroup<{
     </section>
 
     @if (survey().value; as s) {
-      <form tuiCardLarge appearance="floating" tuiForm="m" [formGroup]="form">
+      <form
+        tuiCardLarge="compact"
+        appearance="floating"
+        tuiForm="m"
+        [formGroup]="form"
+      >
         <header tuiHeader="body-l">
           <tui-icon icon="@tui.sliders-horizontal" />
           <hgroup tuiTitle>
@@ -255,7 +260,7 @@ type ScheduleGroup = FormGroup<{
     }
 
     @if (corrections().length) {
-      <section tuiCardLarge appearance="floating">
+      <section tuiCardLarge="compact" appearance="floating">
         <header tuiHeader="body-l">
           <tui-icon icon="@tui.pencil-line" />
           <h2 tuiTitle>Corrections</h2>
@@ -290,7 +295,7 @@ type ScheduleGroup = FormGroup<{
 
     @if (result(); as r) {
       @if (r.error; as error) {
-        <section tuiCardLarge appearance="floating">
+        <section tuiCardLarge="compact" appearance="floating">
           <div tuiNotification appearance="negative">{{ error.message }}</div>
           @if (error.cell; as cell) {
             <form class="fix" (submit.prevent)="correct(cell)">
@@ -303,7 +308,7 @@ type ScheduleGroup = FormGroup<{
           }
         </section>
       } @else if (r.value; as done) {
-        <section tuiCardLarge appearance="floating">
+        <section tuiCardLarge="compact" appearance="floating">
           @if (failing().length) {
             <div tuiNotification appearance="negative">
               {{ failing().length }} of {{ done.checks.length }} figures Pulley
