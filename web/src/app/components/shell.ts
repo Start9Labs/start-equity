@@ -30,14 +30,17 @@ import { CapTableService } from '../services/cap-table.service'
       @if (service.package()?.issuer; as issuer) {
         <span class="issuer">{{ issuer.legal_name }}</span>
       }
-      <tui-textfield class="as-of">
-        <label tuiLabel>As of</label>
-        <input
-          tuiInputDate
-          [ngModel]="day()"
-          (ngModelChange)="$event && service.setAsOf($event.toJSON())"
-        />
-      </tui-textfield>
+      <label class="as-of">
+        <span>As of</span>
+        <tui-textfield>
+          <input
+            tuiInputDate
+            aria-label="As of"
+            [ngModel]="day()"
+            (ngModelChange)="$event && service.setAsOf($event.toJSON())"
+          />
+        </tui-textfield>
+      </label>
       <button
         tuiIconButton
         appearance="flat-grayscale"
@@ -48,42 +51,44 @@ import { CapTableService } from '../services/cap-table.service'
         Switch theme
       </button>
     </header>
-    <section>
-      <aside [tuiNavigationAside]="open()">
-        @for (route of routes; track $index) {
-          <a
-            tuiAsideItem
-            routerLinkActive="active"
-            [iconStart]="route.icon"
-            [routerLink]="route.link"
-          >
-            {{ route.name }}
-          </a>
-        }
-        <footer>
-          <button
-            tuiAsideItem
-            type="button"
-            [iconStart]="open() ? '@tui.chevron-left' : '@tui.chevron-right'"
-            (click)="open.set(!open())"
-          >
-            {{ open() ? 'Collapse' : 'Expand' }}
-          </button>
-        </footer>
-      </aside>
-      <main tuiNavigationMain>
-        <tui-scrollbar>
-          <router-outlet />
-        </tui-scrollbar>
-      </main>
-    </section>
+    <aside [tuiNavigationAside]="open()">
+      @for (route of routes; track $index) {
+        <a
+          tuiAsideItem
+          routerLinkActive="active"
+          [iconStart]="route.icon"
+          [routerLink]="route.link"
+        >
+          {{ route.name }}
+        </a>
+      }
+      <footer>
+        <button
+          tuiAsideItem
+          type="button"
+          [iconStart]="open() ? '@tui.chevron-left' : '@tui.chevron-right'"
+          (click)="open.set(!open())"
+        >
+          {{ open() ? 'Collapse' : 'Expand' }}
+        </button>
+      </footer>
+    </aside>
+    <main>
+      <tui-scrollbar>
+        <router-outlet />
+      </tui-scrollbar>
+    </main>
   `,
   styles: `
     :host {
-      display: flex;
-      flex-direction: column;
+      display: grid;
+      grid-template: 3rem 1fr / min-content 1fr;
       block-size: 100%;
       overflow: hidden;
+    }
+
+    header {
+      grid-column: span 2;
     }
 
     h1 {
@@ -100,29 +105,42 @@ import { CapTableService } from '../services/cap-table.service'
     }
 
     .as-of {
-      inline-size: 11rem;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
       margin-inline-start: auto;
+      color: var(--tui-text-secondary);
+
+      tui-textfield {
+        inline-size: 9rem;
+      }
     }
 
-    section {
-      display: flex;
-      flex: 1;
+    main {
+      isolation: isolate;
       overflow: hidden;
       background: var(--tui-background-base-alt);
     }
 
     tui-scrollbar {
-      min-inline-size: 100%;
-      padding: 1.5rem;
+      block-size: 100%;
+    }
+
+    :where(router-outlet) + ::ng-deep :where(*) {
+      display: block;
+      inline-size: min(100% - 3rem, 90rem);
+      margin: 1.5rem auto;
     }
 
     :host-context(tui-root._mobile) {
-      .issuer {
+      .issuer,
+      .as-of span {
         display: none;
       }
 
-      tui-scrollbar {
-        padding: 1rem;
+      :where(router-outlet) + ::ng-deep :where(*) {
+        inline-size: calc(100% - 2rem);
+        margin-block: 1rem;
       }
     }
   `,
