@@ -141,40 +141,43 @@ function fromTerms(
 
   for (const condition of terms.vesting_conditions) dateOf(condition.id)
 
-  const exact = occurrences.map(({ date, condition }) => ({
-    date,
-    conditionId: condition.id,
-    quantity: exactAmount(quantity, condition),
-  }))
-  const remainders = exact.filter(t => t.quantity === undefined)
-  if (remainders.length) {
-    const rest = quantity.minus(
-      sum(exact.flatMap(t => (t.quantity === undefined ? [] : [t.quantity]))),
-    )
-    if (rest.isNegative()) {
+  const ordered = sortByDate(
+    occurrences.map(({ date, condition }) => ({ date, condition })),
+  ).sort(
+    (a, b) =>
+      a.date.localeCompare(b.date) ||
+      Number(!!a.condition.portion?.remainder) -
+        Number(!!b.condition.portion?.remainder),
+  )
+  let vested = ZERO
+  const exact = ordered.map(({ date, condition }) => {
+    const unvested = quantity.minus(vested)
+    if (condition.portion?.remainder && unvested.isNegative()) {
       throw new EngineError(`${terms.id}: vesting amounts exceed ${quantity}`)
     }
-    for (const t of remainders) t.quantity = rest.div(remainders.length)
-  }
+    const amount = exactAmount(quantity, unvested, condition)
+    vested = vested.plus(amount)
+    return { date, conditionId: condition.id, quantity: amount }
+  })
 
   return allocate(
     terms.allocation_type,
-    sortByDate(exact.map(t => ({ ...t, quantity: t.quantity ?? ZERO }))).filter(
-      t => !t.quantity.isZero(),
-    ),
+    exact.filter(t => !t.quantity.isZero()),
   )
 }
 
-/** Undefined marks a `remainder` portion, filled in once the others are known. */
+/** A `remainder` portion is a fraction of what has yet to vest when it triggers. */
 function exactAmount(
   quantity: Decimal,
+  unvested: Decimal,
   condition: VestingCondition,
-): Decimal | undefined {
+): Decimal {
   if (condition.quantity !== undefined) return dec(condition.quantity)
   const portion = condition.portion
   if (!portion) return ZERO
-  if (portion.remainder) return undefined
-  return quantity.mul(portion.numerator).div(portion.denominator)
+  return (portion.remainder ? unvested : quantity)
+    .mul(portion.numerator)
+    .div(portion.denominator)
 }
 
 function allocate(type: AllocationType, tranches: Tranche[]): Tranche[] {

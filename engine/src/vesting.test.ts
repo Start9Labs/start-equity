@@ -253,6 +253,39 @@ describe('vestingSchedule', () => {
     assert.deepEqual(quantities(terms), [40, 60])
   })
 
+  test('a remainder portion is a fraction of what is still unvested', () => {
+    const terms: VestingTerms = {
+      ...thirds('CUMULATIVE_ROUNDING'),
+      vesting_conditions: [
+        {
+          id: 'start',
+          quantity: '0',
+          trigger: { type: 'VESTING_START_DATE' },
+          next_condition_ids: ['first', 'half', 'rest'],
+        },
+        {
+          id: 'first',
+          quantity: '40',
+          trigger: { type: 'VESTING_SCHEDULE_ABSOLUTE', date: '2024-06-01' },
+          next_condition_ids: [],
+        },
+        {
+          id: 'half',
+          portion: { numerator: '1', denominator: '2', remainder: true },
+          trigger: { type: 'VESTING_SCHEDULE_ABSOLUTE', date: '2025-06-01' },
+          next_condition_ids: [],
+        },
+        {
+          id: 'rest',
+          portion: { numerator: '1', denominator: '3', remainder: true },
+          trigger: { type: 'VESTING_SCHEDULE_ABSOLUTE', date: '2026-06-01' },
+          next_condition_ids: [],
+        },
+      ],
+    }
+    assert.deepEqual(quantities(terms), [40, 30, 10])
+  })
+
   test('acceleration vests early and later tranches shrink to fit', () => {
     const schedule = vestingSchedule({
       quantity: dec(48000),
