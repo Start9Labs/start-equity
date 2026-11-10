@@ -7,7 +7,7 @@ import {
   type SecurityTransaction,
 } from '@start-equity/engine'
 import { TuiTable } from '@taiga-ui/addon-table'
-import { TuiLink, TuiLoader, TuiTitle } from '@taiga-ui/core'
+import { TuiLink, TuiLoader, TuiTitle, TuiIcon } from '@taiga-ui/core'
 import { TuiBadge } from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
 import { Tiles, type Tile } from '../../components/tiles'
@@ -50,6 +50,7 @@ interface HistoryRow {
 
       <div tuiCardLarge="compact" appearance="floating">
         <header tuiHeader="body-l">
+          <tui-icon icon="@tui.history" />
           <h3 tuiTitle>History</h3>
         </header>
         <table tuiTable class="g-table">
@@ -89,6 +90,7 @@ interface HistoryRow {
       @if (security.schedule.length > 1) {
         <div tuiCardLarge="compact" appearance="floating">
           <header tuiHeader="body-l">
+            <tui-icon icon="@tui.calendar-clock" />
             <h3 tuiTitle>Vesting schedule</h3>
           </header>
           <table tuiTable class="g-table">
@@ -130,8 +132,9 @@ interface HistoryRow {
   `,
   styles: `
     :host {
-      display: grid;
-      gap: 1.5rem;
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
     }
 
     h2 {
@@ -145,6 +148,7 @@ interface HistoryRow {
     }
   `,
   imports: [
+    TuiIcon,
     KindPipe,
     QuantityPipe,
     RouterLink,

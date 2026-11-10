@@ -1,6 +1,6 @@
 import { TitleCasePipe } from '@angular/common'
 import { Component, computed, inject, input } from '@angular/core'
-import { TuiLoader, TuiTitle } from '@taiga-ui/core'
+import { TuiLoader, TuiTitle, TuiIcon } from '@taiga-ui/core'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
 import { SecuritiesTable } from '../../components/securities-table'
 import { Tiles, type Tile } from '../../components/tiles'
@@ -23,6 +23,7 @@ import { CapTableService } from '../../services/cap-table.service'
       <section [appTiles]="tiles()"></section>
       <div tuiCardLarge="compact" appearance="floating">
         <header tuiHeader="body-l">
+          <tui-icon icon="@tui.scroll-text" />
           <h3 tuiTitle>Securities</h3>
         </header>
         <table [appSecurities]="securities()" [holder]="false"></table>
@@ -42,11 +43,13 @@ import { CapTableService } from '../../services/cap-table.service'
   `,
   styles: `
     :host {
-      display: grid;
-      gap: 1.5rem;
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
     }
   `,
   imports: [
+    TuiIcon,
     RelationshipPipe,
     SecuritiesTable,
     Tiles,

@@ -1,5 +1,5 @@
 import { Component, computed, inject } from '@angular/core'
-import { TuiLoader, TuiTitle } from '@taiga-ui/core'
+import { TuiLoader, TuiTitle, TuiIcon } from '@taiga-ui/core'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
 import { SecuritiesTable } from '../../components/securities-table'
 import { CapTableService } from '../../services/cap-table.service'
@@ -9,6 +9,7 @@ import { CapTableService } from '../../services/cap-table.service'
     @if (service.snapshot(); as s) {
       <div tuiCardLarge="compact" appearance="floating">
         <header tuiHeader="body-l">
+          <tui-icon icon="@tui.scroll-text" />
           <h3 tuiTitle>Securities</h3>
         </header>
         <table [appSecurities]="securities()"></table>
@@ -23,6 +24,7 @@ import { CapTableService } from '../../services/cap-table.service'
     }
   `,
   imports: [
+    TuiIcon,
     SecuritiesTable,
     TuiBlockStatus,
     TuiCardLarge,

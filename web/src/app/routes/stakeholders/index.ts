@@ -3,7 +3,7 @@ import { Component, computed, inject } from '@angular/core'
 import { RouterLink } from '@angular/router'
 import type { Holding, Stakeholder } from '@start-equity/engine'
 import { TuiComparator, TuiTable } from '@taiga-ui/addon-table'
-import { TuiLink, TuiLoader, TuiTitle } from '@taiga-ui/core'
+import { TuiLink, TuiLoader, TuiTitle, TuiIcon } from '@taiga-ui/core'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
 import { OwnershipPipe, QuantityPipe } from '../../pipes/format'
 import { RelationshipPipe } from '../../pipes/labels'
@@ -19,6 +19,7 @@ interface Row {
     @if (service.snapshot()) {
       <div tuiCardLarge="compact" appearance="floating">
         <header tuiHeader="body-l">
+          <tui-icon icon="@tui.users" />
           <h3 tuiTitle>Stakeholders</h3>
         </header>
         <table tuiTable class="g-table">
@@ -82,6 +83,7 @@ interface Row {
     }
   `,
   imports: [
+    TuiIcon,
     OwnershipPipe,
     QuantityPipe,
     RelationshipPipe,

@@ -32,6 +32,7 @@ import { TuiDay } from '@taiga-ui/cdk'
 import {
   TuiButton,
   TuiError,
+  TuiIcon,
   TuiInput,
   TuiNotification,
   TuiNotificationService,
@@ -90,6 +91,7 @@ type ScheduleGroup = FormGroup<{
 
     <section tuiCardLarge appearance="floating">
       <header tuiHeader="body-l">
+        <tui-icon icon="@tui.file-spreadsheet" />
         <hgroup tuiTitle>
           <h2>Exports</h2>
           <p tuiSubtitle>
@@ -126,6 +128,7 @@ type ScheduleGroup = FormGroup<{
     @if (survey().value; as s) {
       <form tuiCardLarge appearance="floating" tuiForm="m" [formGroup]="form">
         <header tuiHeader="body-l">
+          <tui-icon icon="@tui.sliders-horizontal" />
           <hgroup tuiTitle>
             <h2>{{ s.legalName }}</h2>
             <p tuiSubtitle>As of {{ s.asOf }}. What the export leaves out:</p>
@@ -136,6 +139,7 @@ type ScheduleGroup = FormGroup<{
           <tui-textfield>
             <label tuiLabel>Formation date</label>
             <input tuiInputDate formControlName="formation_date" />
+            <tui-calendar *tuiDropdown />
           </tui-textfield>
           <tui-error formControlName="formation_date" />
           <tui-textfield>
@@ -253,6 +257,7 @@ type ScheduleGroup = FormGroup<{
     @if (corrections().length) {
       <section tuiCardLarge appearance="floating">
         <header tuiHeader="body-l">
+          <tui-icon icon="@tui.pencil-line" />
           <h2 tuiTitle>Corrections</h2>
         </header>
         <table tuiTable class="g-table">
@@ -313,6 +318,7 @@ type ScheduleGroup = FormGroup<{
           }
           @if (done.adjustments.length) {
             <header tuiHeader="body-l">
+              <tui-icon icon="@tui.calendar-clock" />
               <hgroup tuiTitle>
                 <h2>Dates moved</h2>
                 <p tuiSubtitle>
@@ -367,13 +373,10 @@ type ScheduleGroup = FormGroup<{
     }
   `,
   styles: `
-    header[tuiHeader]:first-child {
-      margin-block-end: 1.25rem;
-    }
-
-    section,
-    form[tuiCardLarge] {
-      margin-block-end: 1rem;
+    :host {
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
     }
 
     fieldset {
@@ -421,6 +424,7 @@ type ScheduleGroup = FormGroup<{
     TuiFiles,
     TuiForm,
     TuiHeader,
+    TuiIcon,
     TuiInput,
     TuiInputDate,
     TuiNotification,

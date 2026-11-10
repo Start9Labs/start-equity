@@ -3,7 +3,7 @@ import { Component, computed, inject } from '@angular/core'
 import { RouterLink } from '@angular/router'
 import type { Holding, Stakeholder } from '@start-equity/engine'
 import { TuiComparator, TuiTable } from '@taiga-ui/addon-table'
-import { TuiLink, TuiLoader, TuiTitle } from '@taiga-ui/core'
+import { TuiLink, TuiLoader, TuiTitle, TuiIcon } from '@taiga-ui/core'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
 import { AuthorizedPipe, OwnershipPipe, QuantityPipe } from '../../pipes/format'
 import { CapTableService } from '../../services/cap-table.service'
@@ -56,6 +56,7 @@ interface Row {
 
       <div tuiCardLarge="compact" appearance="floating">
         <header tuiHeader="body-l">
+          <tui-icon icon="@tui.users" />
           <h3 tuiTitle>Holdings</h3>
         </header>
         <table tuiTable class="g-table">
@@ -156,6 +157,7 @@ interface Row {
 
       <div tuiCardLarge="compact" appearance="floating">
         <header tuiHeader="body-l">
+          <tui-icon icon="@tui.layers" />
           <h3 tuiTitle>Stock classes</h3>
         </header>
         <table tuiTable class="g-table">
@@ -194,6 +196,7 @@ interface Row {
       @if (s.stockPlans.size) {
         <div tuiCardLarge="compact" appearance="floating">
           <header tuiHeader="body-l">
+            <tui-icon icon="@tui.briefcase-business" />
             <h3 tuiTitle>Equity plans</h3>
           </header>
           <table tuiTable class="g-table">
@@ -245,8 +248,9 @@ interface Row {
   `,
   styles: `
     :host {
-      display: grid;
-      gap: 1.5rem;
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
     }
 
     .totals {
@@ -256,6 +260,7 @@ interface Row {
     }
   `,
   imports: [
+    TuiIcon,
     AuthorizedPipe,
     KeyValuePipe,
     OwnershipPipe,

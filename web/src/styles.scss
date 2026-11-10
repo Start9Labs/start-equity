@@ -1,7 +1,18 @@
+::selection {
+  background-color: var(--tui-service-selection-background);
+}
+
+tui-textfield {
+  --tui-background-neutral-1: var(--tui-background-elevation-2);
+  --tui-background-neutral-1-hover: var(--tui-background-elevation-3);
+}
+
 html,
 body {
   block-size: 100%;
   margin: 0;
+  isolation: isolate;
+  overflow-x: hidden;
 }
 
 body {
@@ -9,19 +20,37 @@ body {
   color: var(--tui-text-primary);
 }
 
+ng-component {
+  display: block;
+}
+
 .g-table {
   inline-size: 100%;
+  background: var(--tui-background-elevation-1);
+  border: 1px solid var(--tui-background-neutral-1);
+  border-radius: var(--tui-radius-s);
+  // Separate borders so border-radius works; overflow clips the cell backgrounds to the corners.
   border-collapse: separate;
   border-spacing: 0;
+  overflow: hidden;
+
+  thead tr {
+    background: var(--tui-background-elevation-2);
+  }
+
+  tr:nth-child(even) {
+    background: var(--tui-background-neutral-1);
+  }
 
   th,
   td {
     block-size: var(--tui-height-m);
     padding: 0 1rem;
     text-align: start;
+    // Taiga's tuiTh/tuiTd put a full border and an opaque background on every cell.
     background: transparent;
-    border: 0;
-    border-block-end: 1px solid var(--tui-border-normal);
+    border: none;
+    border-block-end: 1px solid var(--tui-background-neutral-1);
   }
 
   tbody tr:last-child td,
@@ -34,9 +63,25 @@ body {
   }
 }
 
+[tuiTheme='dark'] .g-table tr:nth-child(even) {
+  background: rgba(0, 0, 0, 0.1);
+}
+
 .g-num {
   text-align: end !important;
   font-variant-numeric: tabular-nums;
+}
+
+[tuiCardLarge] {
+  overflow: auto !important;
+  scrollbar-width: none;
+  // Floating cards side by side pool their shadows into a grey wash in the light theme.
+  --tui-shadow-medium: none;
+
+  [tuiHeader] {
+    position: sticky;
+    inset-inline-start: 0;
+  }
 }
 
 tui-root._mobile .g-table {
@@ -47,7 +92,11 @@ tui-root._mobile .g-table {
   tr {
     display: block;
     padding-block: 0.5rem;
-    border-block-end: 1px solid var(--tui-border-normal);
+    border-block-end: 1px solid var(--tui-background-neutral-1);
+  }
+
+  tr:last-child {
+    border-block-end: 0;
   }
 
   td {
