@@ -34,7 +34,15 @@ import {
 
 export type { Check } from './reconcile.ts'
 export type { Schedule } from './schedules.ts'
-export type { Cell, Correction, Row, Sheet, Workbook } from './workbook.ts'
+export { CellError } from './workbook.ts'
+export type {
+  Cell,
+  CellRef,
+  Correction,
+  Row,
+  Sheet,
+  Workbook,
+} from './workbook.ts'
 
 /** What the operator supplies that Pulley's export does not carry. */
 export interface PulleySettings {
@@ -101,6 +109,54 @@ const nonEmpty = <T>(items: T[], context: string): [T, ...T[]] => {
 
 const SOURCE = /^(Repurchased|Transferred) from (\S+)$/
 
+/** The company name and as-of date in the Ownership report's heading. */
+function report(capTable: Workbook): { legalName: string; asOf: IsoDate } {
+  const ownership = sheetNamed(capTable, 'Ownership')
+  const legalName = textOf(cellAt(ownership, 'A1'))
+  if (!legalName) throw new EngineError('Ownership A1: no company name')
+  const asOf = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(
+    textOf(cellAt(ownership, 'I2')) ?? '',
+  )
+  if (textOf(cellAt(ownership, 'H2')) !== 'As of Date:' || !asOf) {
+    throw new EngineError('Ownership I2: no as-of date')
+  }
+  return {
+    legalName,
+    asOf: `${asOf[3]}-${asOf[1]!.padStart(2, '0')}-${asOf[2]!.padStart(2, '0')}`,
+  }
+}
+
+export interface PulleySurvey {
+  legalName: string
+  asOf: IsoDate
+  /** The names `PulleySettings` must cover, in workbook order. */
+  stockClasses: string[]
+  stockPlans: string[]
+  schedules: string[]
+}
+
+/** What a cap table workbook holds that the operator must describe before it can import. */
+export function surveyPulley(capTable: Workbook): PulleySurvey {
+  const stockSheets = capTable.sheets.filter(isStockSheet)
+  const planSheets = capTable.sheets.filter(isPlanSheet)
+  const lines = [
+    ...stockSheets.flatMap(s => table(s, 'Certificate ID')),
+    ...planSheets.flatMap(s =>
+      table(s, 'Certificate ID').filter(
+        l => l.text('Grant Type') !== undefined,
+      ),
+    ),
+  ]
+  return {
+    ...report(capTable),
+    stockClasses: stockSheets.map(s => s.name.replace(/^[A-Za-z0-9]+-/, '')),
+    stockPlans: planSheets.map(s => s.name),
+    schedules: [
+      ...new Set(lines.flatMap(l => l.text('Vesting Schedule') ?? [])),
+    ],
+  }
+}
+
 export function importPulley(
   capTable: Workbook,
   stakeholderBook: Workbook,
@@ -110,15 +166,7 @@ export function importPulley(
   const money = (amount: Numeric): Monetary => ({ amount, currency })
   const adjustments: string[] = []
 
-  const ownership = sheetNamed(capTable, 'Ownership')
-  const legalName = textOf(cellAt(ownership, 'A1'))
-  if (!legalName) throw new EngineError('Ownership A1: no company name')
-  const asOfText = textOf(cellAt(ownership, 'I2'))
-  const asOfMatch = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(asOfText ?? '')
-  if (textOf(cellAt(ownership, 'H2')) !== 'As of Date:' || !asOfMatch) {
-    throw new EngineError('Ownership I2: no as-of date')
-  }
-  const asOf = `${asOfMatch[3]}-${asOfMatch[1]!.padStart(2, '0')}-${asOfMatch[2]!.padStart(2, '0')}`
+  const { legalName, asOf } = report(capTable)
 
   // Stakeholders, in the order of the stakeholder export.
   const stakeholders: Stakeholder[] = []
@@ -131,13 +179,15 @@ export function importPulley(
     const type = line.requireText('Type')
     const relationship = line.text('Relationship')
     if (relationship && !RELATIONSHIPS[relationship]) {
-      throw new EngineError(
-        `${line.sheet} ${line.key}, Relationship: "${relationship}" is not a relationship OCF knows`,
+      throw line.error(
+        'Relationship',
+        `: "${relationship}" is not a relationship OCF knows`,
       )
     }
     if (type !== 'Individual' && type !== 'Institution') {
-      throw new EngineError(
-        `${line.sheet} ${line.key}, Type: "${type}" is neither Individual nor Institution`,
+      throw line.error(
+        'Type',
+        `: "${type}" is neither Individual nor Institution`,
       )
     }
     const id = `sh-${stakeholders.length + 1}`
@@ -145,9 +195,7 @@ export function importPulley(
     const taxId = line.text('SSN')
     const country = line.text('Country')
     if (taxId && !country) {
-      throw new EngineError(
-        `${line.sheet} ${line.key}: a tax id needs a Country`,
-      )
+      throw line.error('Country', ' is empty, and the SSN needs one')
     }
     stakeholders.push({
       id,
@@ -173,9 +221,7 @@ export function importPulley(
     const name = line.requireText(column)
     const id = stakeholderIds.get(name)
     if (!id) {
-      throw new EngineError(
-        `${line.sheet} ${line.key}: "${name}" is not in the stakeholder export`,
-      )
+      throw line.error(column, `: "${name}" is not in the stakeholder export`)
     }
     return id
   }
@@ -347,8 +393,9 @@ export function importPulley(
       const paid = line.amount('Amount Paid for Repurchase')
       const price = dec(paid).div(repurchased)
       if (!price.mul(repurchased).eq(paid) || price.decimalPlaces() > 10) {
-        throw new EngineError(
-          `${line.sheet} ${line.key}: ${paid} paid for ${repurchased} shares is not an exact price per share; correct Amount Paid for Repurchase`,
+        throw line.error(
+          'Amount Paid for Repurchase',
+          `: ${paid} for ${repurchased} shares is not an exact price per share`,
         )
       }
       const balance = balances[0]
@@ -379,8 +426,9 @@ export function importPulley(
         targets.length !== sources.length ||
         targets.some(t => !sources.includes(t))
       ) {
-        throw new EngineError(
-          `${line.sheet} ${line.key}: Transferred To (${targets.join(', ')}) does not match the certificates transferred from it (${sources.join(', ')})`,
+        throw line.error(
+          'Transferred To',
+          `: ${targets.join(', ')} are not the certificates transferred from it (${sources.join(', ')})`,
         )
       }
       const owner = stakeholderOf(line, 'Stakeholder Name')

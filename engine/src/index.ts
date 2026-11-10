@@ -19,12 +19,16 @@ export {
   type Snapshot,
 } from './ledger.ts'
 export {
+  CellError,
   importPulley,
+  surveyPulley,
   type Cell,
+  type CellRef,
   type Check,
   type Correction,
   type PulleyImport,
   type PulleySettings,
+  type PulleySurvey,
   type Row,
   type Schedule,
   type Sheet,

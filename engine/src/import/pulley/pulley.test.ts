@@ -3,7 +3,9 @@ import { describe, test } from 'node:test'
 import { assertValidOcf } from '../../ocf/validate.testing.ts'
 import { EngineError } from '../../package.ts'
 import {
+  CellError,
   importPulley,
+  surveyPulley,
   type Cell,
   type PulleySettings,
   type Row,
@@ -583,6 +585,23 @@ const edit = (
   return book
 }
 
+describe('surveyPulley', () => {
+  test('lists what the settings must describe', () => {
+    assert.deepEqual(surveyPulley(capTable()), {
+      legalName: 'Example Robotics, Inc.',
+      asOf: '2026-11-10',
+      stockClasses: ['Common', 'Series Seed 1', 'Series Seed'],
+      stockPlans: [PLAN_NAME],
+      schedules: [
+        '4y monthly',
+        CLIFF,
+        'Custom - See RSA for details',
+        'Fully vested',
+      ],
+    })
+  })
+})
+
 describe('importPulley', () => {
   test('ties out against every figure Pulley reports', () => {
     const result = importPulley(capTable(), stakeholderBook(), settings())
@@ -689,6 +708,14 @@ describe('importPulley', () => {
         `${PLAN_NAME} O-2, Date of Cancellation: 0204-03-15 is not a plausible date; correct it`,
       ),
     )
+    assert.throws(
+      () => importPulley(book, stakeholderBook(), settings()),
+      (error: unknown) =>
+        error instanceof CellError &&
+        error.cell.sheet === PLAN_NAME &&
+        error.cell.key === 'O-2' &&
+        error.cell.column === 'Date of Cancellation',
+    )
     const fixed = settings()
     fixed.corrections = [
       {
@@ -714,7 +741,7 @@ describe('importPulley', () => {
     )
     assert.throws(
       () => importPulley(book, stakeholderBook(), settings()),
-      /CS-2: 1000\.0000000000001 paid for 100000 shares is not an exact price per share/,
+      /CS-2, Amount Paid for Repurchase: 1000\.0000000000001 for 100000 shares is not an exact price per share/,
     )
   })
 
@@ -722,7 +749,7 @@ describe('importPulley', () => {
     const book = edit(capTable(), 'CS-Common', 'CS-3', 'Transferred To', 'CS-4')
     assert.throws(
       () => importPulley(book, stakeholderBook(), settings()),
-      /CS-3: Transferred To \(CS-4\) does not match the certificates transferred from it \(CS-4, CS-5\)/,
+      /CS-3, Transferred To: CS-4 are not the certificates transferred from it \(CS-4, CS-5\)/,
     )
   })
 

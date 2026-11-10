@@ -24,11 +24,25 @@ export interface Workbook {
   sheets: Sheet[]
 }
 
-/** An operator's fix for one cell, found by sheet, the row's key value and the column header. */
-export interface Correction {
+/** A cell, as a correction or an error names it. */
+export interface CellRef {
   sheet: string
   key: string
   column: string
+}
+
+/** An input the import cannot use, at a cell a correction can replace. */
+export class CellError extends EngineError {
+  readonly cell: CellRef
+
+  constructor(message: string, cell: CellRef) {
+    super(message)
+    this.cell = cell
+  }
+}
+
+/** An operator's fix for one cell, found by sheet, the row's key value and the column header. */
+export interface Correction extends CellRef {
   value: string
 }
 
@@ -89,6 +103,14 @@ export class Line {
     return `${this.sheet} ${this.key}, ${column}`
   }
 
+  error(column: string, problem: string): CellError {
+    return new CellError(`${this.#where(column)}${problem}`, {
+      sheet: this.sheet,
+      key: this.key,
+      column,
+    })
+  }
+
   cell(column: string): Cell | undefined {
     return this.#cells.get(column)
   }
@@ -96,17 +118,14 @@ export class Line {
   text(column: string): string | undefined {
     const cell = this.cell(column)
     if (cell && 'formula' in cell) {
-      throw new EngineError(
-        `${this.#where(column)}: expected a value, found a formula`,
-      )
+      throw this.error(column, `: expected a value, found a formula`)
     }
     return textOf(cell)
   }
 
   requireText(column: string): string {
     const value = this.text(column)
-    if (value === undefined)
-      throw new EngineError(`${this.#where(column)} is empty`)
+    if (value === undefined) throw this.error(column, ` is empty`)
     return value
   }
 
@@ -122,21 +141,15 @@ export class Line {
     if ('formula' in cell) {
       const constant = /^\(?\s*(-?\d+(?:\.\d+)?)\s*\)?$/.exec(cell.formula)
       if (constant) return constant[1]!
-      throw new EngineError(
-        `${this.#where(column)}: formula ${cell.formula} has no stored value`,
-      )
+      throw this.error(column, `: formula ${cell.formula} has no stored value`)
     }
     const value = textOf(cell)
     if (value === undefined) return undefined
     if (!('number' in cell) && !/^-?\d+(\.\d+)?$/.test(value)) {
-      throw new EngineError(
-        `${this.#where(column)}: "${value}" is not a number`,
-      )
+      throw this.error(column, `: "${value}" is not a number`)
     }
     if (!dec(value).isFinite())
-      throw new EngineError(
-        `${this.#where(column)}: "${value}" is not a number`,
-      )
+      throw this.error(column, `: "${value}" is not a number`)
     return value
   }
 
@@ -152,21 +165,17 @@ export class Line {
       : us
         ? `${us[3]}-${us[1]!.padStart(2, '0')}-${us[2]!.padStart(2, '0')}`
         : undefined
-    if (!date)
-      throw new EngineError(`${this.#where(column)}: "${value}" is not a date`)
+    if (!date) throw this.error(column, `: "${value}" is not a date`)
     const year = Number(date.slice(0, 4))
     if (year < 1900) {
-      throw new EngineError(
-        `${this.#where(column)}: ${date} is not a plausible date; correct it`,
-      )
+      throw this.error(column, `: ${date} is not a plausible date; correct it`)
     }
     return date
   }
 
   requireDate(column: string): IsoDate {
     const value = this.date(column)
-    if (value === undefined)
-      throw new EngineError(`${this.#where(column)} is empty`)
+    if (value === undefined) throw this.error(column, ` is empty`)
     return value
   }
 }
