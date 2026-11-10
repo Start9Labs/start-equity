@@ -3,7 +3,7 @@
 // sheet, emails and phones follow that number, free text is blanked, literal
 // substitutions (a company name) apply everywhere. Everything else is kept.
 //
-//   node scripts/pulley/obfuscate.mjs <export.xlsx> <map.json> <out.xlsx>
+//   node scripts/pulley/obfuscate.mjs <export.xlsx> <map.json> <out.xlsx> [pseudonyms.json]
 //
 // map.json:
 //   {
@@ -18,13 +18,21 @@
 //   }
 // Columns are named by header text or by letter; "*" applies to every sheet and a
 // named sheet adds to it. Rows above the header row see only the substitutions;
-// `keep` values (case-insensitive) stay as they are. The pseudonym table is written beside the output as
-// <export>.pseudonyms.json, beside the original — it maps real values to fake ones,
-// so it stays where the original lives.
-import { readFileSync, writeFileSync } from 'node:fs'
+// `keep` values (case-insensitive) stay as they are. The pseudonym table maps real
+// values to fake ones, so it stays where the original lives: by default
+// <export>.pseudonyms.json beside it. Pass the same table for every export of one
+// company and an existing table is extended, so a person keeps one pseudonym across them.
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import ExcelJS from 'exceljs'
 
-const [, , input, mapPath, output] = process.argv
+const [
+  ,
+  ,
+  input,
+  mapPath,
+  output,
+  table = input?.replace(/\.xlsx$/i, '') + '.pseudonyms.json',
+] = process.argv
 if (!input || !mapPath || !output) {
   console.error(
     'usage: node scripts/pulley/obfuscate.mjs <export.xlsx> <map.json> <out.xlsx>',
@@ -38,12 +46,15 @@ const keep = new Set(
 )
 const KINDS = ['name', 'email', 'phone', 'address', 'taxId', 'blank']
 
-const people = new Map()
+const saved = existsSync(table)
+  ? JSON.parse(readFileSync(table, 'utf8'))
+  : { people: [], pseudonyms: {} }
+const people = new Map(saved.people)
 const numberOf = key => {
   if (!people.has(key)) people.set(key, people.size + 1)
   return String(people.get(key)).padStart(2, '0')
 }
-const pseudonyms = {}
+const { pseudonyms } = saved
 const remember = (kind, original, fake) => {
   ;(pseudonyms[kind] ??= {})[original] = fake
   return fake
@@ -91,17 +102,23 @@ for (const sheet of workbook.worksheets) {
   )) {
     rules[kind] = [...(rules[kind] ?? []), ...columns]
   }
-  // The header row is the first all-text row of three or more cells near the top.
+  // The header row is the widest all-text row of three or more cells near the
+  // top, and the first that wide: title rows above it and all-text data rows
+  // below it pass the same test. inspect.mjs reports the same rows.
   let header
+  let width = 0
   sheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
-    if (header || rowNumber > 10) return
+    if (rowNumber > 10) return
     const cells = []
     row.eachCell({ includeEmpty: false }, cell => cells.push(cell))
     if (
       cells.length >= 3 &&
+      cells.length > width &&
       cells.every(cell => typeof cell.value === 'string')
-    )
+    ) {
       header = row
+      width = cells.length
+    }
   })
   const kindByColumn = new Map()
   for (const kind of KINDS) {
@@ -150,8 +167,10 @@ for (const sheet of workbook.worksheets) {
 }
 
 await workbook.xlsx.writeFile(output)
-const table = input.replace(/\.xlsx$/i, '') + '.pseudonyms.json'
-writeFileSync(table, JSON.stringify(pseudonyms, null, 2) + '\n')
+writeFileSync(
+  table,
+  JSON.stringify({ people: [...people], pseudonyms }, null, 2) + '\n',
+)
 console.log(
   `wrote ${output}; the real-to-fake table is beside the original at ${table} — keep it private`,
 )

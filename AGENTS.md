@@ -40,10 +40,10 @@ A real cap table export never enters the repo, a fixture, CI, or an agent's cont
 
 ```sh
 node scripts/pulley/inspect.mjs export.xlsx manifest.json          # the workbook's shape, no values
-node scripts/pulley/obfuscate.mjs export.xlsx map.json shared.xlsx # pseudonymized copy
+node scripts/pulley/obfuscate.mjs export.xlsx map.json shared.xlsx [pseudonyms.json] # pseudonymized copy
 ```
 
-`inspect` writes sheet names, header rows, and per-column kinds, formats, formulas and masked value shapes; header rows are the only cells copied verbatim, so read the manifest before sharing it. `obfuscate` takes a map of which columns are names, emails, phones, addresses, tax ids or free text and rewrites them with consistent pseudonyms, keeping quantities, prices and dates; it leaves the real-to-fake table beside the original.
+`inspect` writes sheet names, header rows, and per-column kinds, formats, formulas and masked value shapes; header rows are the only cells copied verbatim, so read the manifest before sharing it. `obfuscate` takes a map of which columns are names, emails, phones, addresses, tax ids or free text and rewrites them with consistent pseudonyms, keeping quantities, prices and dates; it leaves the real-to-fake table beside the original. Pass the same table to every export of one company, so a person keeps one pseudonym across them.
 
 ## Operating rules
 
