@@ -13,6 +13,10 @@
     "./fixture/reference-company": {
       "types": "./dist/fixture/reference-company.d.ts",
       "import": "./dist/fixture/reference-company.js"
+    },
+    "./import/pulley": {
+      "types": "./dist/import/pulley/index.d.ts",
+      "import": "./dist/import/pulley/index.js"
     }
   },
   "engines": {

@@ -152,6 +152,7 @@ export default class Shell {
     { name: 'Cap table', icon: '@tui.chart-pie', link: 'cap-table' },
     { name: 'Stakeholders', icon: '@tui.users', link: 'stakeholders' },
     { name: 'Securities', icon: '@tui.scroll-text', link: 'securities' },
+    { name: 'Import', icon: '@tui.upload', link: 'import' },
   ] as const
 
   protected readonly open = linkedSignal<string[], boolean>({

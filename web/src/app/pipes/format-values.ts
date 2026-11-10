@@ -1,4 +1,9 @@
-import type { Decimal, Monetary } from '@start-equity/engine'
+import {
+  dec,
+  type Decimal,
+  type Monetary,
+  type Numeric,
+} from '@start-equity/engine'
 
 const grouped = new Intl.NumberFormat('en-US', { maximumFractionDigits: 10 })
 
@@ -8,10 +13,13 @@ const formatExact = (formatter: Intl.NumberFormat, value: string): string =>
 
 /** A share count or amount with thousands separators, up to ten decimals. */
 export const formatQuantity = (
-  value: Decimal | undefined,
+  value: Decimal | Numeric | undefined,
   zero = '0',
-): string =>
-  value ? (value.isZero() ? zero : formatExact(grouped, value.toFixed(10))) : ''
+): string => {
+  if (value === undefined) return ''
+  const exact = dec(value)
+  return exact.isZero() ? zero : formatExact(grouped, exact.toFixed(10))
+}
 
 /** A fraction as a percentage with two decimals. */
 export const formatOwnership = (value: Decimal | undefined): string =>

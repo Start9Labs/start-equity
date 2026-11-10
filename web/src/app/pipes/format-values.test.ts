@@ -10,6 +10,11 @@ test('quantities retain precision above Number.MAX_SAFE_INTEGER', () => {
   )
 })
 
+test('quantities read OCF decimal strings', () => {
+  assert.equal(formatQuantity('1234567.5'), '1,234,567.5')
+  assert.equal(formatQuantity('0', '-'), '-')
+})
+
 test('money retains every OCF decimal digit', () => {
   assert.equal(
     formatMoney({

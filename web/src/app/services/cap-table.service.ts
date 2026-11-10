@@ -72,6 +72,11 @@ export class CapTableService {
     })
   }
 
+  async replace(pkg: Package): Promise<void> {
+    await this.api.save(pkg)
+    this.package.set(pkg)
+  }
+
   private async load(): Promise<void> {
     try {
       this.package.set(await this.api.package())

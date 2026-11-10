@@ -23,6 +23,7 @@ export const routes: Routes = [
         path: 'securities/:id',
         loadComponent: () => import('./routes/securities/detail'),
       },
+      { path: 'import', loadComponent: () => import('./routes/import') },
       { path: '**', redirectTo: 'cap-table' },
     ],
   },
