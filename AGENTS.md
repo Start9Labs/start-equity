@@ -7,6 +7,7 @@ How to work in this repo, for humans and AI agents alike. `ARCHITECTURE.md` says
 - `README.md` — what this is
 - `ARCHITECTURE.md` — how it's built
 - `AGENTS.md` — this file: setup, conventions, operating rules
+- `FRONTEND.md` — the `web/` app's facts for the `start9-frontend` skill
 
 `CLAUDE.md` imports this file. **Keep these current:** when you change project structure, conventions, build process, or product context, update the relevant file in the same change; don't defer.
 
@@ -51,7 +52,7 @@ node scripts/pulley/obfuscate.mjs export.xlsx map.json shared.xlsx [pseudonyms.j
 - **The engine is framework-free.** No Angular, no Node APIs, no I/O, no floats: `engine/tsconfig.json` sets `lib` to ES2023 alone and `types` to none, and that is the rule, not an oversight.
 - **The engine never returns a plausible wrong number.** An input it can't compute exactly throws `EngineError`. If a supported transaction type misbehaves for some shape of data, fix it or make that shape an error before the change lands — never document it as a limitation.
 - **Never edit `engine/src/ocf/generated.ts`.** Change the vendored schema (`npm run vendor -- <tag>` in `engine/`) and run `npm run generate`; the file carries the coalition's notice and CI diffs it.
-- **Frontend: the `start9-frontend` skill is the standard, not neighbouring code.** Read it before writing a component, and verify every Taiga API against the docs.
+- **Frontend: the `start9-frontend` skill is the standard, not neighbouring code.** Read it and [`FRONTEND.md`](FRONTEND.md) before writing a component, and verify every Taiga API against the docs.
 - **Prettier is enforced by the pre-commit hook.** Never `git commit --no-verify`; fix the formatting.
 - **Fixtures are synthetic.** Never commit a real cap table export, or any real person's or company's ownership data, under any path.
 - **Money, prices and share quantities are decimal strings, never floats.** OCF encodes them as strings; keep them that way from the database to the template.
