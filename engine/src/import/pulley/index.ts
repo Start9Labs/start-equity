@@ -37,6 +37,7 @@ export type { Schedule } from './schedules.ts'
 export { CellError } from './workbook.ts'
 export type {
   Cell,
+  CellInput,
   CellRef,
   Correction,
   Row,
@@ -74,6 +75,9 @@ export interface PulleyImport {
   adjustments: string[]
 }
 
+const STAKEHOLDER_TYPES = ['Individual', 'Institution'] as const
+const CONVERSION_TYPES = ['Post-Money', 'Pre-Money'] as const
+
 const RELATIONSHIPS: Record<string, StakeholderRelationshipType> = {
   Advisor: 'ADVISOR',
   'Board Member': 'BOARD_MEMBER',
@@ -87,6 +91,10 @@ const RELATIONSHIPS: Record<string, StakeholderRelationshipType> = {
   Investor: 'INVESTOR',
   Officer: 'OFFICER',
 }
+const RELATIONSHIP_INPUT = {
+  type: 'choice',
+  options: Object.keys(RELATIONSHIPS),
+} as const
 
 const isStockSheet = (sheet: Sheet) =>
   sheet.rows.some(
@@ -176,18 +184,13 @@ export function importPulley(
     'Name',
     corrections,
   )) {
-    const type = line.requireText('Type')
-    const relationship = line.text('Relationship')
-    if (relationship && !RELATIONSHIPS[relationship]) {
+    const type = line.requireChoice('Type', STAKEHOLDER_TYPES)
+    const relationship = line.text('Relationship', RELATIONSHIP_INPUT)
+    if (relationship && !Object.hasOwn(RELATIONSHIPS, relationship)) {
       throw line.error(
         'Relationship',
         `: "${relationship}" is not a relationship OCF knows`,
-      )
-    }
-    if (type !== 'Individual' && type !== 'Institution') {
-      throw line.error(
-        'Type',
-        `: "${type}" is neither Individual nor Institution`,
+        RELATIONSHIP_INPUT,
       )
     }
     const id = `sh-${stakeholders.length + 1}`
@@ -217,12 +220,19 @@ export function importPulley(
     })
     stakeholderIds.set(line.key, id)
   }
+  const stakeholderInput = {
+    type: 'choice',
+    options: [...stakeholderIds.keys()],
+  } as const
   const stakeholderOf = (line: Line, column: string) => {
-    const name = line.requireText(column)
+    const name = line.requireText(column, stakeholderInput)
     const id = stakeholderIds.get(name)
-    if (!id) {
-      throw line.error(column, `: "${name}" is not in the stakeholder export`)
-    }
+    if (!id)
+      throw line.error(
+        column,
+        `: "${name}" is not in the stakeholder export`,
+        stakeholderInput,
+      )
     return id
   }
 
@@ -504,12 +514,7 @@ export function importPulley(
     }
     const sec = securityId(line.key)
     const principal = line.amount('Principal Issued')
-    const timing = line.requireText('Conversion Type')
-    if (timing !== 'Post-Money' && timing !== 'Pre-Money') {
-      throw new EngineError(
-        `Convertibles ${line.key}: unknown Conversion Type "${timing}"`,
-      )
-    }
+    const timing = line.requireChoice('Conversion Type', CONVERSION_TYPES)
     const cap = line.number('Valuation Cap')
     const discount = line.number('Conversion Discount')
     const issuance: ConvertibleIssuance = {

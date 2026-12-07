@@ -9,7 +9,7 @@ import {
 } from '@start-equity/engine'
 import { TuiDay } from '@taiga-ui/cdk'
 import { map } from 'rxjs'
-import { ApiService } from './api.service'
+import { ApiService, type ImportState } from './api.service'
 
 const isDate = (value: string | null): value is IsoDate => {
   if (!value) return false
@@ -27,9 +27,11 @@ export class CapTableService {
   private readonly router = inject(Router)
 
   private readonly loadError = signal<unknown>(undefined)
+  private readonly importState = signal<ImportState | undefined>(undefined)
 
   /** Undefined while loading, null before anything is saved. */
   readonly package = signal<Package | null | undefined>(undefined)
+  readonly importing = computed(() => this.importState()?.importing ?? null)
   readonly asOf = toSignal(
     inject(ActivatedRoute).queryParamMap.pipe(
       map(params => {
@@ -73,16 +75,23 @@ export class CapTableService {
     })
   }
 
-  async replace(pkg: Package, note: string): Promise<void> {
-    await this.api.save(pkg, note)
+  observeImport({ importRevision, importing }: ImportState): void {
+    if (importRevision >= (this.importState()?.importRevision ?? 0))
+      this.importState.set({ importRevision, importing })
+  }
+
+  acceptPackage(pkg: Package): void {
     this.package.set(pkg)
+    this.loadError.set(undefined)
   }
 
   private async load(): Promise<void> {
     try {
-      this.package.set(await this.api.package())
+      const { package: pkg, ...state } = await this.api.capTable()
+      if (this.package() === undefined) this.package.set(pkg)
+      this.observeImport(state)
     } catch (error) {
-      this.loadError.set(error)
+      if (this.package() === undefined) this.loadError.set(error)
     }
   }
 }

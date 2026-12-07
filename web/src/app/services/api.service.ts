@@ -1,11 +1,35 @@
 import { Service } from '@angular/core'
 import type { Package } from '@start-equity/engine'
+import type { ImportDraft } from '../routes/import/draft'
 
 export type Role = 'admin' | 'viewer'
 
 export interface SessionUser {
   username: string
   role: Role
+}
+
+/** Who started the import in progress, and when it last changed. */
+export interface ImportStatus {
+  startedBy: string | null
+  startedAt: string
+  updatedBy: string | null
+  updatedAt: string
+}
+
+export interface ImportState {
+  /** The revision of the last observed draft, including when it is empty. */
+  importRevision: number
+  importing: ImportStatus | null
+}
+
+export interface SavedDraft extends ImportState {
+  draft: ImportDraft | null
+}
+
+export interface CapTable extends ImportState {
+  /** Null before the first save. */
+  package: Package | null
 }
 
 export class ApiError extends Error {
@@ -22,9 +46,19 @@ export abstract class ApiService {
   abstract session(): Promise<SessionUser | null>
   abstract signIn(username: string, password: string): Promise<SessionUser>
   abstract signOut(): Promise<void>
-  /** The saved cap table, or null before the first save. */
-  abstract package(): Promise<Package | null>
-  abstract save(pkg: Package, note: string): Promise<void>
+  abstract capTable(): Promise<CapTable>
+  /** Saves the package and ends the import at the observed revision. */
+  abstract finishImport(
+    pkg: Package,
+    note: string,
+    importRevision: number,
+  ): Promise<ImportState>
+  abstract importDraft(): Promise<SavedDraft>
+  abstract saveImport(
+    draft: ImportDraft,
+    importRevision: number,
+  ): Promise<ImportState>
+  abstract discardImport(importRevision: number): Promise<ImportState>
 }
 
 @Service()
@@ -46,14 +80,32 @@ export class LiveApiService implements ApiService {
     return this.call('DELETE', '/_api/session')
   }
 
-  async package(): Promise<Package | null> {
-    return (
-      await this.call<{ package: Package | null }>('GET', '/_api/package')
-    ).package
+  capTable(): Promise<CapTable> {
+    return this.call('GET', '/_api/package')
   }
 
-  async save(pkg: Package, note: string): Promise<void> {
-    await this.call('PUT', '/_api/package', { package: pkg, note })
+  finishImport(
+    pkg: Package,
+    note: string,
+    importRevision: number,
+  ): Promise<ImportState> {
+    return this.call('PUT', '/_api/package', {
+      package: pkg,
+      note,
+      importRevision,
+    })
+  }
+
+  importDraft(): Promise<SavedDraft> {
+    return this.call('GET', '/_api/import')
+  }
+
+  saveImport(draft: ImportDraft, importRevision: number): Promise<ImportState> {
+    return this.call('PUT', '/_api/import', { draft, importRevision })
+  }
+
+  discardImport(importRevision: number): Promise<ImportState> {
+    return this.call('DELETE', '/_api/import', { importRevision })
   }
 
   private async call<T>(

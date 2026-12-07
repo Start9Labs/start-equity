@@ -67,12 +67,18 @@ export interface Holding {
   /** Outstanding investment amounts by currency. */
   convertibles: Map<string, Decimal>
   fullyDiluted: Decimal
+  /** Share of the fully diluted total. */
   ownership: Decimal
+  /** Outstanding shares times each class's votes per share. */
+  votes: Decimal
+  /** Share of all votes. */
+  voting: Decimal
 }
 
 export interface ClassState {
   authorized: Decimal | 'UNLIMITED' | 'NOT APPLICABLE'
   conversionRatio: Decimal
+  votesPerShare: Decimal
   outstanding: Decimal
   asConverted: Decimal
 }
@@ -106,6 +112,7 @@ export interface Snapshot {
     fullyDiluted: Decimal
     /** Outstanding investment amounts by currency. */
     convertibles: Map<string, Decimal>
+    votes: Decimal
   }
 }
 
@@ -280,6 +287,10 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
             `${c.id}: authorized shares`,
           ),
           conversionRatio: classRatio(c),
+          votesPerShare: nonNegative(
+            dec(c.votes_per_share),
+            `${c.id}: votes per share`,
+          ),
           outstanding: ZERO,
           asConverted: ZERO,
         },
@@ -850,6 +861,8 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
         convertibles: new Map(),
         fullyDiluted: ZERO,
         ownership: ZERO,
+        votes: ZERO,
+        voting: ZERO,
       },
     ]),
   )
@@ -867,6 +880,9 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
         )
         holding.asConverted = holding.asConverted.plus(
           sec.outstanding.mul(cls.conversionRatio),
+        )
+        holding.votes = holding.votes.plus(
+          sec.outstanding.mul(cls.votesPerShare),
         )
         if (sec.stockPlanId) {
           const plan = stockPlans.get(sec.stockPlanId)!
@@ -929,6 +945,8 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
     .plus(warrants)
     .plus(poolAvailable)
 
+  const votes = sum([...holdings.values()].map(h => h.votes))
+
   for (const holding of holdings.values()) {
     holding.fullyDiluted = holding.asConverted
       .plus(holding.equityCompensation)
@@ -936,6 +954,7 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
     holding.ownership = fullyDiluted.isZero()
       ? ZERO
       : holding.fullyDiluted.div(fullyDiluted)
+    holding.voting = votes.isZero() ? ZERO : holding.votes.div(votes)
   }
 
   return {
@@ -953,6 +972,7 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
       poolAvailable,
       fullyDiluted,
       convertibles,
+      votes,
     },
   }
 }

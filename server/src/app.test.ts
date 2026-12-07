@@ -67,6 +67,8 @@ describe('api', () => {
         seq: null,
         savedAt: null,
         package: null,
+        importRevision: 0,
+        importing: null,
       },
     )
     const put = await call(
@@ -121,6 +123,107 @@ describe('api', () => {
       ).status,
       400,
     )
+  })
+
+  test('viewers see import status but not the draft', async () => {
+    const auth = await signedIn('admin')
+    const empty = await (await call('GET', '/import', undefined, auth)).json()
+    assert.equal(empty.draft, null)
+    const draft = { step: 2, answers: { currency: 'USD' } }
+    const put = await call(
+      'PUT',
+      '/import',
+      { draft, importRevision: empty.importRevision },
+      auth,
+    )
+    assert.equal(put.status, 200)
+    const saved = await (await call('GET', '/import', undefined, auth)).json()
+    assert.deepEqual(saved.draft, draft)
+    assert.equal(saved.importing.startedBy, 'admin')
+
+    const reader = await signedIn('reader')
+    assert.equal((await call('GET', '/import', undefined, reader)).status, 403)
+    const seen = await (await call('GET', '/package', undefined, reader)).json()
+    assert.deepEqual(seen.importing, saved.importing)
+    assert.equal(seen.importing.draft, undefined)
+
+    assert.equal(
+      (
+        await call(
+          'DELETE',
+          '/import',
+          { importRevision: saved.importRevision },
+          auth,
+        )
+      ).status,
+      200,
+    )
+    assert.equal(
+      (
+        await call(
+          'PUT',
+          '/import',
+          { draft, importRevision: saved.importRevision },
+          auth,
+        )
+      ).status,
+      409,
+    )
+  })
+
+  test('another tab cannot overwrite, finish, or revive a newer import revision', async () => {
+    const first = await signedIn('admin')
+    const second = await signedIn('admin')
+    const read = async (path: string) =>
+      (await call('GET', path, undefined, first)).json()
+    const update = (who: typeof first, importRevision: number, step: number) =>
+      call('PUT', '/import', { draft: { step }, importRevision }, who)
+    const { importRevision: empty } = await read('/import')
+    const created = await update(first, empty, 1)
+    assert.equal(created.status, 200)
+    const { importRevision: original } = await created.json()
+    const edited = await update(second, original, 2)
+    assert.equal(edited.status, 200)
+    const { importRevision: latest } = await edited.json()
+    assert.equal((await update(first, original, 3)).status, 409)
+    assert.equal(
+      (await call('DELETE', '/import', { importRevision: original }, first))
+        .status,
+      409,
+    )
+
+    const payload = { package: referenceCompany, note: 'Imported' }
+    const normalSave = await call('PUT', '/package', payload, first)
+    assert.equal(normalSave.status, 200)
+    const { seq } = await normalSave.json()
+    assert.equal((await read('/import')).importRevision, latest)
+    assert.equal(
+      (
+        await call(
+          'PUT',
+          '/package',
+          { ...payload, importRevision: original },
+          first,
+        )
+      ).status,
+      409,
+    )
+    assert.equal((await read('/package')).seq, seq)
+    assert.deepEqual((await read('/import')).draft, { step: 2 })
+
+    const finished = await call(
+      'PUT',
+      '/package',
+      { ...payload, importRevision: latest },
+      second,
+    )
+    assert.equal(finished.status, 200)
+    const published = await read('/package')
+    assert.equal(published.seq, seq + 1)
+    assert.equal(published.importing, null)
+    assert.equal((await update(first, latest, 3)).status, 409)
+    assert.equal((await update(first, empty, 3)).status, 409)
+    assert.equal((await read('/import')).draft, null)
   })
 
   test('a write from another site is refused', async () => {

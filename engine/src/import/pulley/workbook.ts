@@ -31,13 +31,21 @@ export interface CellRef {
   column: string
 }
 
+/** What a correction to a cell must be. */
+export type CellInput =
+  | { type: 'text' }
+  | { type: 'date' }
+  | { type: 'choice'; options: readonly string[] }
+
 /** An input the import cannot use, at a cell a correction can replace. */
 export class CellError extends EngineError {
   readonly cell: CellRef
+  readonly input: CellInput
 
-  constructor(message: string, cell: CellRef) {
+  constructor(message: string, cell: CellRef, input: CellInput) {
     super(message)
     this.cell = cell
+    this.input = input
   }
 }
 
@@ -47,6 +55,7 @@ export interface Correction extends CellRef {
 }
 
 const TOTALS = new Set(['total', 'totals'])
+const DATE_INPUT: CellInput = { type: 'date' }
 
 export const slug = (value: string) =>
   value
@@ -103,30 +112,47 @@ export class Line {
     return `${this.sheet} ${this.key}, ${column}`
   }
 
-  error(column: string, problem: string): CellError {
-    return new CellError(`${this.#where(column)}${problem}`, {
-      sheet: this.sheet,
-      key: this.key,
-      column,
-    })
+  error(
+    column: string,
+    problem: string,
+    input: CellInput = { type: 'text' },
+  ): CellError {
+    return new CellError(
+      `${this.#where(column)}${problem}`,
+      { sheet: this.sheet, key: this.key, column },
+      input,
+    )
   }
 
   cell(column: string): Cell | undefined {
     return this.#cells.get(column)
   }
 
-  text(column: string): string | undefined {
+  text(column: string, input?: CellInput): string | undefined {
     const cell = this.cell(column)
     if (cell && 'formula' in cell) {
-      throw this.error(column, `: expected a value, found a formula`)
+      throw this.error(column, ': expected a value, found a formula', input)
     }
     return textOf(cell)
   }
 
-  requireText(column: string): string {
-    const value = this.text(column)
-    if (value === undefined) throw this.error(column, ` is empty`)
+  requireText(column: string, input?: CellInput): string {
+    const value = this.text(column, input)
+    if (value === undefined) throw this.error(column, ' is empty', input)
     return value
+  }
+
+  requireChoice<T extends string>(column: string, options: readonly T[]): T {
+    const input = { type: 'choice', options } as const
+    const value = this.requireText(column, input)
+    const choice = options.find(option => option === value)
+    if (choice === undefined)
+      throw this.error(
+        column,
+        `: "${value}" is not one of ${options.join(', ')}`,
+        input,
+      )
+    return choice
   }
 
   /** A blank quantity is zero: Pulley leaves unused amount columns empty. */
@@ -156,7 +182,7 @@ export class Line {
   date(column: string): IsoDate | undefined {
     const cell = this.cell(column)
     if (!cell) return undefined
-    const value = 'date' in cell ? cell.date : this.text(column)
+    const value = 'date' in cell ? cell.date : this.text(column, DATE_INPUT)
     if (value === undefined) return undefined
     const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
     const us = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(value)
@@ -165,17 +191,22 @@ export class Line {
       : us
         ? `${us[3]}-${us[1]!.padStart(2, '0')}-${us[2]!.padStart(2, '0')}`
         : undefined
-    if (!date) throw this.error(column, `: "${value}" is not a date`)
+    if (!date)
+      throw this.error(column, `: "${value}" is not a date`, DATE_INPUT)
     const year = Number(date.slice(0, 4))
     if (year < 1900) {
-      throw this.error(column, `: ${date} is not a plausible date; correct it`)
+      throw this.error(
+        column,
+        `: ${date} is not a plausible date; correct it`,
+        DATE_INPUT,
+      )
     }
     return date
   }
 
   requireDate(column: string): IsoDate {
     const value = this.date(column)
-    if (value === undefined) throw this.error(column, ` is empty`)
+    if (value === undefined) throw this.error(column, ' is empty', DATE_INPUT)
     return value
   }
 }

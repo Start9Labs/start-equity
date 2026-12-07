@@ -1,11 +1,11 @@
-import { KeyValuePipe, TitleCasePipe } from '@angular/common'
+import { KeyValuePipe } from '@angular/common'
 import { Component, computed, inject } from '@angular/core'
 import { RouterLink } from '@angular/router'
 import type { Holding, Stakeholder } from '@start-equity/engine'
 import { TuiComparator, TuiTable } from '@taiga-ui/addon-table'
 import { TuiLink, TuiLoader, TuiTitle, TuiIcon } from '@taiga-ui/core'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
-import { AuthorizedPipe, OwnershipPipe, QuantityPipe } from '../../pipes/format'
+import { OwnershipPipe, QuantityPipe } from '../../pipes/format'
 import { CapTableService } from '../../services/cap-table.service'
 
 interface Row {
@@ -75,7 +75,10 @@ interface Row {
               <th tuiTh class="g-num" [sorter]="byFullyDiluted">
                 Fully diluted
               </th>
-              <th tuiTh class="g-num" [sorter]="byOwnership">Ownership</th>
+              <th tuiTh class="g-num" [sorter]="byOwnership">
+                Fully diluted %
+              </th>
+              <th tuiTh class="g-num" [sorter]="byVoting">Voting %</th>
             </tr>
           </thead>
           <tbody>
@@ -122,8 +125,11 @@ interface Row {
                 <td tuiTd class="g-num" data-label="Fully diluted">
                   {{ row.holding.fullyDiluted | quantity }}
                 </td>
-                <td tuiTd class="g-num" data-label="Ownership">
+                <td tuiTd class="g-num" data-label="Fully diluted %">
                   {{ row.holding.ownership | ownership }}
+                </td>
+                <td tuiTd class="g-num" data-label="Voting %">
+                  {{ row.holding.voting | ownership }}
                 </td>
               </tr>
             } @empty {
@@ -139,104 +145,22 @@ interface Row {
           @if (!s.totals.poolAvailable.isZero()) {
             <tfoot>
               <tr>
-                <td tuiTd [attr.colspan]="columns() - 2">Unallocated pool</td>
+                <td tuiTd [attr.colspan]="columns() - 3">Unallocated pool</td>
                 <td tuiTd class="g-num" data-label="Fully diluted">
                   {{ s.totals.poolAvailable | quantity }}
                 </td>
-                <td tuiTd class="g-num" data-label="Ownership">
+                <td tuiTd class="g-num" data-label="Fully diluted %">
                   {{
                     s.totals.poolAvailable.div(s.totals.fullyDiluted)
                       | ownership
                   }}
                 </td>
+                <td tuiTd class="g-num _empty" data-label="Voting %"></td>
               </tr>
             </tfoot>
           }
         </table>
       </div>
-
-      <div tuiCardLarge="compact" appearance="floating">
-        <header tuiHeader="body-l">
-          <tui-icon icon="@tui.layers" />
-          <h3 tuiTitle>Stock classes</h3>
-        </header>
-        <table tuiTable class="g-table">
-          <thead>
-            <tr>
-              <th tuiTh>Class</th>
-              <th tuiTh>Type</th>
-              <th tuiTh class="g-num">Authorized</th>
-              <th tuiTh class="g-num">Outstanding</th>
-              <th tuiTh class="g-num">As converted</th>
-            </tr>
-          </thead>
-          <tbody>
-            @for (cls of s.stockClasses | keyvalue: asIs; track cls.key) {
-              @let stockClass = service.stockClasses().get(cls.key)!;
-              <tr>
-                <td tuiTd>{{ stockClass.name }}</td>
-                <td tuiTd data-label="Type">
-                  {{ stockClass.class_type | titlecase }}
-                </td>
-                <td tuiTd class="g-num" data-label="Authorized">
-                  {{ cls.value.authorized | authorized }}
-                </td>
-                <td tuiTd class="g-num" data-label="Outstanding">
-                  {{ cls.value.outstanding | quantity }}
-                </td>
-                <td tuiTd class="g-num" data-label="As converted">
-                  {{ cls.value.asConverted | quantity }}
-                </td>
-              </tr>
-            }
-          </tbody>
-        </table>
-      </div>
-
-      @if (s.stockPlans.size) {
-        <div tuiCardLarge="compact" appearance="floating">
-          <header tuiHeader="body-l">
-            <tui-icon icon="@tui.briefcase-business" />
-            <h3 tuiTitle>Equity plans</h3>
-          </header>
-          <table tuiTable class="g-table">
-            <thead>
-              <tr>
-                <th tuiTh>Plan</th>
-                <th tuiTh class="g-num">Reserved</th>
-                <th tuiTh class="g-num">Awards outstanding</th>
-                <th tuiTh class="g-num">Issued</th>
-                <th tuiTh class="g-num">Retired</th>
-                <th tuiTh class="g-num">Available</th>
-              </tr>
-            </thead>
-            <tbody>
-              @for (plan of s.stockPlans | keyvalue: asIs; track plan.key) {
-                <tr>
-                  <td tuiTd>
-                    {{ service.stockPlans().get(plan.key)?.plan_name }}
-                  </td>
-                  <td tuiTd class="g-num" data-label="Reserved">
-                    {{ plan.value.reserved | quantity }}
-                  </td>
-                  <td tuiTd class="g-num" data-label="Awards outstanding">
-                    {{ plan.value.awards | quantity }}
-                  </td>
-                  <td tuiTd class="g-num" data-label="Issued">
-                    {{ plan.value.issued | quantity }}
-                  </td>
-                  <td tuiTd class="g-num" data-label="Retired">
-                    {{ plan.value.retired | quantity }}
-                  </td>
-                  <td tuiTd class="g-num" data-label="Available">
-                    {{ plan.value.available | quantity }}
-                  </td>
-                </tr>
-              }
-            </tbody>
-          </table>
-        </div>
-      }
     } @else if (service.error(); as error) {
       <tui-block-status size="l">
         <h2>The cap table couldn't be computed</h2>
@@ -261,12 +185,10 @@ interface Row {
   `,
   imports: [
     TuiIcon,
-    AuthorizedPipe,
     KeyValuePipe,
     OwnershipPipe,
     QuantityPipe,
     RouterLink,
-    TitleCasePipe,
     TuiBlockStatus,
     TuiCardLarge,
     TuiHeader,
@@ -278,7 +200,6 @@ interface Row {
 })
 export default class CapTable {
   protected readonly service = inject(CapTableService)
-  protected readonly asIs = () => 0
 
   protected readonly classes = computed(() => {
     const s = this.service.snapshot()
@@ -307,7 +228,7 @@ export default class CapTable {
   protected readonly columns = computed(() => {
     const s = this.service.snapshot()
     return (
-      3 +
+      4 +
       this.classes().length +
       Number(!!s && !s.totals.equityCompensation.isZero()) +
       Number(!!s && !s.totals.warrants.isZero())
@@ -320,4 +241,6 @@ export default class CapTable {
     a.holding.fullyDiluted.comparedTo(b.holding.fullyDiluted)
   protected readonly byOwnership: TuiComparator<Row> = (a, b) =>
     a.holding.ownership.comparedTo(b.holding.ownership)
+  protected readonly byVoting: TuiComparator<Row> = (a, b) =>
+    a.holding.voting.comparedTo(b.holding.voting)
 }
