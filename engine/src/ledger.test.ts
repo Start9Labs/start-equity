@@ -64,6 +64,27 @@ const company = (...transactions: Transaction[]): Package => ({
 const n = (value: { toNumber(): number } | undefined) => value?.toNumber()
 
 describe('snapshot', () => {
+  test('votes weigh outstanding shares by each class', () => {
+    const pkg = company(
+      stock('s1', '2024-01-01', '100'),
+      stock('s2', '2024-01-01', '50', {
+        stakeholder_id: 'sh-2',
+        stock_class_id: 'preferred',
+      }),
+    )
+    pkg.stockClasses.push({
+      ...pkg.stockClasses[0]!,
+      id: 'preferred',
+      name: 'Preferred',
+      class_type: 'PREFERRED',
+      votes_per_share: '3',
+    })
+    const s = snapshot(pkg, '2024-01-01')
+    assert.equal(n(s.totals.votes), 250)
+    assert.equal(n(s.holdings.get('sh-1')?.votes), 100)
+    assert.equal(n(s.holdings.get('sh-2')?.voting), 0.6)
+  })
+
   test('a partial cancellation without a balance security reduces the security in place', () => {
     const s = snapshot(
       company(stock('s1', '2024-01-01', '100'), {

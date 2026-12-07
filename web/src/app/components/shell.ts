@@ -14,6 +14,8 @@ import {
   TUI_DARK_MODE,
   TuiButton,
   TuiIcon,
+  TuiLink,
+  TuiNotification,
   TuiScrollbar,
   TuiTextfield,
 } from '@taiga-ui/core'
@@ -31,7 +33,7 @@ import { SessionService } from '../services/session.service'
       @if (service.package()?.issuer; as issuer) {
         <span class="issuer">{{ issuer.legal_name }}</span>
       }
-      @if (!importing()) {
+      @if (!onImport()) {
         <label class="as-of">
           <span>As of</span>
           <tui-textfield>
@@ -90,15 +92,37 @@ import { SessionService } from '../services/session.service'
       </aside>
       <main tuiNavigationMain>
         <tui-scrollbar>
-          @if (service.package() === null && !importing()) {
+          @if (service.importing(); as started) {
+            @if (!onImport()) {
+              <div tuiNotification appearance="warning" class="importing">
+                An import from Pulley is in progress{{
+                  started.startedBy ? ', started by ' + started.startedBy : ''
+                }}. The cap table stays as it is until the import finishes.
+                @if (session.user()?.role === 'admin') {
+                  <a tuiLink routerLink="import">Continue the import</a>
+                }
+              </div>
+            }
+          }
+          @if (service.package() === null && !onImport()) {
             <tui-block-status>
               <tui-icon tuiSlot="top" icon="@tui.chart-pie" />
               <h2>No cap table yet</h2>
-              @if (session.user()?.role === 'admin') {
-                Import one from Pulley to begin.
-                <a tuiButton routerLink="import">Import from Pulley</a>
-              } @else {
+              @if (session.user()?.role !== 'admin') {
                 An admin has not imported one yet.
+              } @else if (service.importing()) {
+                Finish the import in progress to begin.
+              } @else {
+                Import one from Pulley to begin.
+              }
+              @if (session.user()?.role === 'admin') {
+                <a tuiButton routerLink="import">
+                  {{
+                    service.importing()
+                      ? 'Continue the import'
+                      : 'Import from Pulley'
+                  }}
+                </a>
               }
             </tui-block-status>
           } @else {
@@ -137,6 +161,10 @@ import { SessionService } from '../services/session.service'
 
     .issuer {
       color: var(--tui-text-secondary);
+    }
+
+    .importing {
+      margin-block-end: 1rem;
     }
 
     .theme {
@@ -218,6 +246,8 @@ import { SessionService } from '../services/session.service'
     TuiButton,
     TuiIcon,
     TuiInputDate,
+    TuiLink,
+    TuiNotification,
     TuiNavigation,
     TuiScrollbar,
     TuiTextfield,
@@ -230,7 +260,7 @@ export default class Shell {
     inject(Router).events.pipe(filter(event => event instanceof NavigationEnd)),
   )
 
-  protected readonly importing = computed(
+  protected readonly onImport = computed(
     () => !!this.navigation()?.urlAfterRedirects.startsWith('/import'),
   )
   protected readonly service = inject(CapTableService)
@@ -241,7 +271,10 @@ export default class Shell {
     { name: 'Cap table', icon: '@tui.chart-pie', link: 'cap-table' },
     { name: 'Stakeholders', icon: '@tui.users', link: 'stakeholders' },
     { name: 'Securities', icon: '@tui.scroll-text', link: 'securities' },
-    ...(this.session.user()?.role === 'admin'
+    { name: 'Stock classes', icon: '@tui.layers', link: 'stock-classes' },
+    { name: 'Plans', icon: '@tui.briefcase-business', link: 'plans' },
+    ...(this.session.user()?.role === 'admin' &&
+    (this.service.package() === null || this.service.importing())
       ? [{ name: 'Import', icon: '@tui.upload', link: 'import' }]
       : []),
   ])

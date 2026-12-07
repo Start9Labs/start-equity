@@ -43,6 +43,11 @@ export const routes: Routes = [
         path: 'securities/:id',
         loadComponent: () => import('./routes/securities/detail'),
       },
+      {
+        path: 'stock-classes',
+        loadComponent: () => import('./routes/stock-classes'),
+      },
+      { path: 'plans', loadComponent: () => import('./routes/plans') },
       { path: 'import', loadComponent: () => import('./routes/import') },
       { path: '**', redirectTo: 'cap-table' },
     ],

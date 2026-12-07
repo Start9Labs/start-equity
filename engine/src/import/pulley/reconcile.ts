@@ -182,22 +182,13 @@ export function reconcile(
     snap.totals.poolAvailable,
   )
 
-  const votesPerShare = new Map(
-    pkg.stockClasses.map(c => [c.id, dec(c.votes_per_share)]),
-  )
   for (const line of table(
     sheetNamed(input.capTable, 'Voting Ownership'),
     'Stakeholder Name',
     input.corrections,
   )) {
     const id = input.stakeholderIds.get(line.key)
-    const votes = id
-      ? sum(
-          [...snap.holdings.get(id)!.stock].map(([classId, shares]) =>
-            shares.mul(votesPerShare.get(classId)!),
-          ),
-        )
-      : ZERO
+    const votes = id ? snap.holdings.get(id)!.votes : ZERO
     check(`Voting Ownership ${line.key}: votes`, line.amount('Votes'), votes)
   }
 

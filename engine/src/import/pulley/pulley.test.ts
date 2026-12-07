@@ -694,6 +694,26 @@ describe('importPulley', () => {
     )
   })
 
+  test('offers the stakeholder types for any unusable Type', () => {
+    for (const value of [undefined, 'Other', '=A1']) {
+      const book = edit(
+        stakeholderBook(),
+        'Stakeholders',
+        'Ben Okafor',
+        'Type',
+        value,
+      )
+      assert.throws(
+        () => importPulley(capTable(), book, settings()),
+        (error: unknown) =>
+          error instanceof CellError &&
+          error.cell.column === 'Type' &&
+          error.input.type === 'choice' &&
+          error.input.options.join() === 'Individual,Institution',
+      )
+    }
+  })
+
   test('refuses an implausible date until it is corrected', () => {
     const book = edit(
       capTable(),
@@ -714,7 +734,8 @@ describe('importPulley', () => {
         error instanceof CellError &&
         error.cell.sheet === PLAN_NAME &&
         error.cell.key === 'O-2' &&
-        error.cell.column === 'Date of Cancellation',
+        error.cell.column === 'Date of Cancellation' &&
+        error.input.type === 'date',
     )
     const fixed = settings()
     fixed.corrections = [
