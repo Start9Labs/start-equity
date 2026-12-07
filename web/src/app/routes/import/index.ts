@@ -607,7 +607,10 @@ export default class Import {
     if (!done || this.failing().length) return
     this.saving.set(true)
     try {
-      await this.capTable.replace(done.package)
+      await this.capTable.replace(
+        done.package,
+        `Imported from Pulley's export as of ${done.asOf}`,
+      )
       await this.router.navigate(['/cap-table'], {
         queryParams: { asOf: done.asOf },
       })

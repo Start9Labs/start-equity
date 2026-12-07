@@ -25,6 +25,7 @@ npm ci --prefix engine
 npm ci --prefix server
 npm ci --prefix web
 npm run dev              # engine under tsc --watch, server on :3000 with --watch, ng serve on :4200 proxying /_api
+cd server && echo 'a long password' | node src/admin.ts admin   # the dev admin, kept in server/data
 ```
 
 `npm run check` runs Prettier, builds the engine and type-checks all three packages; `npm test` runs the engine, server and frontend `node:test` suites. CI runs both on every push and pull request, and fails if `engine/src/ocf/generated.ts` is out of date.
@@ -33,7 +34,7 @@ npm run dev              # engine under tsc --watch, server on :3000 with --watc
 
 - Default branch `master`. While the repo is private, commit straight to it; signed commits are required. Once public, changes land by pull request, and external contributors fork.
 - Commits: lowercase imperative one-liners.
-- A push to `master` builds and pushes `ghcr.io/start9labs/start-equity:latest`.
+- A push to `master` builds and pushes `ghcr.io/start9labs/start-equity:latest`; pushing a `v<version>` tag pushes `:<version>`, the image a package pins. Tag the version in the root `package.json`.
 
 ## Working with a real export
 
@@ -48,7 +49,7 @@ node scripts/pulley/obfuscate.mjs export.xlsx map.json shared.xlsx [pseudonyms.j
 
 ## Operating rules
 
-- **Work in the order engine → frontend → server.** A capability exists in `engine/` first, with a test against the reference company; the frontend consumes it through the mock API; the server persists it last. Never model equity in a component or a route handler.
+- **Work in the order engine → frontend → server.** A capability exists in `engine/` first, with a test against the reference company; the frontend consumes it through `ApiService`; the server persists it last. Never model equity in a component or a route handler.
 - **The engine is framework-free.** No Angular, no Node APIs, no I/O, no floats: `engine/tsconfig.json` sets `lib` to ES2023 alone and `types` to none, and that is the rule, not an oversight.
 - **The engine never returns a plausible wrong number.** An input it can't compute exactly throws `EngineError`. If a supported transaction type misbehaves for some shape of data, fix it or make that shape an error before the change lands — never document it as a limitation.
 - **Never edit `engine/src/ocf/generated.ts`.** Change the vendored schema (`npm run vendor -- <tag>` in `engine/`) and run `npm run generate`; the file carries the coalition's notice and CI diffs it.
@@ -57,3 +58,4 @@ node scripts/pulley/obfuscate.mjs export.xlsx map.json shared.xlsx [pseudonyms.j
 - **Fixtures are synthetic.** Never commit a real cap table export, or any real person's or company's ownership data, under any path.
 - **Money, prices and share quantities are decimal strings, never floats.** OCF encodes them as strings; keep them that way from the database to the template.
 - **Never commit `.env`.** Document every variable in `.env.sample`.
+- **A schema change is a new numbered file in `server/migrations/`.** Never edit one that has shipped: installs record the last file they applied in `PRAGMA user_version`.

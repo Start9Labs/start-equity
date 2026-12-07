@@ -17,7 +17,7 @@ import {
   tuiTextfieldOptionsProvider,
 } from '@taiga-ui/core'
 import { routes } from './app.routes'
-import { ApiService, MockApiService } from './services/api.service'
+import { ApiService, LiveApiService } from './services/api.service'
 
 export const appConfig: ApplicationConfig = {
   providers: [
@@ -32,6 +32,6 @@ export const appConfig: ApplicationConfig = {
     tuiButtonOptionsProvider({ size: 'm' }),
     tuiDateFormatProvider({ mode: 'yyyy/mm/dd', separator: '-' }),
     tuiTextfieldOptionsProvider({ size: signal('s'), cleaner: signal(false) }),
-    tuiProvide(ApiService, MockApiService),
+    tuiProvide(ApiService, LiveApiService),
   ],
 }

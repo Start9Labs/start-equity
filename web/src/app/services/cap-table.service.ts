@@ -28,7 +28,8 @@ export class CapTableService {
 
   private readonly loadError = signal<unknown>(undefined)
 
-  readonly package = signal<Package | undefined>(undefined)
+  /** Undefined while loading, null before anything is saved. */
+  readonly package = signal<Package | null | undefined>(undefined)
   readonly asOf = toSignal(
     inject(ActivatedRoute).queryParamMap.pipe(
       map(params => {
@@ -72,8 +73,8 @@ export class CapTableService {
     })
   }
 
-  async replace(pkg: Package): Promise<void> {
-    await this.api.save(pkg)
+  async replace(pkg: Package, note: string): Promise<void> {
+    await this.api.save(pkg, note)
     this.package.set(pkg)
   }
 

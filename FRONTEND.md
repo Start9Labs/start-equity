@@ -19,9 +19,9 @@ None; strings are English literals.
 
 ## Backend
 
-Components reach data through the abstract `ApiService` (`web/src/app/services/api.service.ts`).
-`app.config.ts` provides `MockApiService`, backed by the engine's reference company; the
-server's `/_api` serves only `/_api/health` so far. The cap table math is the engine's, run in
+Components reach data through the abstract `ApiService` (`web/src/app/services/api.service.ts`);
+`app.config.ts` provides `LiveApiService`, which calls the server's `/_api` with the session
+cookie. The cap table math is the engine's, run in
 the browser; a component never models equity.
 
 ## Verify

@@ -28,9 +28,16 @@ The export names vesting schedules without defining them, and leaves out what OC
 
 ## The frontend
 
-`ApiService` is abstract; `MockApiService` answers with the reference company and is what runs today (`tuiProvide(ApiService, MockApiService)` in `app.config.ts`). The mock lazy-loads the fixture through the engine's `./fixture/reference-company` export; the fixture stays out of the root export so demo data does not inflate the initial bundle. `CapTableService` holds the loaded package, the as-of date (the `asOf` query parameter, preserved across navigation), and `snapshot` as a `computed` over both — every page reads that one signal. Routes: `/cap-table` (holdings by stakeholder, classes, plans), `/stakeholders` and `/stakeholders/:id`, `/securities` and `/securities/:id` (history and vesting schedule), `/import`. Tables self-label their cells for the mobile layout.
+`ApiService` is abstract; `LiveApiService` calls the server's `/_api` over `fetch` (`tuiProvide(ApiService, LiveApiService)` in `app.config.ts`). `SessionService` asks the server once per page load whether a session exists; the shell's route matches only with one, and sends anyone else to `/sign-in` carrying the page they asked for. `CapTableService` holds the loaded package (undefined while loading, null before the first save, when the shell shows an empty state pointing admins to the import), the as-of date (the `asOf` query parameter, preserved across navigation), and `snapshot` as a `computed` over both — every page reads that one signal. Routes: `/cap-table` (holdings by stakeholder, classes, plans), `/stakeholders` and `/stakeholders/:id`, `/securities` and `/securities/:id` (history and vesting schedule), `/import`. Tables self-label their cells for the mobile layout.
 
 `/import` takes Pulley's two exports: `routes/import/decode.ts` reads each `.xlsx` with exceljs, loaded only on that page, into the engine's `Workbook`; `surveyPulley` names the classes, plans and schedules the settings form must describe; `importPulley` reruns on every edit, and a `CellError` offers a correction for the cell it names. Import is enabled only when every check matches, and hands the package to `CapTableService.replace`, which saves it through `ApiService`. The importer is the engine's `./import/pulley` export, kept out of the root export like the fixture so it stays out of the initial bundle.
+
+## The server
+
+`server/src/app.ts` is the API; `index.ts` serves it with the built frontend; `admin.ts` is the CLI that sets a user's password from stdin. Everything lives in one SQLite file, `start-equity.db`, under `DATA_DIR` (`node:sqlite`, WAL, foreign keys), migrated by the numbered `server/migrations/*.sql` against `PRAGMA user_version`.
+
+- **Users and sessions.** Passwords are scrypt hashes; a role is `admin` or `viewer`. Signing in sets an HttpOnly, `SameSite=Strict` cookie named `start_equity_session` (services that share a hostname share cookies, so the name is the app's own) holding a random token whose SHA-256 the `session` table keeps for seven days. Failed sign-ins are throttled per address, setting a password signs that user out everywhere, and a write whose `Origin` names another host is refused.
+- **The cap table.** `package_version` keeps every saved OCF package whole, with a note and its author; the latest is the cap table. An admin saves with `PUT /_api/package`, which folds the package with the engine first and refuses one it cannot compute; a viewer can only read.
 
 ## Theme
 
@@ -48,6 +55,6 @@ reverse proxy → start-equity (:3000)
 
 ## Build
 
-The Dockerfile builds `engine/`, `web/` and `server/` on the build host's architecture, then assembles a `node:24-alpine` runtime image per target platform (amd64, arm64) holding the engine's `dist` and production `node_modules`, `server/build` with its production `node_modules`, and `web/dist/web/browser`. CI pushes it to `ghcr.io/start9labs/start-equity`.
+The Dockerfile builds `engine/`, `web/` and `server/` on the build host's architecture, then assembles a `node:24-alpine` runtime image per target platform (amd64, arm64) holding the engine's `dist` and production `node_modules`, `server/build` with its production `node_modules`, and `web/dist/web/browser`. CI pushes it to `ghcr.io/start9labs/start-equity`: `:latest` from `master`, and `:<version>` from a `v<version>` tag. The runtime sets `DATA_DIR=/data`, a directory the `node` user owns.
 
 In development the engine compiles to `dist/` under `tsc --watch`, the server runs its TypeScript directly (`node --watch src/index.ts`, so the code is limited to what Node's type stripping accepts — `erasableSyntaxOnly`), and `ng serve` proxies `/_api` to it.

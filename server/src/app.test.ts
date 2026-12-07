@@ -1,0 +1,161 @@
+import assert from 'node:assert/strict'
+import type { AddressInfo } from 'node:net'
+import { after, before, describe, test } from 'node:test'
+import { referenceCompany } from '@start-equity/engine/fixture/reference-company'
+import { createApp } from './app.ts'
+import { setUser } from './auth.ts'
+import { openDatabase } from './db.ts'
+
+const db = openDatabase(':memory:')
+setUser(db, 'admin', 'correct horse battery', 'admin')
+setUser(db, 'reader', 'correct horse battery', 'viewer')
+const server = createApp(db).listen(0)
+let base = ''
+
+before(() => {
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/_api`
+})
+after(() => {
+  server.close()
+})
+
+const call = (
+  method: string,
+  path: string,
+  body?: unknown,
+  headers: Record<string, string> = {},
+) =>
+  fetch(`${base}${path}`, {
+    method,
+    headers: { 'content-type': 'application/json', ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+
+const signedIn = async (username: string) => {
+  const res = await call('POST', '/session', {
+    username,
+    password: 'correct horse battery',
+  })
+  assert.equal(res.status, 200)
+  const cookie = res.headers.get('set-cookie')!
+  assert.match(
+    cookie,
+    /^start_equity_session=[^;]+; .*HttpOnly.*SameSite=Strict/,
+  )
+  return { cookie: cookie.split(';')[0]! }
+}
+
+describe('api', () => {
+  test('health needs no session; the package does', async () => {
+    assert.equal((await call('GET', '/health')).status, 200)
+    assert.equal((await call('GET', '/package')).status, 401)
+  })
+
+  test('a wrong password is refused', async () => {
+    const res = await call('POST', '/session', {
+      username: 'admin',
+      password: 'wrong password!',
+    })
+    assert.equal(res.status, 401)
+  })
+
+  test('an admin saves a package and reads back the latest', async () => {
+    const auth = await signedIn('admin')
+    assert.deepEqual(
+      await (await call('GET', '/package', undefined, auth)).json(),
+      {
+        seq: null,
+        savedAt: null,
+        package: null,
+      },
+    )
+    const put = await call(
+      'PUT',
+      '/package',
+      { package: referenceCompany, note: 'Imported' },
+      auth,
+    )
+    assert.equal(put.status, 200)
+    const got = await (await call('GET', '/package', undefined, auth)).json()
+    assert.equal(got.seq, (await put.json()).seq)
+    assert.deepEqual(got.package, referenceCompany)
+  })
+
+  test('a viewer reads but cannot save', async () => {
+    const auth = await signedIn('reader')
+    assert.equal((await call('GET', '/package', undefined, auth)).status, 200)
+    const res = await call(
+      'PUT',
+      '/package',
+      { package: referenceCompany, note: 'x' },
+      auth,
+    )
+    assert.equal(res.status, 403)
+  })
+
+  test('a package the engine cannot fold is refused with its error', async () => {
+    const auth = await signedIn('admin')
+    const broken = {
+      ...referenceCompany,
+      transactions: [
+        ...referenceCompany.transactions,
+        referenceCompany.transactions[0],
+      ],
+    }
+    const res = await call(
+      'PUT',
+      '/package',
+      { package: broken, note: 'x' },
+      auth,
+    )
+    assert.equal(res.status, 422)
+    assert.match((await res.json()).error, /duplicate transaction/)
+    assert.equal(
+      (
+        await call(
+          'PUT',
+          '/package',
+          { package: { issuer: {} }, note: 'x' },
+          auth,
+        )
+      ).status,
+      400,
+    )
+  })
+
+  test('a write from another site is refused', async () => {
+    const auth = await signedIn('admin')
+    const res = await call(
+      'PUT',
+      '/package',
+      { package: referenceCompany, note: 'x' },
+      { ...auth, origin: 'https://evil.example' },
+    )
+    assert.equal(res.status, 403)
+  })
+
+  test('signing out ends the session, and a new password ends them all', async () => {
+    const first = await signedIn('admin')
+    assert.equal(
+      (await call('DELETE', '/session', undefined, first)).status,
+      204,
+    )
+    assert.equal((await call('GET', '/session', undefined, first)).status, 401)
+    const second = await signedIn('admin')
+    setUser(db, 'admin', 'correct horse battery', 'admin')
+    assert.equal((await call('GET', '/session', undefined, second)).status, 401)
+  })
+
+  test('repeated failures are throttled', async () => {
+    let status = 0
+    for (let i = 0; i < 11; i++) {
+      status = (
+        await call('POST', '/session', {
+          username: 'admin',
+          password: 'nope nope nope',
+        })
+      ).status
+    }
+    assert.equal(status, 429)
+  })
+})

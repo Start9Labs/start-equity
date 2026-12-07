@@ -22,7 +22,8 @@ COPY server ./
 RUN npm run build && npm prune --omit=dev
 
 FROM node:24-alpine
-ENV NODE_ENV=production
+ENV NODE_ENV=production DATA_DIR=/data
+RUN mkdir /data && chown node:node /data
 WORKDIR /app/server
 COPY --from=engine /app/engine/package.json /app/engine/package.json
 COPY --from=engine /app/engine/dist /app/engine/dist
@@ -30,6 +31,7 @@ COPY --from=engine /app/engine/node_modules /app/engine/node_modules
 COPY --from=server /app/server/package.json ./
 COPY --from=server /app/server/node_modules ./node_modules
 COPY --from=server /app/server/build ./build
+COPY --from=server /app/server/migrations ./migrations
 COPY --from=web /app/web/dist/web/browser /app/web/dist/web/browser
 USER node
 EXPOSE 3000

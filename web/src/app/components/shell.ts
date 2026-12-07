@@ -18,9 +18,10 @@ import {
   TuiTextfield,
 } from '@taiga-ui/core'
 import { TuiInputDate } from '@taiga-ui/kit'
-import { TuiNavigation } from '@taiga-ui/layout'
+import { TuiBlockStatus, TuiNavigation } from '@taiga-ui/layout'
 import { filter } from 'rxjs'
 import { CapTableService } from '../services/cap-table.service'
+import { SessionService } from '../services/session.service'
 
 @Component({
   template: `
@@ -30,7 +31,7 @@ import { CapTableService } from '../services/cap-table.service'
       @if (service.package()?.issuer; as issuer) {
         <span class="issuer">{{ issuer.legal_name }}</span>
       }
-      @if (!navigation()?.urlAfterRedirects?.startsWith('/import')) {
+      @if (!importing()) {
         <label class="as-of">
           <span>As of</span>
           <tui-textfield>
@@ -54,10 +55,19 @@ import { CapTableService } from '../services/cap-table.service'
       >
         Switch theme
       </button>
+      <button
+        tuiIconButton
+        appearance="flat-grayscale"
+        type="button"
+        iconStart="@tui.log-out"
+        (click)="session.signOut()"
+      >
+        Sign out {{ session.user()?.username }}
+      </button>
     </header>
     <section>
       <aside [tuiNavigationAside]="open()">
-        @for (route of routes; track $index) {
+        @for (route of routes(); track $index) {
           <a
             tuiAsideItem
             routerLinkActive="active"
@@ -80,7 +90,20 @@ import { CapTableService } from '../services/cap-table.service'
       </aside>
       <main tuiNavigationMain>
         <tui-scrollbar>
-          <router-outlet />
+          @if (service.package() === null && !importing()) {
+            <tui-block-status>
+              <tui-icon tuiSlot="top" icon="@tui.chart-pie" />
+              <h2>No cap table yet</h2>
+              @if (session.user()?.role === 'admin') {
+                Import one from Pulley to begin.
+                <a tuiButton routerLink="import">Import from Pulley</a>
+              } @else {
+                An admin has not imported one yet.
+              }
+            </tui-block-status>
+          } @else {
+            <router-outlet />
+          }
         </tui-scrollbar>
       </main>
     </section>
@@ -198,6 +221,7 @@ import { CapTableService } from '../services/cap-table.service'
     TuiNavigation,
     TuiScrollbar,
     TuiTextfield,
+    TuiBlockStatus,
   ],
 })
 export default class Shell {
@@ -206,15 +230,21 @@ export default class Shell {
     inject(Router).events.pipe(filter(event => event instanceof NavigationEnd)),
   )
 
+  protected readonly importing = computed(
+    () => !!this.navigation()?.urlAfterRedirects.startsWith('/import'),
+  )
   protected readonly service = inject(CapTableService)
+  protected readonly session = inject(SessionService)
   protected readonly dark = inject(TUI_DARK_MODE)
   protected readonly day = computed(() => TuiDay.jsonParse(this.service.asOf()))
-  protected readonly routes = [
+  protected readonly routes = computed(() => [
     { name: 'Cap table', icon: '@tui.chart-pie', link: 'cap-table' },
     { name: 'Stakeholders', icon: '@tui.users', link: 'stakeholders' },
     { name: 'Securities', icon: '@tui.scroll-text', link: 'securities' },
-    { name: 'Import', icon: '@tui.upload', link: 'import' },
-  ] as const
+    ...(this.session.user()?.role === 'admin'
+      ? [{ name: 'Import', icon: '@tui.upload', link: 'import' }]
+      : []),
+  ])
 
   protected readonly open = linkedSignal<string[], boolean>({
     source: () => [this.breakpoint(), String(this.navigation())],

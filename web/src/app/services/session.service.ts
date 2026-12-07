@@ -1,0 +1,37 @@
+import { inject, Service, signal } from '@angular/core'
+import { Router } from '@angular/router'
+import { WA_LOCATION } from '@ng-web-apis/common'
+import { ApiService, type SessionUser } from './api.service'
+
+@Service()
+export class SessionService {
+  private readonly api = inject(ApiService)
+  private readonly router = inject(Router)
+  private readonly location = inject(WA_LOCATION)
+  private checked?: Promise<SessionUser | null>
+
+  readonly user = signal<SessionUser | null>(null)
+
+  /** Whether a session exists, asking the server once per page load. */
+  async signedIn(): Promise<boolean> {
+    this.checked ??= this.api.session().then(user => {
+      this.user.set(user)
+      return user
+    })
+    return !!(await this.checked)
+  }
+
+  async signIn(username: string, password: string): Promise<void> {
+    const user = await this.api.signIn(username, password)
+    this.checked = Promise.resolve(user)
+    this.user.set(user)
+  }
+
+  async signOut(): Promise<void> {
+    await this.api.signOut()
+    // A full reload drops every service holding the cap table.
+    this.location.assign(
+      this.router.serializeUrl(this.router.createUrlTree(['/sign-in'])),
+    )
+  }
+}
