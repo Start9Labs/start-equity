@@ -16,10 +16,17 @@ import {
   writeOcf,
   type IsoDate,
   type Package,
+  type SecurityIssuance,
+  type Transaction,
 } from '@start-equity/engine'
 import { TuiDay } from '@taiga-ui/cdk'
 import { map } from 'rxjs'
-import { ApiService, type CapTable, type ImportState } from './api.service'
+import {
+  ApiService,
+  type CapTable,
+  type DraftEdit,
+  type ImportState,
+} from './api.service'
 import { zipOcf } from './ocf-zip'
 import { SessionService } from './session.service'
 
@@ -138,6 +145,45 @@ export class CapTableService {
   observeImport({ importRevision, importing }: ImportState): void {
     if (importRevision >= (this.importState()?.importRevision ?? 0))
       this.importState.set({ importRevision, importing })
+  }
+
+  /** Saves transactions after the version on screen; a 409 means someone else saved first. */
+  async append(transactions: Transaction[], note: string): Promise<void> {
+    const ledger = this.loadedLedger()
+    const { seq } = await this.api.append(ledger.seq, transactions, note)
+    this.observeAppend(ledger.package, seq, transactions)
+  }
+
+  async issueDraft(edit: DraftEdit): Promise<SecurityIssuance> {
+    const ledger = this.loadedLedger()
+    const { seq, issuance } = await this.api.issueDraft(edit, ledger.seq)
+    this.observeAppend(ledger.package, seq, [issuance])
+    return issuance
+  }
+
+  private loadedLedger() {
+    const ledger = this.ledger()
+    if (!ledger?.package || ledger.seq === null)
+      throw new Error('No cap table loaded')
+    return { package: ledger.package, seq: ledger.seq }
+  }
+
+  private observeAppend(
+    pkg: Package,
+    seq: number,
+    transactions: Transaction[],
+  ): void {
+    if (seq <= (this.packageSeq() ?? 0)) return
+    this.acceptPackage(
+      { ...pkg, transactions: [...pkg.transactions, ...transactions] },
+      seq,
+    )
+  }
+
+  /** The signed-in holder accepts one of their securities. */
+  async acceptMine(securityId: string): Promise<void> {
+    await this.api.acceptMine(securityId)
+    this.holderResource.reload()
   }
 
   acceptPackage(pkg: Package, seq: number): void {

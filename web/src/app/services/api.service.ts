@@ -1,5 +1,12 @@
 import { Service } from '@angular/core'
-import type { HolderEquity, IsoDate, Package } from '@start-equity/engine'
+import type {
+  DraftValue,
+  HolderEquity,
+  IsoDate,
+  Package,
+  SecurityIssuance,
+  Transaction,
+} from '@start-equity/engine'
 import type { ImportDraft } from '../routes/import/draft'
 
 export type Role = 'admin' | 'viewer' | 'holder'
@@ -13,7 +20,8 @@ export interface SessionUser {
 
 export interface User extends SessionUser {
   id: number
-  holderPackageSeq: number | null
+  /** False for a holder invited before the cap table was last replaced. */
+  current: boolean
   createdAt: string
   /** Waiting to set a password. */
   invited: boolean
@@ -24,6 +32,29 @@ export type InvitationRequest = { email: string } & (
   | { role: 'holder'; stakeholderId: string; packageSeq: number }
   | { role: 'admin' | 'viewer' }
 )
+
+/** A saved draft and whether it can be issued on the current cap table. */
+export interface Draft {
+  id: string
+  fields: DraftValue
+  revision: number
+  current: boolean
+  problem: string | null
+  updatedBy: string | null
+  updatedAt: string
+}
+
+export interface DraftEdit {
+  id: string
+  fields: DraftValue
+  /** Null for an unsaved draft. */
+  revision: number | null
+}
+
+export interface IssuedDraft {
+  seq: number
+  issuance: SecurityIssuance
+}
 
 export interface Invitation {
   inviteUrl: string
@@ -93,6 +124,18 @@ export abstract class ApiService {
     importRevision: number,
   ): Promise<ImportState>
   abstract discardImport(importRevision: number): Promise<ImportState>
+  /** Saves transactions after the latest version; refuses a stale version. */
+  abstract append(
+    basedOn: number,
+    transactions: Transaction[],
+    note: string,
+  ): Promise<{ seq: number }>
+  /** Records the signed-in holder's acceptance of one of their securities, dated today. */
+  abstract acceptMine(securityId: string): Promise<{ seq: number }>
+  abstract drafts(): Promise<Draft[]>
+  abstract saveDraft(edit: DraftEdit, basedOn: number): Promise<void>
+  abstract deleteDraft(id: string, revision: number): Promise<void>
+  abstract issueDraft(edit: DraftEdit, basedOn: number): Promise<IssuedDraft>
   abstract users(): Promise<User[]>
   /** Invites a holder against the cap table version the admin selected from. */
   abstract invite(request: InvitationRequest): Promise<Invitation>
@@ -166,6 +209,49 @@ export class LiveApiService implements ApiService {
 
   discardImport(importRevision: number): Promise<ImportState> {
     return this.call('DELETE', '/_api/import', { importRevision })
+  }
+
+  append(
+    basedOn: number,
+    transactions: Transaction[],
+    note: string,
+  ): Promise<{ seq: number }> {
+    return this.call('POST', '/_api/transactions', {
+      basedOn,
+      transactions,
+      note,
+    })
+  }
+
+  acceptMine(securityId: string): Promise<{ seq: number }> {
+    return this.call('POST', '/_api/my-equity/acceptances', { securityId })
+  }
+
+  drafts(): Promise<Draft[]> {
+    return this.call('GET', '/_api/drafts')
+  }
+
+  saveDraft({ id, ...edit }: DraftEdit, basedOn: number): Promise<void> {
+    return this.call('PUT', `/_api/drafts/${encodeURIComponent(id)}`, {
+      ...edit,
+      basedOn,
+    })
+  }
+
+  deleteDraft(id: string, revision: number): Promise<void> {
+    return this.call('DELETE', `/_api/drafts/${encodeURIComponent(id)}`, {
+      revision,
+    })
+  }
+
+  issueDraft(
+    { id, ...edit }: DraftEdit,
+    basedOn: number,
+  ): Promise<IssuedDraft> {
+    return this.call('POST', `/_api/drafts/${encodeURIComponent(id)}/issue`, {
+      ...edit,
+      basedOn,
+    })
   }
 
   users(): Promise<User[]> {

@@ -1,6 +1,6 @@
 {
   "name": "@start-equity/engine",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "private": true,
   "type": "module",
   "main": "dist/index.js",
@@ -19,6 +19,7 @@
       "import": "./dist/import/pulley/index.js"
     },
     "./ocf/validate": {
+      "types": "./schema/validate.d.mts",
       "node": "./schema/validate.mjs"
     }
   },

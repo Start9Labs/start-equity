@@ -73,6 +73,18 @@ export const routes: Routes = [
                 loadComponent: () => import('./routes/import-ocf'),
               },
               { path: 'users', loadComponent: () => import('./routes/users') },
+              {
+                path: 'drafts',
+                loadComponent: () => import('./routes/drafts'),
+              },
+              {
+                path: 'drafts/new/:kind',
+                loadComponent: () => import('./routes/drafts/editor'),
+              },
+              {
+                path: 'drafts/:id',
+                loadComponent: () => import('./routes/drafts/editor'),
+              },
             ],
           },
         ],

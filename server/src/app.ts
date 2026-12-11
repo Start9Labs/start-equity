@@ -1,12 +1,19 @@
+import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import {
+  acceptance,
+  draftIssuance,
   EngineError,
   holderEquity,
+  isDraftValue,
   isIsoDate,
-  ledgerEnd,
+  isIssuance,
   OCF_COLLECTIONS,
   snapshot,
+  type DraftValue,
   type Package,
+  type SecurityIssuance,
+  type Transaction,
 } from '@start-equity/engine'
 import express, {
   type NextFunction,
@@ -25,8 +32,9 @@ import {
   userForToken,
   type User,
 } from './auth.ts'
+import { draftStore, isDraftRevision } from './drafts.ts'
 import type { Mailer } from './mail.ts'
-import { ocfErrors } from './ocf.ts'
+import { packageProblem } from './ocf.ts'
 
 // Services sharing a hostname share cookies across ports, so the name is the app's own.
 const COOKIE = 'start_equity_session'
@@ -57,12 +65,67 @@ const sessionUser = ({ username, role, stakeholderId }: User) => ({
   stakeholderId,
 })
 
+const utcToday = () => new Date().toISOString().slice(0, 10)
+
+const withTransactions = (
+  pkg: Package,
+  transactions: Transaction[],
+): Package => ({
+  ...pkg,
+  transactions: [...pkg.transactions, ...transactions],
+})
+
+const capTableConflict = (res: Response) =>
+  res
+    .status(409)
+    .json({ error: 'The cap table has changed. Reload and try again.' })
+
+const draftConflict = (res: Response) =>
+  res
+    .status(409)
+    .json({ error: 'The draft has changed. Reload and try again.' })
+
+const draftEdit = (req: Request, res: Response) => {
+  const { fields, revision }: { fields?: unknown; revision?: unknown } =
+    req.body ?? {}
+  if (
+    !isDraftValue(fields) ||
+    (revision !== null && !isDraftRevision(revision))
+  ) {
+    res.status(400).json({ error: 'Expected draft fields and their revision' })
+    return undefined
+  }
+  return {
+    id: String(req.params['id']),
+    fields,
+    revision,
+  }
+}
+
+const prepareDraft = (
+  pkg: Package,
+  id: string,
+  fields: DraftValue,
+  today: string,
+): { problem: string } | { issuance: SecurityIssuance; pkg: Package } => {
+  try {
+    const issuance = draftIssuance(pkg, id, fields)
+    const next = withTransactions(pkg, [issuance])
+    const problem = packageProblem(next, today)
+    return problem === undefined ? { issuance, pkg: next } : { problem }
+  } catch (error) {
+    if (error instanceof EngineError) return { problem: error.message }
+    throw error
+  }
+}
+
 /** The API under `/_api`, and `web` (the built frontend) everywhere else when given. */
 export function createApp(
   db: DatabaseSync,
   { web, mailer }: { web?: string; mailer?: Mailer } = {},
 ) {
   const attempts = new Map<string, { count: number; reset: number }>()
+  const drafts = draftStore(db)
 
   const latest = () => {
     const row = db
@@ -70,21 +133,58 @@ export function createApp(
         'SELECT seq, package, created_at FROM package_version ORDER BY seq DESC LIMIT 1',
       )
       .get() as { seq: number; package: string; created_at: string } | undefined
-    return row && { ...row, package: JSON.parse(row.package) as Package }
+    return (
+      row && {
+        ...row,
+        package: JSON.parse(row.package) as Package,
+        lineage: lineageStart(),
+      }
+    )
+  }
+
+  /** The first version of the current cap table. Imported IDs belong to that lineage. */
+  const lineageStart = () =>
+    (
+      db
+        .prepare(
+          'SELECT COALESCE(MAX(seq), 0) AS seq FROM package_version WHERE replaces = 1',
+        )
+        .get() as { seq: number }
+    ).seq
+
+  const inCurrentLineage = (
+    row: NonNullable<ReturnType<typeof latest>>,
+    seq: unknown,
+  ) =>
+    typeof seq === 'number' &&
+    Number.isSafeInteger(seq) &&
+    seq >= row.lineage &&
+    seq <= row.seq
+
+  const versionForAppend = (basedOn: unknown, res: Response) => {
+    const row = latest()
+    if (row && row.seq === basedOn) return row
+    capTableConflict(res)
+    return undefined
   }
 
   const users = () =>
     db
       .prepare(
         `SELECT user.id, user.username, user.role, user.stakeholder_id AS stakeholderId,
-           user.holder_package_seq AS holderPackageSeq, user.created_at AS createdAt,
+           user.holder_package_seq >= ? AS current,
+           user.created_at AS createdAt,
            user.password_hash IS NULL AS invited,
            invitation.expires_at AS invitationExpiresAt
          FROM user LEFT JOIN invitation ON invitation.user_id = user.id
          ORDER BY user.username`,
       )
-      .all()
-      .map(({ invited, ...user }) => ({ ...user, invited: !!invited }))
+      .all(lineageStart())
+      .map(({ invited, current, ...user }) => ({
+        ...user,
+        invited: !!invited,
+        current: user['role'] !== 'holder' || !!current,
+      }))
 
   /** Issues a new invitation, emailing it when it can; the link is always returned for the admin to pass on. */
   const sendInvitation = async (
@@ -164,6 +264,48 @@ export function createApp(
     }
     Object.assign(req, { user, token })
     next()
+  }
+
+  const transact = <T>(operation: () => T): T => {
+    db.exec('BEGIN')
+    try {
+      const result = operation()
+      db.exec('COMMIT')
+      return result
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  const saveVersion = (
+    pkg: Package,
+    note: string,
+    user: number,
+    replaces: boolean,
+  ) =>
+    Number(
+      db
+        .prepare(
+          'INSERT INTO package_version (package, note, created_by, replaces) VALUES (?, ?, ?, ?)',
+        )
+        .run(JSON.stringify(pkg), note, user, Number(replaces)).lastInsertRowid,
+    )
+
+  const append = (
+    req: Request,
+    res: Response,
+    pkg: Package,
+    transactions: Transaction[],
+    note: string,
+  ) => {
+    const next = withTransactions(pkg, transactions)
+    const problem = packageProblem(next, utcToday())
+    if (problem !== undefined) {
+      res.status(422).json({ error: problem })
+      return
+    }
+    res.json({ seq: saveVersion(next, note, (req as Authed).user.id, false) })
   }
 
   const setSession = (req: Request, res: Response, token: string) =>
@@ -273,9 +415,8 @@ export function createApp(
       }
       try {
         const row = latest()
-        // Imported stakeholder IDs are local to a saved cap table version.
         const view =
-          row && row.seq === user.holderPackageSeq
+          row && inCurrentLineage(row, user.holderPackageSeq)
             ? holderEquity(row.package, user.stakeholderId, asOf)
             : null
         res.set('Cache-Control', 'no-store').json(view)
@@ -296,46 +437,173 @@ export function createApp(
         res.status(400).json({ error: 'Expected an OCF package and a note' })
         return
       }
-      const invalid = ocfErrors(pkg)
-      if (invalid.length) {
-        res.status(422).json({
-          error: `Not valid OCF: ${invalid.slice(0, 3).join('; ')}${invalid.length > 3 ? `; and ${invalid.length - 3} more` : ''}`,
-        })
+      const problem = packageProblem(pkg, utcToday())
+      if (problem !== undefined) {
+        res.status(422).json({ error: problem })
         return
       }
-      try {
-        const today = new Date().toISOString().slice(0, 10)
-        const end = ledgerEnd(pkg, today)
-        snapshot(pkg, today)
-        if (end !== today) snapshot(pkg, end)
-      } catch (error) {
-        if (error instanceof EngineError) {
-          res.status(422).json({ error: error.message })
-          return
-        }
-        throw error
-      }
-      db.exec('BEGIN')
-      let seq: number | undefined
-      try {
-        if (revision === undefined || clearImport(revision)) {
-          const { lastInsertRowid } = db
-            .prepare(
-              'INSERT INTO package_version (package, note, created_by) VALUES (?, ?, ?)',
-            )
-            .run(JSON.stringify(pkg), note.trim(), (req as Authed).user.id)
-          seq = Number(lastInsertRowid)
-        }
-        db.exec('COMMIT')
-      } catch (error) {
-        db.exec('ROLLBACK')
-        throw error
-      }
+      const seq = transact(() =>
+        revision === undefined || clearImport(revision)
+          ? saveVersion(pkg, note.trim(), (req as Authed).user.id, true)
+          : undefined,
+      )
       if (seq === undefined) {
         importConflict(res)
         return
       }
       res.json({ seq, ...importState() })
+    })
+    .post('/_api/transactions', authenticate, admin, (req, res) => {
+      const { basedOn, transactions, note } = req.body ?? {}
+      if (
+        typeof basedOn !== 'number' ||
+        !Array.isArray(transactions) ||
+        !transactions.length ||
+        typeof note !== 'string' ||
+        !note.trim()
+      ) {
+        res.status(400).json({
+          error: 'Expected transactions, a note and the version they follow',
+        })
+        return
+      }
+      const row = versionForAppend(basedOn, res)
+      if (!row) return
+      append(req, res, row.package, transactions, note.trim())
+    })
+    .post('/_api/my-equity/acceptances', authenticate, (req, res) => {
+      const { user } = req as Authed
+      const { securityId } = req.body ?? {}
+      const row = latest()
+      if (
+        user.role !== 'holder' ||
+        !row ||
+        !inCurrentLineage(row, user.holderPackageSeq)
+      ) {
+        res.status(403).json({ error: 'Only a holder can accept a security' })
+        return
+      }
+      const today = utcToday()
+      const security =
+        typeof securityId === 'string'
+          ? snapshot(row.package, today).securities.get(securityId)
+          : undefined
+      if (
+        !security ||
+        security.stakeholderId !== user.stakeholderId ||
+        security.status !== 'outstanding'
+      ) {
+        res.status(404).json({ error: 'No such security of yours' })
+        return
+      }
+      if (security.accepted) {
+        res.status(409).json({ error: 'You have already accepted it' })
+        return
+      }
+      append(
+        req,
+        res,
+        row.package,
+        [acceptance(security, randomUUID(), today)],
+        `${security.customId} accepted by ${user.username}`,
+      )
+    })
+    .get('/_api/drafts', authenticate, admin, (_req, res) => {
+      const row = latest()
+      const today = utcToday()
+      res.set('Cache-Control', 'no-store').json(
+        drafts.list().map(({ lineage, ...draft }) => {
+          const current = row !== undefined && lineage === row.lineage
+          const prepared = current
+            ? prepareDraft(row.package, draft.id, draft.fields, today)
+            : { problem: 'Draft belongs to a previous cap table' }
+          return {
+            ...draft,
+            current,
+            problem: 'problem' in prepared ? prepared.problem : null,
+          }
+        }),
+      )
+    })
+    .put('/_api/drafts/:id', authenticate, admin, (req, res) => {
+      const edit = draftEdit(req, res)
+      if (!edit) return
+      const row = latest()
+      if (!row || !inCurrentLineage(row, req.body.basedOn)) {
+        capTableConflict(res)
+        return
+      }
+      if (
+        row.package.transactions.some(
+          tx => isIssuance(tx) && tx.security_id === edit.id,
+        )
+      ) {
+        res.status(409).json({ error: 'This security has already been issued' })
+        return
+      }
+      if (
+        !drafts.save(
+          edit.id,
+          edit.fields,
+          row.lineage,
+          edit.revision,
+          (req as Authed).user.id,
+        )
+      ) {
+        draftConflict(res)
+        return
+      }
+      res.sendStatus(204)
+    })
+    .delete('/_api/drafts/:id', authenticate, admin, (req, res) => {
+      const revision: unknown = req.body?.revision
+      if (!isDraftRevision(revision)) {
+        res.status(400).json({ error: 'Expected a draft revision' })
+        return
+      }
+      if (!drafts.discard(String(req.params['id']), revision)) {
+        draftConflict(res)
+        return
+      }
+      res.sendStatus(204)
+    })
+    .post('/_api/drafts/:id/issue', authenticate, admin, (req, res) => {
+      const edit = draftEdit(req, res)
+      if (!edit) return
+      const row = versionForAppend(req.body.basedOn, res)
+      if (!row) return
+      const prepared = prepareDraft(
+        row.package,
+        edit.id,
+        edit.fields,
+        utcToday(),
+      )
+      if ('problem' in prepared) {
+        res.status(422).json({ error: prepared.problem })
+        return
+      }
+      const seq = transact(() => {
+        const current = drafts.current(edit.id)
+        if (
+          (current?.revision ?? null) !== edit.revision ||
+          (current && current.lineage !== row.lineage)
+        ) {
+          return undefined
+        }
+        if (current && !drafts.discard(edit.id, current.revision))
+          return undefined
+        return saveVersion(
+          prepared.pkg,
+          `Issued ${prepared.issuance.custom_id}`,
+          (req as Authed).user.id,
+          false,
+        )
+      })
+      if (seq === undefined) {
+        draftConflict(res)
+        return
+      }
+      res.json({ seq, issuance: prepared.issuance })
     })
     .get('/_api/import', authenticate, admin, (_req, res) => {
       const { draft } = db.prepare('SELECT draft FROM import_draft').get() as {
@@ -404,7 +672,7 @@ export function createApp(
         return
       }
       const version = holder ? latest() : undefined
-      if (holder && (!version || version.seq !== packageSeq)) {
+      if (holder && (!version || !inCurrentLineage(version, packageSeq))) {
         res.status(409).json({
           error: 'The cap table has changed. Reload before inviting a holder.',
         })
@@ -420,10 +688,13 @@ export function createApp(
       const taken = db
         .prepare(
           `SELECT username FROM user WHERE username = ?
-             OR (holder_package_seq = ? AND stakeholder_id = ?)`,
+             OR (holder_package_seq >= ? AND stakeholder_id = ?)`,
         )
-        .get(username, version?.seq ?? null, holder ? stakeholderId : null) as
-        { username: string } | undefined
+        .get(
+          username,
+          version?.lineage ?? null,
+          holder ? stakeholderId : null,
+        ) as { username: string } | undefined
       if (taken) {
         res.status(409).json({
           error:

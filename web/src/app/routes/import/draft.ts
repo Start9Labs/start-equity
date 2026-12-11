@@ -14,6 +14,8 @@ export interface ImportAnswers {
   stockClasses: Record<string, { seniority: string; votes_per_share: string }>
   stockPlans: Record<string, string>
   schedules: Record<string, ScheduleValue>
+  /** Absent from an import saved before the option existed. */
+  acceptAtIssuance?: boolean
 }
 
 /** An import in progress, as the server keeps it between visits. */

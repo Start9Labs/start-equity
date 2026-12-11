@@ -1,0 +1,497 @@
+import { NgTemplateOutlet } from '@angular/common'
+import { Component, computed, inject, signal } from '@angular/core'
+import { toSignal } from '@angular/core/rxjs-interop'
+import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
+import { ActivatedRoute, Router } from '@angular/router'
+import {
+  draftInputProblem,
+  emptyDraft,
+  isIsoDate,
+  isSar,
+  suggestedCustomId,
+  type DraftValue,
+  type SecurityKind,
+} from '@start-equity/engine'
+import { TuiDay, tuiMarkControlAsTouchedAndValidate } from '@taiga-ui/cdk'
+import {
+  TuiButton,
+  TuiCheckbox,
+  TuiError,
+  TuiFilterByInputPipe,
+  TuiIcon,
+  TuiInput,
+  TuiLabel,
+  TuiNotification,
+  TuiTextfield,
+  TuiTitle,
+} from '@taiga-ui/core'
+import {
+  TuiButtonLoading,
+  TuiChevron,
+  TuiComboBox,
+  TuiDataListWrapper,
+  TuiInputDate,
+  TuiSelect,
+} from '@taiga-ui/kit'
+import { TuiCardLarge, TuiForm, TuiHeader } from '@taiga-ui/layout'
+import { map, startWith } from 'rxjs'
+import { CapTableService } from '../../services/cap-table.service'
+import { DraftsService } from '../../services/drafts.service'
+import { newEntityId } from '../../services/entity-id'
+import { COMPENSATION_TYPES, DRAFT_KINDS, ISSUANCE_TYPES } from './labels'
+const TIMINGS = { POST_MONEY: 'Post-money', PRE_MONEY: 'Pre-money' }
+
+const day = (date: string) => (isIsoDate(date) ? TuiDay.jsonParse(date) : null)
+const label =
+  <T extends string>(labels: Record<T, string>) =>
+  (key: T) =>
+    labels[key]
+
+@Component({
+  selector: 'app-draft-form',
+  template: `
+    <form
+      tuiCardLarge
+      appearance="floating"
+      tuiForm="m"
+      [formGroup]="form"
+      (submit.prevent)="issue()"
+    >
+      <header tuiHeader="body-l">
+        <tui-icon icon="@tui.file-pen" />
+        <hgroup tuiTitle>
+          <h2>{{ saved ? 'Draft' : 'New' }} {{ title }}</h2>
+          <p tuiSubtitle>A draft stays off the cap table until you issue it.</p>
+        </hgroup>
+      </header>
+      <tui-textfield tuiChevron [stringify]="stakeholderName">
+        <label tuiLabel>Holder</label>
+        <input tuiComboBox formControlName="stakeholder_id" />
+        <tui-data-list-wrapper
+          *tuiDropdown
+          [items]="stakeholderIds() | tuiFilterByInput"
+        />
+      </tui-textfield>
+      <fieldset>
+        <tui-textfield>
+          <label tuiLabel>Issue date</label>
+          <input tuiInputDate formControlName="date" />
+          <tui-calendar *tuiDropdown />
+        </tui-textfield>
+        <tui-textfield>
+          <label tuiLabel>ID, or blank for {{ suggestedId() }}</label>
+          <input tuiInput formControlName="custom_id" />
+        </tui-textfield>
+      </fieldset>
+      <tui-error formControlName="date" />
+
+      @switch (kind) {
+        @case ('stock') {
+          <ng-container *ngTemplateOutlet="stockClass" />
+          <tui-textfield
+            tuiChevron
+            [stringify]="issuanceType"
+            [tuiTextfieldCleaner]="false"
+          >
+            <label tuiLabel>Type</label>
+            <input tuiSelect formControlName="issuance_type" />
+            <tui-data-list-wrapper *tuiDropdown [items]="issuanceTypes" />
+          </tui-textfield>
+          <ng-container *ngTemplateOutlet="plan" />
+          <ng-container
+            *ngTemplateOutlet="
+              amounts;
+              context: { $implicit: 'Price per share' }
+            "
+          />
+          <ng-container *ngTemplateOutlet="vesting" />
+        }
+        @case ('equity_compensation') {
+          <tui-textfield
+            tuiChevron
+            [stringify]="compensationType"
+            [tuiTextfieldCleaner]="false"
+          >
+            <label tuiLabel>Type</label>
+            <input tuiSelect formControlName="compensation_type" />
+            <tui-data-list-wrapper *tuiDropdown [items]="compensationTypes" />
+          </tui-textfield>
+          <ng-container *ngTemplateOutlet="plan" />
+          <ng-container
+            *ngTemplateOutlet="
+              amounts;
+              context: { $implicit: awardPriceLabel() }
+            "
+          />
+          <fieldset>
+            <tui-textfield>
+              <label tuiLabel>Expires</label>
+              <input tuiInputDate formControlName="expiration_date" />
+              <tui-calendar *tuiDropdown />
+            </tui-textfield>
+            <tui-textfield>
+              <label tuiLabel>Days to exercise after leaving</label>
+              <input tuiInput formControlName="window_days" />
+            </tui-textfield>
+          </fieldset>
+          <tui-error formControlName="expiration_date" />
+          <ng-container *ngTemplateOutlet="vesting" />
+        }
+        @case ('convertible') {
+          <fieldset>
+            <tui-textfield>
+              <label tuiLabel>Investment</label>
+              <input tuiInput formControlName="price" />
+            </tui-textfield>
+            <tui-textfield>
+              <label tuiLabel>Currency</label>
+              <input tuiInput formControlName="currency" />
+            </tui-textfield>
+          </fieldset>
+          <fieldset>
+            <tui-textfield>
+              <label tuiLabel>Valuation cap</label>
+              <input tuiInput formControlName="cap" />
+            </tui-textfield>
+            <tui-textfield>
+              <label tuiLabel>Discount (%)</label>
+              <input tuiInput formControlName="discount" />
+            </tui-textfield>
+          </fieldset>
+          <fieldset>
+            <tui-textfield
+              tuiChevron
+              [stringify]="timing"
+              [tuiTextfieldCleaner]="false"
+            >
+              <label tuiLabel>Cap is</label>
+              <input tuiSelect formControlName="timing" />
+              <tui-data-list-wrapper *tuiDropdown [items]="timings" />
+            </tui-textfield>
+            <tui-textfield>
+              <label tuiLabel>Seniority</label>
+              <input tuiInput formControlName="seniority" />
+            </tui-textfield>
+          </fieldset>
+          <label tuiLabel>
+            <input type="checkbox" tuiCheckbox formControlName="mfn" />
+            Most favored nation
+          </label>
+        }
+        @case ('warrant') {
+          <ng-container *ngTemplateOutlet="stockClass" />
+          <ng-container
+            *ngTemplateOutlet="
+              amounts;
+              context: { $implicit: 'Exercise price' }
+            "
+          />
+          <fieldset>
+            <tui-textfield>
+              <label tuiLabel>Purchase price</label>
+              <input tuiInput formControlName="purchase_price" />
+            </tui-textfield>
+            <tui-textfield>
+              <label tuiLabel>Expires</label>
+              <input tuiInputDate formControlName="expiration_date" />
+              <tui-calendar *tuiDropdown />
+            </tui-textfield>
+          </fieldset>
+          <tui-error formControlName="expiration_date" />
+        }
+      }
+
+      <ng-template #stockClass>
+        <tui-textfield
+          tuiChevron
+          [stringify]="className"
+          [tuiTextfieldCleaner]="false"
+        >
+          <label tuiLabel>
+            {{ kind === 'warrant' ? 'Exercisable for' : 'Stock class' }}
+          </label>
+          <input tuiSelect formControlName="stock_class_id" />
+          <tui-data-list-wrapper *tuiDropdown [items]="classIds()" />
+        </tui-textfield>
+      </ng-template>
+      <ng-template #plan>
+        <tui-textfield
+          tuiChevron
+          [stringify]="planName"
+          [tuiTextfieldCleaner]="false"
+        >
+          <label tuiLabel>Plan</label>
+          <input tuiSelect formControlName="stock_plan_id" />
+          <tui-data-list-wrapper *tuiDropdown [items]="planIds()" />
+        </tui-textfield>
+      </ng-template>
+      <ng-template #vesting>
+        <tui-textfield
+          tuiChevron
+          [stringify]="termsName"
+          [tuiTextfieldCleaner]="false"
+        >
+          <label tuiLabel>Vesting</label>
+          <input tuiSelect formControlName="vesting_terms_id" />
+          <tui-data-list-wrapper *tuiDropdown [items]="termsIds()" />
+        </tui-textfield>
+      </ng-template>
+      <ng-template #amounts let-price>
+        <fieldset>
+          <tui-textfield>
+            <label tuiLabel>Quantity</label>
+            <input tuiInput formControlName="quantity" />
+          </tui-textfield>
+          <tui-textfield>
+            <label tuiLabel>{{ price }}</label>
+            <input tuiInput formControlName="price" />
+          </tui-textfield>
+          <tui-textfield>
+            <label tuiLabel>Currency</label>
+            <input tuiInput formControlName="currency" />
+          </tui-textfield>
+        </fieldset>
+      </ng-template>
+
+      @if (
+        problem() ||
+          (form.pristine || saved?.current === false ? saved?.problem : null);
+        as problem
+      ) {
+        <div tuiNotification appearance="warning">{{ problem }}</div>
+      }
+      @if (error(); as error) {
+        <div tuiNotification appearance="negative">{{ error }}</div>
+      }
+      <footer>
+        @if (saved) {
+          <button
+            tuiButton
+            appearance="flat-destructive"
+            type="button"
+            [disabled]="!!pending()"
+            [loading]="pending() === 'deleting'"
+            (click)="remove()"
+          >
+            Delete draft
+          </button>
+        }
+        <button
+          tuiButton
+          appearance="secondary"
+          type="button"
+          [disabled]="!!pending() || saved?.current === false"
+          [loading]="pending() === 'saving'"
+          (click)="save()"
+        >
+          Save draft
+        </button>
+        <button
+          tuiButton
+          [disabled]="!!pending() || saved?.current === false"
+          [loading]="pending() === 'issuing'"
+        >
+          Issue
+        </button>
+      </footer>
+    </form>
+  `,
+  styles: `
+    :host {
+      display: block;
+      max-inline-size: 44rem;
+    }
+  `,
+  imports: [
+    NgTemplateOutlet,
+    ReactiveFormsModule,
+    TuiButton,
+    TuiButtonLoading,
+    TuiCardLarge,
+    TuiCheckbox,
+    TuiChevron,
+    TuiComboBox,
+    TuiDataListWrapper,
+    TuiError,
+    TuiFilterByInputPipe,
+    TuiForm,
+    TuiHeader,
+    TuiIcon,
+    TuiInput,
+    TuiInputDate,
+    TuiLabel,
+    TuiNotification,
+    TuiSelect,
+    TuiTextfield,
+    TuiTitle,
+  ],
+})
+export class DraftForm {
+  private readonly router = inject(Router)
+  private readonly fb = inject(NonNullableFormBuilder)
+  private readonly drafts = inject(DraftsService)
+  private readonly capTable = inject(CapTableService)
+  private readonly params = inject(ActivatedRoute).snapshot.paramMap
+  private readonly existing = this.drafts
+    .byId()
+    .get(this.params.get('id') ?? '')
+  private readonly securityId = this.existing?.id ?? newEntityId()
+  private readonly initial =
+    this.existing?.fields ??
+    emptyDraft(this.params.get('kind') as SecurityKind, this.defaultCurrency())
+
+  protected readonly saved = this.existing
+  protected readonly kind = this.initial.kind
+  protected readonly title = DRAFT_KINDS[this.kind].replace(
+    /^[A-Z](?=[a-z])/,
+    c => c.toLowerCase(),
+  )
+  protected readonly pending = signal<'saving' | 'issuing' | 'deleting' | null>(
+    null,
+  )
+  protected readonly error = signal('')
+  private readonly attempted = signal(false)
+  protected readonly issuanceTypes = Object.keys(ISSUANCE_TYPES)
+  protected readonly issuanceType = label(ISSUANCE_TYPES)
+  protected readonly compensationTypes = Object.keys(COMPENSATION_TYPES)
+  protected readonly compensationType = label(COMPENSATION_TYPES)
+  protected readonly timings = Object.keys(TIMINGS)
+  protected readonly timing = label(TIMINGS)
+  protected readonly stakeholderIds = computed(() => [
+    ...this.capTable.stakeholders().keys(),
+  ])
+  protected readonly stakeholderName = (id: string) =>
+    this.saved?.current === false
+      ? id
+      : (this.capTable.stakeholders().get(id)?.name.legal_name ?? id)
+  protected readonly classIds = computed(() => [
+    ...this.capTable.stockClasses().keys(),
+  ])
+  protected readonly className = (id: string) =>
+    this.capTable.classNames().get(id) ?? id
+  protected readonly planIds = computed(() => [
+    '',
+    ...this.capTable.stockPlans().keys(),
+  ])
+  protected readonly planName = (id: string) =>
+    id ? (this.capTable.planNames().get(id) ?? id) : 'None'
+  protected readonly termsIds = computed(() => [
+    '',
+    ...(this.capTable.package()?.vestingTerms ?? []).map(t => t.id),
+  ])
+  protected readonly termsName = (id: string) =>
+    id
+      ? (this.capTable.package()?.vestingTerms.find(t => t.id === id)?.name ??
+        id)
+      : 'Vested on issuance'
+
+  protected readonly form = this.fb.group({
+    stakeholder_id: [this.initial.stakeholder_id],
+    custom_id: [this.initial.custom_id],
+    date: [day(this.initial.date)],
+    expiration_date: [day(this.initial.expiration_date)],
+    currency: [this.initial.currency],
+    quantity: [this.initial.quantity],
+    price: [this.initial.price],
+    stock_class_id: [this.initial.stock_class_id],
+    stock_plan_id: [this.initial.stock_plan_id],
+    vesting_terms_id: [this.initial.vesting_terms_id],
+    issuance_type: [this.initial.issuance_type],
+    compensation_type: [this.initial.compensation_type],
+    window_days: [this.initial.window_days],
+    purchase_price: [this.initial.purchase_price],
+    cap: [this.initial.cap],
+    discount: [this.initial.discount],
+    timing: [this.initial.timing],
+    mfn: [this.initial.mfn],
+    seniority: [this.initial.seniority],
+  })
+  private readonly fields = toSignal(
+    this.form.valueChanges.pipe(
+      startWith(null),
+      map((): DraftValue => {
+        const { date, expiration_date, ...fields } = this.form.getRawValue()
+        return {
+          ...fields,
+          kind: this.kind,
+          stakeholder_id: fields.stakeholder_id ?? '',
+          date: date?.toJSON() ?? '',
+          expiration_date: expiration_date?.toJSON() ?? '',
+        }
+      }),
+    ),
+    { requireSync: true },
+  )
+  protected readonly suggestedId = computed(() => {
+    const pkg = this.capTable.package()
+    return pkg
+      ? suggestedCustomId(pkg, this.kind, this.fields().stock_class_id)
+      : ''
+  })
+  protected readonly awardPriceLabel = computed(() =>
+    isSar(this.fields().compensation_type) ? 'Base price' : 'Exercise price',
+  )
+  protected readonly problem = computed(() =>
+    this.attempted() ? draftInputProblem(this.fields()) : undefined,
+  )
+
+  private defaultCurrency(): string {
+    const price = this.capTable
+      .package()
+      ?.transactions.find(tx => 'share_price' in tx)
+    return price && 'share_price' in price ? price.share_price.currency : 'USD'
+  }
+
+  private edit() {
+    return {
+      id: this.securityId,
+      fields: this.fields(),
+      revision: this.saved?.revision ?? null,
+    }
+  }
+
+  protected save() {
+    return this.run('saving', async () => {
+      await this.drafts.save(this.edit())
+      await this.router.navigate(['/drafts'])
+    })
+  }
+
+  protected remove() {
+    if (!this.saved) return
+    const { id, revision } = this.saved
+    return this.run('deleting', async () => {
+      await this.drafts.remove(id, revision)
+      await this.router.navigate(['/drafts'])
+    })
+  }
+
+  protected issue() {
+    this.attempted.set(true)
+    tuiMarkControlAsTouchedAndValidate(this.form)
+    if (this.form.invalid || this.problem()) return
+    return this.run('issuing', async () => {
+      const issuance = await this.capTable.issueDraft(this.edit())
+      const asOf = this.capTable.asOf()
+      await this.router.navigate(['/securities', issuance.security_id], {
+        queryParams: issuance.date > asOf ? { asOf: issuance.date } : {},
+      })
+    })
+  }
+
+  private async run(
+    pending: NonNullable<ReturnType<typeof this.pending>>,
+    action: () => Promise<unknown>,
+  ) {
+    if (this.pending()) return
+    this.pending.set(pending)
+    this.error.set('')
+    try {
+      await action()
+    } catch (error) {
+      this.error.set((error as Error).message)
+    } finally {
+      this.pending.set(null)
+    }
+  }
+}
