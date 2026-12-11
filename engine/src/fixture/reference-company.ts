@@ -249,7 +249,7 @@ export const referenceCompany: Package = {
     formation_date: '2023-01-10',
     country_of_formation: 'US',
     country_subdivision_of_formation: 'DE',
-    initial_shares_authorized: '10000000',
+    initial_shares_authorized: '12812500',
     tax_ids: [],
   },
   stakeholders: [
@@ -411,15 +411,6 @@ export const referenceCompany: Package = {
     vestingStart('sec-opt-2', '2023-10-01'),
 
     // The Series Seed: new money at $1.00, each SAFE converting at its own cap price.
-    {
-      id: 'tx-seed-authorized',
-      object_type: 'TX_ISSUER_AUTHORIZED_SHARES_ADJUSTMENT',
-      issuer_id: 'issuer',
-      date: '2024-06-01',
-      new_shares_authorized: '12812500',
-      board_approval_date: '2024-06-01',
-      stockholder_approval_date: '2024-06-01',
-    },
     stock('sec-ps-1', '2024-06-01', 'sh-halo', 'cls-seed', '1500000', '1.00'),
     {
       id: 'tx-sec-safe-1-conversion',
@@ -490,6 +481,15 @@ export const referenceCompany: Package = {
       consideration_text: '$25.00, the original purchase price',
       balance_security_id: 'sec-cs-6',
     },
+    {
+      id: 'tx-sec-cs-3-return',
+      object_type: 'TX_STOCK_PLAN_RETURN_TO_POOL',
+      security_id: 'sec-cs-3',
+      date: '2025-02-28',
+      quantity: '25000',
+      stock_plan_id: 'plan-2023',
+      reason_text: 'Repurchased plan shares return to the pool.',
+    },
     stock('sec-cs-6', '2025-02-28', 'sh-cleo', 'cls-common', '75000', '0.001', {
       issuance_type: 'RSA',
       stock_plan_id: 'plan-2023',
@@ -504,6 +504,15 @@ export const referenceCompany: Package = {
       quantity: '14000',
       reason_text: 'Unvested at the end of the advisory relationship.',
       balance_security_id: 'sec-opt-3',
+    },
+    {
+      id: 'tx-sec-opt-2-return',
+      object_type: 'TX_STOCK_PLAN_RETURN_TO_POOL',
+      security_id: 'sec-opt-2',
+      date: '2025-03-31',
+      quantity: '14000',
+      stock_plan_id: 'plan-2023',
+      reason_text: 'Cancelled options return to the pool.',
     },
     option('sec-opt-3', '2025-03-31', 'sh-eve', 'NSO', '34000'),
     {

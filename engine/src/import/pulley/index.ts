@@ -15,6 +15,7 @@ import type {
   Transaction,
   VestingTerms,
 } from '../../ocf/index.ts'
+import { returnToPool } from '../../ledger.ts'
 import { EngineError, type Package } from '../../package.ts'
 import { reconcile, type Check } from './reconcile.ts'
 import { vestingTerms, type Schedule } from './schedules.ts'
@@ -755,12 +756,13 @@ export function importPulley(
     documents: [],
     transactions: [...issuances, ...starts, ...events.map(e => e.tx)],
   }
+  const withReturns = returnToPool(pkg, asOf)
 
   return {
-    package: pkg,
+    package: withReturns,
     asOf,
     adjustments,
-    checks: reconcile(pkg, asOf, {
+    checks: reconcile(withReturns, asOf, {
       capTable,
       summary,
       stockLines: [...stockLines.values()],

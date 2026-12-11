@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { snapshot } from './ledger.ts'
+import { returnToPool, snapshot } from './ledger.ts'
 import type { StockIssuance, Transaction } from './ocf/index.ts'
 import { emptyPackage, EngineError, type Package } from './package.ts'
 
@@ -451,6 +451,140 @@ describe('snapshot', () => {
           '2024-12-31',
         ),
       new EngineError('w1: warrant quantity is required'),
+    )
+  })
+})
+
+describe('pool returns', () => {
+  const planned = (...transactions: Transaction[]): Package => ({
+    ...company(
+      stock('rsa', '2024-01-01', '100', { stock_plan_id: 'plan' }),
+      ...transactions,
+    ),
+    stockPlans: [
+      {
+        id: 'plan',
+        object_type: 'STOCK_PLAN',
+        plan_name: 'Plan',
+        initial_shares_reserved: '1000',
+        default_cancellation_behavior: 'RETURN_TO_POOL',
+        stock_class_ids: ['common'],
+      },
+    ],
+  })
+  const repurchase = {
+    id: 'buyback',
+    object_type: 'TX_STOCK_REPURCHASE',
+    security_id: 'rsa',
+    date: '2024-06-01',
+    quantity: '100',
+    price: { amount: '1', currency: 'USD' },
+  } satisfies Transaction
+  const back = (quantity: string, stock_plan_id = 'plan'): Transaction => ({
+    id: 'return',
+    object_type: 'TX_STOCK_PLAN_RETURN_TO_POOL',
+    security_id: 'rsa',
+    date: '2024-06-01',
+    quantity,
+    stock_plan_id,
+    reason_text: 'test',
+  })
+
+  test('removed plan shares stay out of the pool until a return, whatever the plan default', () => {
+    const plan = snapshot(planned(repurchase), '2024-12-31').stockPlans.get(
+      'plan',
+    )!
+    assert.equal(n(plan.retired), 100)
+    assert.equal(n(plan.available), 900)
+    const returned = snapshot(planned(repurchase, back('100')), '2024-12-31')
+    assert.equal(n(returned.stockPlans.get('plan')?.available), 1000)
+  })
+
+  test('returnToPool writes the plan default into the event chain once', () => {
+    const pkg = returnToPool(planned(repurchase), '2024-12-31')
+    assert.deepEqual(
+      pkg.transactions.map(t => t.object_type),
+      [
+        'TX_STOCK_ISSUANCE',
+        'TX_STOCK_REPURCHASE',
+        'TX_STOCK_PLAN_RETURN_TO_POOL',
+      ],
+    )
+    assert.deepEqual(returnToPool(pkg, '2024-12-31'), pkg)
+    assert.equal(
+      n(snapshot(pkg, '2024-12-31').stockPlans.get('plan')?.available),
+      1000,
+    )
+  })
+
+  test('a generated return cannot reuse a ledger id', () => {
+    const pkg = planned(
+      repurchase,
+      stock('other', '2024-01-01', '50', { id: 'buyback-return' }),
+    )
+    const rewritten = returnToPool(pkg, '2024-12-31')
+    const plan = snapshot(rewritten, '2024-12-31').stockPlans.get('plan')!
+    assert.equal(plan.available.toFixed(), '1000')
+  })
+
+  test('migration does not infer a plan from a stock conversion', () => {
+    const pkg = planned(
+      stock('converted', '2024-02-01', '100'),
+      {
+        id: 'conversion',
+        object_type: 'TX_STOCK_CONVERSION',
+        security_id: 'rsa',
+        date: '2024-02-01',
+        quantity_converted: '100',
+        resulting_security_ids: ['converted'],
+      },
+      { ...repurchase, security_id: 'converted' },
+    )
+    assert.deepEqual(returnToPool(pkg, '2024-12-31'), pkg)
+  })
+
+  test('splitting another class does not scale this security’s retirement', () => {
+    const pkg = planned(
+      repurchase,
+      {
+        id: 'split',
+        object_type: 'TX_STOCK_CLASS_SPLIT',
+        date: '2024-07-01',
+        stock_class_id: 'other',
+        split_ratio: { numerator: '2', denominator: '1' },
+      },
+      { ...back('100'), date: '2024-08-01' },
+    )
+    pkg.stockClasses.push({ ...pkg.stockClasses[0]!, id: 'other' })
+    pkg.stockPlans[0]!.stock_class_ids!.push('other')
+    const afterSplit = snapshot(pkg, '2024-07-01').stockPlans.get('plan')!
+    assert.equal(afterSplit.retired.toFixed(), '100')
+    const afterReturn = snapshot(pkg, '2024-08-01').stockPlans.get('plan')!
+    assert.equal(afterReturn.retired.toFixed(), '0')
+    assert.equal(
+      afterReturn.available.toFixed(),
+      afterReturn.reserved.toFixed(),
+    )
+  })
+
+  test('a return takes no more than the security gave up, and only to its own plan', () => {
+    assert.throws(
+      () => snapshot(planned(repurchase, back('101')), '2024-12-31'),
+      new EngineError(
+        'return: 101 exceeds the 100 cancelled or repurchased from rsa and not yet returned',
+      ),
+    )
+    assert.throws(
+      () => snapshot(planned(back('1')), '2024-12-31'),
+      new EngineError(
+        'return: 1 exceeds the 0 cancelled or repurchased from rsa and not yet returned',
+      ),
+    )
+    const other = planned(repurchase, back('100', 'other'))
+    other.stockPlans.push({ ...other.stockPlans[0]!, id: 'other' })
+    assert.throws(
+      () => snapshot(other, '2024-12-31'),
+      new EngineError('return: rsa was not issued from other'),
     )
   })
 })

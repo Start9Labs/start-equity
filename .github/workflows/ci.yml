@@ -29,8 +29,31 @@ jobs:
       - name: Generated OCF types are current
         run: npm run generate --prefix engine && git diff --exit-code -- engine/src/ocf/generated.ts
 
+  ocf-tools:
+    runs-on: ubuntu-latest
+    env:
+      OCF_TOOLS: ac2dfef726e386b08ea62ed08046ebc364633741
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with:
+          repository: Open-Cap-Table-Coalition/OCF-Tools
+          ref: ${{ env.OCF_TOOLS }}
+          path: ocf-tools
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Build OCF-Tools
+        working-directory: ocf-tools
+        run: |
+          npm ci
+          npm exec -- tsc --noEmit false --allowImportingTsExtensions false --noCheck
+      - run: npm ci --prefix engine
+      - name: The reference company's OCF export passes OCF-Tools
+        run: npm run ocf-tools --prefix engine -- ../ocf-tools
+
   image:
-    needs: check
+    needs: [check, ocf-tools]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:

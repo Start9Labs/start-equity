@@ -33,5 +33,5 @@ From the repo root: `npm run check`, `npm test`.
 - Floating cards sit on `--tui-background-base-alt` with their shadow dropped
   (`[tuiCardLarge] { --tui-shadow-medium: none }` in `web/src/styles.scss`); a darker light
   `base-alt` carries the contrast.
-- Heavy importers load on demand: `await import('exceljs')`, and the Pulley importer has its
+- Heavy libraries load on demand: `await import('exceljs')`, `await import('fflate')`, and the Pulley importer has its
   own subpath export, `@start-equity/engine/import/pulley`.

@@ -1,5 +1,11 @@
 import type { DatabaseSync } from 'node:sqlite'
-import { EngineError, snapshot, type Package } from '@start-equity/engine'
+import {
+  EngineError,
+  ledgerEnd,
+  OCF_COLLECTIONS,
+  snapshot,
+  type Package,
+} from '@start-equity/engine'
 import express, {
   type NextFunction,
   type Request,
@@ -13,6 +19,7 @@ import {
   userForToken,
   type User,
 } from './auth.ts'
+import { ocfErrors } from './ocf.ts'
 
 // Services sharing a hostname share cookies across ports, so the name is the app's own.
 const COOKIE = 'start_equity_session'
@@ -33,17 +40,7 @@ const isPackage = (value: unknown): value is Package => {
   const pkg = value as Record<string, unknown>
   return (
     typeof pkg['issuer'] === 'object' &&
-    [
-      'stakeholders',
-      'stockClasses',
-      'stockPlans',
-      'vestingTerms',
-      'valuations',
-      'stockLegendTemplates',
-      'financings',
-      'documents',
-      'transactions',
-    ].every(key => Array.isArray(pkg[key]))
+    OCF_COLLECTIONS.every(([collection]) => Array.isArray(pkg[collection]))
   )
 }
 
@@ -205,8 +202,18 @@ export function createApp(db: DatabaseSync, web?: string) {
         res.status(400).json({ error: 'Expected an OCF package and a note' })
         return
       }
+      const invalid = ocfErrors(pkg)
+      if (invalid.length) {
+        res.status(422).json({
+          error: `Not valid OCF: ${invalid.slice(0, 3).join('; ')}${invalid.length > 3 ? `; and ${invalid.length - 3} more` : ''}`,
+        })
+        return
+      }
       try {
-        snapshot(pkg, new Date().toISOString().slice(0, 10))
+        const today = new Date().toISOString().slice(0, 10)
+        const end = ledgerEnd(pkg, today)
+        snapshot(pkg, today)
+        if (end !== today) snapshot(pkg, end)
       } catch (error) {
         if (error instanceof EngineError) {
           res.status(422).json({ error: error.message })

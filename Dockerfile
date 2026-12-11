@@ -27,6 +27,7 @@ RUN mkdir /data && chown node:node /data
 WORKDIR /app/server
 COPY --from=engine /app/engine/package.json /app/engine/package.json
 COPY --from=engine /app/engine/dist /app/engine/dist
+COPY --from=engine /app/engine/schema /app/engine/schema
 COPY --from=engine /app/engine/node_modules /app/engine/node_modules
 COPY --from=server /app/server/package.json ./
 COPY --from=server /app/server/node_modules ./node_modules

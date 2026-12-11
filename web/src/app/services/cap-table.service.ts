@@ -1,15 +1,17 @@
-import { computed, inject, Service, signal } from '@angular/core'
+import { computed, DOCUMENT, inject, Service, signal } from '@angular/core'
 import { toSignal } from '@angular/core/rxjs-interop'
 import { ActivatedRoute, Router } from '@angular/router'
 import {
   parseDate,
   snapshot,
+  writeOcf,
   type IsoDate,
   type Package,
 } from '@start-equity/engine'
 import { TuiDay } from '@taiga-ui/cdk'
 import { map } from 'rxjs'
 import { ApiService, type ImportState } from './api.service'
+import { zipOcf } from './ocf-zip'
 
 const isDate = (value: string | null): value is IsoDate => {
   if (!value) return false
@@ -25,6 +27,7 @@ const isDate = (value: string | null): value is IsoDate => {
 export class CapTableService {
   private readonly api = inject(ApiService)
   private readonly router = inject(Router)
+  private readonly document = inject(DOCUMENT)
 
   private readonly loadError = signal<unknown>(undefined)
   private readonly importState = signal<ImportState | undefined>(undefined)
@@ -69,10 +72,7 @@ export class CapTableService {
   }
 
   setAsOf(asOf: IsoDate): void {
-    void this.router.navigate([], {
-      queryParams: { asOf },
-      queryParamsHandling: 'merge',
-    })
+    void this.router.navigate([], { queryParams: { asOf } })
   }
 
   observeImport({ importRevision, importing }: ImportState): void {
@@ -93,5 +93,22 @@ export class CapTableService {
     } catch (error) {
       if (this.package() === undefined) this.loadError.set(error)
     }
+  }
+
+  /** Downloads the whole ledger as an OCF package, dated today. */
+  async exportOcf(): Promise<void> {
+    const pkg = this.package()
+    if (!pkg) return
+    const asOf = TuiDay.currentLocal().toJSON()
+    const zip = await zipOcf(
+      writeOcf(pkg, { asOf, generatedAt: new Date().toISOString() }),
+    )
+    const link = this.document.createElement('a')
+    link.href = URL.createObjectURL(
+      new Blob([zip], { type: 'application/zip' }),
+    )
+    link.download = `${pkg.issuer.legal_name} OCF ${asOf}.zip`
+    link.click()
+    URL.revokeObjectURL(link.href)
   }
 }

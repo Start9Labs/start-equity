@@ -95,6 +95,101 @@ describe('api', () => {
     assert.equal(res.status, 403)
   })
 
+  test('a package that is not valid OCF is refused, naming the object', async () => {
+    const auth = await signedIn('admin')
+    const [first, ...rest] = referenceCompany.stakeholders
+    const { name: _, ...nameless } = first!
+    const res = await call(
+      'PUT',
+      '/package',
+      {
+        package: { ...referenceCompany, stakeholders: [nameless, ...rest] },
+        note: 'x',
+      },
+      auth,
+    )
+    assert.equal(res.status, 422)
+    assert.equal(
+      (await res.json()).error,
+      `Not valid OCF: ${first!.id}: data must have required property 'name'`,
+    )
+  })
+
+  test('a valid object must also belong to its assigned OCF file', async () => {
+    const auth = await signedIn('admin')
+    const res = await call(
+      'PUT',
+      '/package',
+      {
+        package: { ...referenceCompany, documents: [referenceCompany.issuer] },
+        note: 'x',
+      },
+      auth,
+    )
+    assert.equal(res.status, 422)
+    assert.match(
+      (await res.json()).error,
+      /OCF_DOCUMENTS_FILE cannot hold ISSUER/,
+    )
+  })
+
+  test('a transaction excluded by the export file schema cannot be saved', async () => {
+    const auth = await signedIn('admin')
+    const transaction = {
+      id: 'increase',
+      object_type: 'TX_ISSUER_AUTHORIZED_SHARES_ADJUSTMENT',
+      issuer_id: referenceCompany.issuer.id,
+      date: '2026-01-01',
+      new_shares_authorized: '22000000',
+    }
+    const res = await call(
+      'PUT',
+      '/package',
+      {
+        package: {
+          ...referenceCompany,
+          transactions: [...referenceCompany.transactions, transaction],
+        },
+        note: 'x',
+      },
+      auth,
+    )
+    assert.equal(res.status, 422)
+    assert.match(
+      (await res.json()).error,
+      /OCF_TRANSACTIONS_FILE cannot hold TX_ISSUER_AUTHORIZED_SHARES_ADJUSTMENT/,
+    )
+  })
+
+  test('an invalid future event cannot be saved as part of the ledger', async () => {
+    const auth = await signedIn('admin')
+    const transaction = {
+      id: 'future-cancellation',
+      object_type: 'TX_STOCK_CANCELLATION',
+      security_id: 'not-issued',
+      date: '2099-01-01',
+      quantity: '1',
+      reason_text: 'test',
+    }
+    const res = await call(
+      'PUT',
+      '/package',
+      {
+        package: {
+          ...referenceCompany,
+          transactions: [...referenceCompany.transactions, transaction],
+        },
+        note: 'x',
+      },
+      auth,
+    )
+    assert.equal(res.status, 422)
+    assert.equal(
+      (await res.json()).error,
+      'future-cancellation: no security not-issued',
+    )
+  })
+
   test('a package the engine cannot fold is refused with its error', async () => {
     const auth = await signedIn('admin')
     const broken = {

@@ -49,6 +49,10 @@ export const routes: Routes = [
       },
       { path: 'plans', loadComponent: () => import('./routes/plans') },
       { path: 'import', loadComponent: () => import('./routes/import') },
+      {
+        path: 'import-ocf',
+        loadComponent: () => import('./routes/import-ocf'),
+      },
       { path: '**', redirectTo: 'cap-table' },
     ],
   },
