@@ -2,8 +2,40 @@ import { mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
+import { returnToPool, type Package } from '@start-equity/engine'
 
 const migrations = fileURLToPath(new URL('../migrations/', import.meta.url))
+
+/** Migrations that need the engine, numbered in the same sequence as the `.sql` files. */
+const steps: Record<string, (db: DatabaseSync) => void> = {
+  '003-pool-returns': db => {
+    const row = db
+      .prepare('SELECT package FROM package_version ORDER BY seq DESC LIMIT 1')
+      .get() as { package: string } | undefined
+    if (!row) return
+    const pkg = JSON.parse(row.package) as Package
+    // The fold read a plan with no default as returning to the pool.
+    const returned = {
+      ...returnToPool(
+        {
+          ...pkg,
+          stockPlans: pkg.stockPlans.map(p => ({
+            ...p,
+            default_cancellation_behavior:
+              p.default_cancellation_behavior ?? 'RETURN_TO_POOL',
+          })),
+        },
+        new Date().toISOString().slice(0, 10),
+      ),
+      stockPlans: pkg.stockPlans,
+    }
+    if (returned.transactions.length === pkg.transactions.length) return
+    db.prepare('INSERT INTO package_version (package, note) VALUES (?, ?)').run(
+      JSON.stringify(returned),
+      "Recorded each return to a plan's pool that its default behaviour implied",
+    )
+  },
+}
 
 /** Opens the database in `dir` (`:memory:` for tests) and applies every migration it has not seen. */
 export function openDatabase(dir: string): DatabaseSync {
@@ -18,15 +50,23 @@ export function openDatabase(dir: string): DatabaseSync {
     (db.prepare('PRAGMA user_version').get() as { user_version: number })
       .user_version,
   )
-  const files = readdirSync(migrations)
-    .filter(f => /^\d{3}-.+\.sql$/.test(f))
-    .sort()
-  for (const file of files.slice(applied)) {
-    const version = Number(file.slice(0, 3))
+  const all = [
+    ...readdirSync(migrations)
+      .filter(f => /^\d{3}-.+\.sql$/.test(f))
+      .map(f => ({
+        name: f,
+        run: () => db.exec(readFileSync(join(migrations, f), 'utf8')),
+      })),
+    ...Object.entries(steps).map(([name, step]) => ({
+      name,
+      run: () => step(db),
+    })),
+  ].sort((a, b) => a.name.localeCompare(b.name))
+  for (const { name, run } of all.slice(applied)) {
     db.exec('BEGIN')
     try {
-      db.exec(readFileSync(join(migrations, file), 'utf8'))
-      db.exec(`PRAGMA user_version = ${version}`)
+      run()
+      db.exec(`PRAGMA user_version = ${Number(name.slice(0, 3))}`)
       db.exec('COMMIT')
     } catch (error) {
       db.exec('ROLLBACK')

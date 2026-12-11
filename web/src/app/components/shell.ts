@@ -16,6 +16,7 @@ import {
   TuiIcon,
   TuiLink,
   TuiNotification,
+  TuiNotificationService,
   TuiScrollbar,
   TuiTextfield,
 } from '@taiga-ui/core'
@@ -57,6 +58,17 @@ import { SessionService } from '../services/session.service'
       >
         Switch theme
       </button>
+      @if (service.package()) {
+        <button
+          tuiIconButton
+          appearance="flat-grayscale"
+          type="button"
+          iconStart="@tui.download"
+          (click)="exportOcf()"
+        >
+          Export OCF
+        </button>
+      }
       <button
         tuiIconButton
         appearance="flat-grayscale"
@@ -113,7 +125,11 @@ import { SessionService } from '../services/session.service'
               } @else if (service.importing()) {
                 Finish the import in progress to begin.
               } @else {
-                Import one from Pulley to begin.
+                <span>
+                  Import one from Pulley or
+                  <a tuiLink routerLink="import-ocf">an OCF package</a>
+                  to begin.
+                </span>
               }
               @if (session.user()?.role === 'admin') {
                 <a tuiButton routerLink="import">
@@ -275,9 +291,27 @@ export default class Shell {
     { name: 'Plans', icon: '@tui.briefcase-business', link: 'plans' },
     ...(this.session.user()?.role === 'admin' &&
     (this.service.package() === null || this.service.importing())
-      ? [{ name: 'Import', icon: '@tui.upload', link: 'import' }]
+      ? [{ name: 'Import from Pulley', icon: '@tui.upload', link: 'import' }]
+      : []),
+    ...(this.session.user()?.role === 'admin' &&
+    this.service.package() === null &&
+    !this.service.importing()
+      ? [{ name: 'Import OCF', icon: '@tui.package', link: 'import-ocf' }]
       : []),
   ])
+
+  private readonly notifications = inject(TuiNotificationService)
+
+  protected exportOcf() {
+    this.service.exportOcf().catch((error: Error) =>
+      this.notifications
+        .open(error.message, {
+          appearance: 'negative',
+          label: 'Export failed',
+        })
+        .subscribe(),
+    )
+  }
 
   protected readonly open = linkedSignal<string[], boolean>({
     source: () => [this.breakpoint(), String(this.navigation())],

@@ -6,7 +6,7 @@ import type {
   SecurityIssuance,
   SecurityTransaction,
   StockClass,
-  StockPlanCancellationBehaviorType,
+  StockPlanReturnToPool,
   Transaction,
   VestingTransaction,
 } from './ocf/index.ts'
@@ -47,6 +47,8 @@ export interface Security {
   cancelled: Decimal
   repurchased: Decimal
   exercised: Decimal
+  /** Plan shares cancelled or repurchased from this security, pending an explicit pool return. */
+  returnable: Decimal
   /** Splits applied since issuance; amounts recorded before one are scaled by it. */
   splits: { date: IsoDate; ratio: Decimal }[]
   /** The whole schedule; `vested` is what counts as of the snapshot date. */
@@ -89,7 +91,7 @@ export interface PlanState {
   awards: Decimal
   /** Plan shares that are now outstanding stock: RSAs and exercised options. */
   issued: Decimal
-  /** Cancelled or repurchased shares the plan's behaviour keeps out of the pool. */
+  /** Sum of the plan securities' cancellations and repurchases not yet returned. */
   retired: Decimal
   available: Decimal
 }
@@ -217,8 +219,20 @@ const inLedgerOrder = (transactions: Transaction[]): Transaction[] =>
     )
     .map(({ tx }) => tx)
 
-/** The cap table as of a date: a fold over every transaction dated on or before it. */
-export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
+type PlanRemoval = Pick<
+  StockPlanReturnToPool,
+  'id' | 'date' | 'security_id' | 'quantity'
+>
+
+/** The last transaction date, or the requested date when it is later. */
+export function ledgerEnd(pkg: Package, asOf: IsoDate): IsoDate {
+  return pkg.transactions.reduce(
+    (end, tx) => (tx.date > end ? tx.date : end),
+    asOf,
+  )
+}
+
+function replay(pkg: Package, asOf: IsoDate) {
   const uniqueMap = <T extends { id: string }>(
     values: T[],
     label: string,
@@ -268,6 +282,7 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
   }
   const securities = new Map<string, Security>()
   const vestingStops = new Map<string, IsoDate>()
+  const planRemovals = new Map<string, { source: PlanRemoval; plan: string }>()
 
   let issuerAuthorized =
     pkg.issuer.initial_shares_authorized === undefined
@@ -338,20 +353,10 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
     return found
   }
 
-  const planBehaviour = (
-    sec: Security,
-  ): StockPlanCancellationBehaviorType | undefined =>
-    sec.stockPlanId
-      ? (plans.get(sec.stockPlanId)?.default_cancellation_behavior ??
-        'RETURN_TO_POOL')
-      : undefined
-
-  const retire = (sec: Security, quantity: Decimal) => {
-    const behaviour = planBehaviour(sec)
-    if (behaviour && behaviour !== 'RETURN_TO_POOL' && sec.stockPlanId) {
-      const plan = stockPlans.get(sec.stockPlanId)!
-      plan.retired = plan.retired.plus(quantity)
-    }
+  const retire = (sec: Security, tx: PlanRemoval, quantity: Decimal) => {
+    if (!sec.stockPlanId) return
+    sec.returnable = sec.returnable.plus(quantity)
+    planRemovals.set(tx.id, { source: tx, plan: sec.stockPlanId })
   }
 
   const inheritSecurity = (
@@ -364,7 +369,8 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
         `${txId}: ${resulting.id} is ${resulting.kind}, expected ${source.kind}`,
       )
     }
-    for (const key of ['stockClassId', 'stockPlanId', 'currency'] as const) {
+    inheritPlan(source, resulting, txId)
+    for (const key of ['stockClassId', 'currency'] as const) {
       if (source[key] && resulting[key] && source[key] !== resulting[key]) {
         throw new EngineError(
           `${txId}: ${resulting.id} does not preserve ${source[key]}`,
@@ -372,6 +378,19 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
       }
       resulting[key] ??= source[key]
     }
+  }
+
+  const inheritPlan = (source: Security, resulting: Security, txId: string) => {
+    if (
+      source.stockPlanId &&
+      resulting.stockPlanId &&
+      source.stockPlanId !== resulting.stockPlanId
+    ) {
+      throw new EngineError(
+        `${txId}: ${resulting.id} does not preserve ${source.stockPlanId}`,
+      )
+    }
+    resulting.stockPlanId ??= source.stockPlanId
   }
 
   const resultingOfKind = (
@@ -483,6 +502,7 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
       cancelled: ZERO,
       repurchased: ZERO,
       exercised: ZERO,
+      returnable: ZERO,
       splits: [],
       schedule: [],
       vested: ZERO,
@@ -579,7 +599,7 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
           tx.balance_security_id,
         )
         stopVesting(sec, tx.date)
-        return retire(sec, quantity)
+        return retire(sec, tx, quantity)
       }
       case 'TX_CONVERTIBLE_CANCELLATION':
         return consume(
@@ -602,54 +622,24 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
           tx.balance_security_id,
         )
         stopVesting(sec, tx.date)
-        return retire(sec, quantity)
+        return retire(sec, tx, quantity)
       }
       case 'TX_EQUITY_COMPENSATION_EXERCISE':
-      case 'TX_PLAN_SECURITY_EXERCISE': {
-        const sec = security(tx)
-        for (const resulting of resultingOfKind(tx, 'stock')) {
-          const { id } = resulting
-          if (
-            sec.stockPlanId &&
-            resulting.stockPlanId &&
-            resulting.stockPlanId !== sec.stockPlanId
-          ) {
-            throw new EngineError(
-              `${tx.id}: ${id} does not preserve ${sec.stockPlanId}`,
-            )
-          }
-          resulting.stockPlanId ??= sec.stockPlanId
-        }
-        return consume(
-          sec,
-          tx,
-          dec(tx.quantity),
-          'exercised',
-          'exercised',
-          undefined,
-        )
-      }
+      case 'TX_PLAN_SECURITY_EXERCISE':
       case 'TX_EQUITY_COMPENSATION_RELEASE':
       case 'TX_PLAN_SECURITY_RELEASE': {
         const sec = security(tx)
         for (const resulting of resultingOfKind(tx, 'stock')) {
-          const { id } = resulting
-          if (
-            sec.stockPlanId &&
-            resulting.stockPlanId &&
-            resulting.stockPlanId !== sec.stockPlanId
-          ) {
-            throw new EngineError(
-              `${tx.id}: ${id} does not preserve ${sec.stockPlanId}`,
-            )
-          }
-          resulting.stockPlanId ??= sec.stockPlanId
+          inheritPlan(sec, resulting, tx.id)
         }
+        const release =
+          tx.object_type === 'TX_EQUITY_COMPENSATION_RELEASE' ||
+          tx.object_type === 'TX_PLAN_SECURITY_RELEASE'
         return consume(
           sec,
           tx,
           dec(tx.quantity),
-          'released',
+          release ? 'released' : 'exercised',
           'exercised',
           undefined,
         )
@@ -704,14 +694,20 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
         return
       }
       case 'TX_STOCK_PLAN_RETURN_TO_POOL': {
-        const plan = stockPlan(tx.stock_plan_id, tx.id)
-        const quantity = positive(dec(tx.quantity), `${tx.id}: quantity`)
-        if (quantity.gt(plan.retired)) {
+        stockPlan(tx.stock_plan_id, tx.id)
+        const sec = security(tx)
+        if (sec.stockPlanId !== tx.stock_plan_id) {
           throw new EngineError(
-            `${tx.id}: ${quantity} exceeds the ${plan.retired} retired from ${tx.stock_plan_id}`,
+            `${tx.id}: ${sec.id} was not issued from ${tx.stock_plan_id}`,
           )
         }
-        plan.retired = plan.retired.minus(quantity)
+        const quantity = positive(dec(tx.quantity), `${tx.id}: quantity`)
+        if (quantity.gt(sec.returnable)) {
+          throw new EngineError(
+            `${tx.id}: ${quantity} exceeds the ${sec.returnable} cancelled or repurchased from ${sec.id} and not yet returned`,
+          )
+        }
+        sec.returnable = sec.returnable.minus(quantity)
         return
       }
       case 'TX_STOCK_PLAN_POOL_ADJUSTMENT':
@@ -763,6 +759,7 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
             'cancelled',
             'repurchased',
             'exercised',
+            'returnable',
           ] as const) {
             sec[key] = sec[key].mul(ratio)
           }
@@ -772,7 +769,6 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
           if (plan.stock_class_ids?.includes(tx.stock_class_id)) {
             const state = stockPlans.get(id)!
             state.reserved = state.reserved.mul(ratio)
-            state.retired = state.retired.mul(ratio)
           }
         }
         return
@@ -798,6 +794,72 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
     if (isVestingTransaction(tx))
       securities.get(tx.security_id)?.transactions.push(tx)
   }
+  return {
+    issuerAuthorized,
+    securities,
+    stockClasses,
+    stockPlans,
+    terms,
+    vestingStops,
+    planRemovals,
+  }
+}
+
+/** Records missing returns under legacy plan defaults without replacing explicit returns. */
+export function returnToPool(pkg: Package, asOf: IsoDate): Package {
+  const returning = new Set(
+    pkg.stockPlans
+      .filter(p => p.default_cancellation_behavior === 'RETURN_TO_POOL')
+      .map(p => p.id),
+  )
+  if (!returning.size) return pkg
+  const { planRemovals } = replay(pkg, ledgerEnd(pkg, asOf))
+  const returned = new Set(
+    pkg.transactions.flatMap(tx =>
+      tx.object_type === 'TX_STOCK_PLAN_RETURN_TO_POOL' ? [tx.security_id] : [],
+    ),
+  )
+  const ids = new Set(pkg.transactions.map(tx => tx.id))
+  const transactions = pkg.transactions.flatMap((tx): Transaction[] => {
+    const removal = planRemovals.get(tx.id)
+    if (
+      !removal ||
+      !returning.has(removal.plan) ||
+      returned.has(removal.source.security_id)
+    ) {
+      return [tx]
+    }
+    const { date, quantity, security_id } = removal.source
+    const base = `${tx.id}-return`
+    let id = base
+    for (let suffix = 2; ids.has(id); suffix++) id = `${base}-${suffix}`
+    ids.add(id)
+    return [
+      tx,
+      {
+        id,
+        object_type: 'TX_STOCK_PLAN_RETURN_TO_POOL',
+        date,
+        quantity,
+        security_id,
+        stock_plan_id: removal.plan,
+        reason_text: 'Returned to the pool under the plan',
+      },
+    ]
+  })
+  return { ...pkg, transactions }
+}
+
+/** The cap table as of a date: a fold over every transaction dated on or before it. */
+export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
+  const {
+    issuerAuthorized,
+    securities,
+    stockClasses,
+    stockPlans,
+    terms,
+    vestingStops,
+  } = replay(pkg, asOf)
 
   for (const sec of securities.values()) {
     if (sec.kind === 'convertible' || sec.status === 'retracted') continue
@@ -868,6 +930,8 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
   )
 
   for (const sec of securities.values()) {
+    const plan = sec.stockPlanId ? stockPlans.get(sec.stockPlanId)! : undefined
+    if (plan) plan.retired = plan.retired.plus(sec.returnable)
     if (sec.outstanding.isZero()) continue
     const holding = holdings.get(sec.stakeholderId)!
     switch (sec.kind) {
@@ -884,10 +948,7 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
         holding.votes = holding.votes.plus(
           sec.outstanding.mul(cls.votesPerShare),
         )
-        if (sec.stockPlanId) {
-          const plan = stockPlans.get(sec.stockPlanId)!
-          plan.issued = plan.issued.plus(sec.outstanding)
-        }
+        if (plan) plan.issued = plan.issued.plus(sec.outstanding)
         break
       }
       case 'equity_compensation':
@@ -896,10 +957,7 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
         )
         holding.equityCompensationVested =
           holding.equityCompensationVested.plus(sec.vested)
-        if (sec.stockPlanId) {
-          const plan = stockPlans.get(sec.stockPlanId)!
-          plan.awards = plan.awards.plus(sec.outstanding)
-        }
+        if (plan) plan.awards = plan.awards.plus(sec.outstanding)
         break
       case 'warrant':
         holding.warrants = holding.warrants.plus(sec.outstanding)

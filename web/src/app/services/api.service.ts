@@ -53,6 +53,8 @@ export abstract class ApiService {
     note: string,
     importRevision: number,
   ): Promise<ImportState>
+  /** Saves the package as the cap table's next version, outside any import. */
+  abstract savePackage(pkg: Package, note: string): Promise<ImportState>
   abstract importDraft(): Promise<SavedDraft>
   abstract saveImport(
     draft: ImportDraft,
@@ -94,6 +96,10 @@ export class LiveApiService implements ApiService {
       note,
       importRevision,
     })
+  }
+
+  savePackage(pkg: Package, note: string): Promise<ImportState> {
+    return this.call('PUT', '/_api/package', { package: pkg, note })
   }
 
   importDraft(): Promise<SavedDraft> {

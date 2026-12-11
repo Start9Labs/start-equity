@@ -28,7 +28,7 @@ npm run dev              # engine under tsc --watch, server on :3000 with --watc
 cd server && echo 'a long password' | node src/admin.ts admin   # the dev admin, kept in server/data
 ```
 
-`npm run check` runs Prettier, builds the engine and type-checks all three packages; `npm test` runs the engine, server and frontend `node:test` suites. CI runs both on every push and pull request, and fails if `engine/src/ocf/generated.ts` is out of date.
+`npm run check` runs Prettier, builds the engine and type-checks all three packages; `npm test` runs the engine, server and frontend `node:test` suites. CI runs both on every push and pull request, fails if `engine/src/ocf/generated.ts` is out of date, and runs OCF-Tools over the reference company's export (ARCHITECTURE § The engine).
 
 ## Branch, commit, PR
 
@@ -58,4 +58,4 @@ node scripts/pulley/obfuscate.mjs export.xlsx map.json shared.xlsx [pseudonyms.j
 - **Fixtures are synthetic.** Never commit a real cap table export, or any real person's or company's ownership data, under any path.
 - **Money, prices and share quantities are decimal strings, never floats.** OCF encodes them as strings; keep them that way from the database to the template.
 - **Never commit `.env`.** Document every variable in `.env.sample`.
-- **A schema change is a new numbered file in `server/migrations/`.** Never edit one that has shipped: installs record the last file they applied in `PRAGMA user_version`.
+- **A schema change is a new numbered file in `server/migrations/`; a data change that needs the engine is a numbered step in `server/src/db.ts`, in the same sequence.** Never edit one that has shipped: installs record the last one they applied in `PRAGMA user_version`.

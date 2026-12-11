@@ -26,7 +26,7 @@ export const appConfig: ApplicationConfig = {
     provideRouter(
       routes,
       withComponentInputBinding(),
-      withRouterConfig({ defaultQueryParamsHandling: 'preserve' }),
+      withRouterConfig({ defaultQueryParamsHandling: 'merge' }),
     ),
     provideTaiga(),
     tuiButtonOptionsProvider({ size: 'm' }),
