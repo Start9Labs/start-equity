@@ -12,6 +12,17 @@ export const parseDate = (date: IsoDate): [number, number, number] => {
   return [y, m, d]
 }
 
+/** Whether a value names a calendar date in YYYY-MM-DD form. */
+export const isIsoDate = (value: unknown): value is IsoDate => {
+  if (typeof value !== 'string') return false
+  try {
+    parseDate(value)
+    return true
+  } catch {
+    return false
+  }
+}
+
 export const daysInMonth = (year: number, month: number): number =>
   new Date(Date.UTC(year, month, 0)).getUTCDate()
 

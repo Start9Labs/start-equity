@@ -31,8 +31,8 @@ import { SessionService } from '../services/session.service'
     <header tuiNavigationHeader>
       <tui-icon icon="@tui.chart-pie" />
       <h1>StartEquity</h1>
-      @if (service.package()?.issuer; as issuer) {
-        <span class="issuer">{{ issuer.legal_name }}</span>
+      @if (service.issuerName(); as name) {
+        <span class="issuer">{{ name }}</span>
       }
       @if (!onImport()) {
         <label class="as-of">
@@ -58,7 +58,7 @@ import { SessionService } from '../services/session.service'
       >
         Switch theme
       </button>
-      @if (service.package()) {
+      @if (service.package() && session.user()?.role !== 'holder') {
         <button
           tuiIconButton
           appearance="flat-grayscale"
@@ -81,7 +81,7 @@ import { SessionService } from '../services/session.service'
     </header>
     <section>
       <aside [tuiNavigationAside]="open()">
-        @for (route of routes(); track $index) {
+        @for (route of routes(); track route.name) {
           <a
             tuiAsideItem
             routerLinkActive="active"
@@ -116,22 +116,28 @@ import { SessionService } from '../services/session.service'
               </div>
             }
           }
-          @if (service.package() === null && !onImport()) {
+          @if (service.noEquity() && !onImport() && !onUsers()) {
             <tui-block-status>
               <tui-icon tuiSlot="top" icon="@tui.chart-pie" />
-              <h2>No cap table yet</h2>
-              @if (session.user()?.role !== 'admin') {
-                An admin has not imported one yet.
-              } @else if (service.importing()) {
-                Finish the import in progress to begin.
+              @if (session.user()?.role === 'holder') {
+                <h2>No access to the current cap table</h2>
+                Ask an admin to invite you to the current cap table.
               } @else {
-                <span>
-                  Import one from Pulley or
-                  <a tuiLink routerLink="import-ocf">an OCF package</a>
-                  to begin.
-                </span>
+                <h2>No cap table yet</h2>
+              }
+              @if (session.user()?.role === 'viewer') {
+                An admin has not imported one yet.
               }
               @if (session.user()?.role === 'admin') {
+                @if (service.importing()) {
+                  Finish the import in progress to begin.
+                } @else {
+                  <span>
+                    Import one from Pulley or
+                    <a tuiLink routerLink="import-ocf">an OCF package</a>
+                    to begin.
+                  </span>
+                }
                 <a tuiButton routerLink="import">
                   {{
                     service.importing()
@@ -279,11 +285,27 @@ export default class Shell {
   protected readonly onImport = computed(
     () => !!this.navigation()?.urlAfterRedirects.startsWith('/import'),
   )
+  protected readonly onUsers = computed(
+    () => !!this.navigation()?.urlAfterRedirects.startsWith('/users'),
+  )
   protected readonly service = inject(CapTableService)
   protected readonly session = inject(SessionService)
   protected readonly dark = inject(TUI_DARK_MODE)
   protected readonly day = computed(() => TuiDay.jsonParse(this.service.asOf()))
-  protected readonly routes = computed(() => [
+  protected readonly routes = computed(() => {
+    const user = this.session.user()
+    return user?.role === 'holder' && user.stakeholderId !== null
+      ? [
+          {
+            name: 'My equity',
+            icon: '@tui.wallet',
+            link: ['stakeholders', user.stakeholderId],
+          },
+        ]
+      : this.capTableRoutes()
+  })
+
+  private readonly capTableRoutes = computed(() => [
     { name: 'Cap table', icon: '@tui.chart-pie', link: 'cap-table' },
     { name: 'Stakeholders', icon: '@tui.users', link: 'stakeholders' },
     { name: 'Securities', icon: '@tui.scroll-text', link: 'securities' },
@@ -297,6 +319,9 @@ export default class Shell {
     this.service.package() === null &&
     !this.service.importing()
       ? [{ name: 'Import OCF', icon: '@tui.package', link: 'import-ocf' }]
+      : []),
+    ...(this.session.user()?.role === 'admin'
+      ? [{ name: 'Users', icon: '@tui.user-cog', link: 'users' }]
       : []),
   ])
 

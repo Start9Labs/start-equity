@@ -21,8 +21,8 @@ None; strings are English literals.
 
 Components reach data through the abstract `ApiService` (`web/src/app/services/api.service.ts`);
 `app.config.ts` provides `LiveApiService`, which calls the server's `/_api` with the session
-cookie. The cap table math is the engine's, run in
-the browser; a component never models equity.
+cookie. The engine runs in the browser for the full cap table and on the server for the
+holder view. A component never models equity.
 
 ## Verify
 

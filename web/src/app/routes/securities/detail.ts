@@ -3,8 +3,8 @@ import { Component, computed, inject, input } from '@angular/core'
 import { RouterLink } from '@angular/router'
 import {
   dec,
-  type Security,
   type SecurityTransaction,
+  type SecurityView,
 } from '@start-equity/engine'
 import { TuiTable } from '@taiga-ui/addon-table'
 import { TuiLink, TuiLoader, TuiTitle, TuiIcon } from '@taiga-ui/core'
@@ -18,13 +18,6 @@ import {
   TransactionTypePipe,
 } from '../../pipes/labels'
 import { CapTableService } from '../../services/cap-table.service'
-
-interface HistoryRow {
-  transaction: SecurityTransaction
-  amount: string
-  details: string
-  related: { id: string; label: string }[]
-}
 
 @Component({
   template: `
@@ -54,26 +47,31 @@ interface HistoryRow {
           <h3 tuiTitle>History</h3>
         </header>
         <table tuiTable class="g-table">
+          @let full = service.snapshot();
           <thead>
             <tr>
               <th tuiTh>Date</th>
               <th tuiTh>Transaction</th>
               <th tuiTh class="g-num">Amount</th>
-              <th tuiTh>Details</th>
+              @if (full) {
+                <th tuiTh>Details</th>
+              }
               <th tuiTh>Related</th>
             </tr>
           </thead>
           <tbody>
-            @for (row of history(); track row.transaction.id) {
+            @for (row of history(); track row.id) {
               <tr>
-                <td tuiTd>{{ row.transaction.date }}</td>
+                <td tuiTd>{{ row.date }}</td>
                 <td tuiTd data-label="Transaction">
-                  {{ row.transaction.object_type | transactionType }}
+                  {{ row.objectType | transactionType }}
                 </td>
                 <td tuiTd class="g-num" data-label="Amount">
                   {{ row.amount }}
                 </td>
-                <td tuiTd data-label="Details">{{ row.details }}</td>
+                @if (full) {
+                  <td tuiTd data-label="Details">{{ row.details }}</td>
+                }
                 <td tuiTd data-label="Related">
                   @for (link of row.related; track link.id) {
                     <a tuiLink [routerLink]="['/securities', link.id]">
@@ -117,7 +115,7 @@ interface HistoryRow {
           </table>
         </div>
       }
-    } @else if (service.snapshot()) {
+    } @else if (service.securities()) {
       <tui-block-status size="l">
         <h2>No such security</h2>
       </tui-block-status>
@@ -169,10 +167,10 @@ interface HistoryRow {
 export default class SecurityDetail {
   protected readonly service = inject(CapTableService)
 
-  readonly id = input.required<string>()
+  public readonly id = input.required<string>()
 
   protected readonly security = computed(() =>
-    this.service.snapshot()?.securities.get(this.id()),
+    this.service.securities()?.get(this.id()),
   )
 
   protected readonly holder = computed(() => {
@@ -188,18 +186,9 @@ export default class SecurityDetail {
   protected readonly tiles = computed((): Tile[] => {
     const security = this.security()
     if (!security) return []
-    const { issuance, currency } = security
-    const amount = (value: Security['quantity']) =>
+    const { currency, price, stockClassId, stockPlanId } = security
+    const amount = (value: string) =>
       `${formatQuantity(value)}${currency ? ` ${currency}` : ''}`
-    const price =
-      'share_price' in issuance
-        ? { label: 'Share price', value: formatMoney(issuance.share_price) }
-        : 'exercise_price' in issuance && issuance.exercise_price
-          ? {
-              label: 'Exercise price',
-              value: formatMoney(issuance.exercise_price),
-            }
-          : undefined
     const counters = (
       [
         ['transferred', 'Transferred'],
@@ -207,7 +196,7 @@ export default class SecurityDetail {
         ['repurchased', 'Repurchased'],
         ['exercised', 'Exercised'],
       ] as const
-    ).filter(([key]) => !security[key].isZero())
+    ).filter(([key]) => !dec(security[key]).isZero())
     return [
       { label: 'Quantity', value: amount(security.quantity) },
       { label: 'Outstanding', value: amount(security.outstanding) },
@@ -221,43 +210,52 @@ export default class SecurityDetail {
             { label: 'Vested', value: formatQuantity(security.vested) },
             { label: 'Unvested', value: formatQuantity(security.unvested) },
           ]),
-      ...(price ? [price] : []),
-      ...('stock_class_id' in issuance && issuance.stock_class_id
+      ...(price
+        ? [
+            {
+              label:
+                security.kind === 'stock' ? 'Share price' : 'Exercise price',
+              value: formatMoney(price),
+            },
+          ]
+        : []),
+      ...(stockClassId
         ? [
             {
               label: 'Stock class',
               value:
-                this.service.stockClasses().get(issuance.stock_class_id)
-                  ?.name ?? issuance.stock_class_id,
+                this.service.classNames().get(stockClassId) ?? stockClassId,
             },
           ]
         : []),
-      ...(security.stockPlanId
+      ...(stockPlanId
         ? [
             {
               label: 'Plan',
-              value:
-                this.service.stockPlans().get(security.stockPlanId)
-                  ?.plan_name ?? security.stockPlanId,
+              value: this.service.planNames().get(stockPlanId) ?? stockPlanId,
             },
           ]
         : []),
     ]
   })
 
-  protected readonly history = computed((): HistoryRow[] => {
+  protected readonly history = computed(() => {
     const security = this.security()
     if (!security) return []
-    const securities = this.service.snapshot()!.securities
-    return [...security.transactions]
+    const securities = this.service.securities()
+    const raw = this.service.snapshot()?.securities.get(security.id)
+    const details = new Map(raw?.transactions.map(tx => [tx.id, detailsOf(tx)]))
+    return [...security.history]
       .sort((a, b) => a.date.localeCompare(b.date))
-      .map(transaction => ({
-        transaction,
-        amount: amountOf(transaction, security.currency),
-        details: detailsOf(transaction),
-        related: relatedIds(transaction).map(id => ({
+      .map(({ id, date, objectType, amount, relatedIds }) => ({
+        id,
+        date,
+        objectType,
+        amount: formatAmount(amount),
+        details: details.get(id),
+        related: relatedIds.map(id => ({
           id,
-          label: securities.get(id)?.customId ?? id,
+          label: securities?.get(id)?.customId ?? id,
         })),
       }))
   })
@@ -265,7 +263,7 @@ export default class SecurityDetail {
   protected readonly schedule = computed(() => {
     const security = this.security()
     if (!security) return []
-    let cumulative = security.quantity.minus(security.quantity)
+    let cumulative = dec(0)
     return security.schedule.map(tranche => {
       cumulative = cumulative.plus(tranche.quantity)
       return { ...tranche, cumulative }
@@ -273,18 +271,12 @@ export default class SecurityDetail {
   })
 }
 
-function amountOf(tx: SecurityTransaction, currency?: string): string {
-  const suffix = currency ? ` ${currency}` : ''
-  if ('investment_amount' in tx) return formatMoney(tx.investment_amount)
-  if ('amount' in tx && typeof tx.amount === 'object')
-    return formatMoney(tx.amount)
-  if ('quantity_converted' in tx && tx.quantity_converted) {
-    return `${formatQuantity(dec(tx.quantity_converted))}${suffix}`
-  }
-  if ('quantity' in tx && typeof tx.quantity === 'string') {
-    return formatQuantity(dec(tx.quantity))
-  }
-  return ''
+function formatAmount(
+  amount: SecurityView['history'][number]['amount'],
+): string {
+  if (!amount) return ''
+  if ('money' in amount) return formatMoney(amount.money)
+  return `${formatQuantity(amount.quantity)}${amount.currency ? ` ${amount.currency}` : ''}`
 }
 
 function detailsOf(tx: SecurityTransaction): string {
@@ -298,16 +290,4 @@ function detailsOf(tx: SecurityTransaction): string {
   ]
     .filter(Boolean)
     .join(' · ')
-}
-
-function relatedIds(tx: SecurityTransaction): string[] {
-  return [
-    ...('resulting_security_ids' in tx &&
-    Array.isArray(tx.resulting_security_ids)
-      ? tx.resulting_security_ids
-      : []),
-    ...('balance_security_id' in tx && tx.balance_security_id
-      ? [tx.balance_security_id]
-      : []),
-  ]
 }

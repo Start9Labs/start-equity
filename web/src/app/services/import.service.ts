@@ -68,13 +68,12 @@ export class ImportService {
     return this.end(revision => this.api.discardImport(revision))
   }
 
-  async finish(pkg: Package, note: string): Promise<boolean> {
-    if (
-      !(await this.end(revision => this.api.finishImport(pkg, note, revision)))
-    )
-      return false
-    this.capTable.acceptPackage(pkg)
-    return true
+  finish(pkg: Package, note: string): Promise<boolean> {
+    return this.end(async revision => {
+      const state = await this.api.finishImport(pkg, note, revision)
+      this.capTable.acceptPackage(pkg, state.seq)
+      return state
+    })
   }
 
   private async end(
