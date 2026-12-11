@@ -6,7 +6,7 @@ import { CapTableService } from '../../services/cap-table.service'
 
 @Component({
   template: `
-    @if (service.snapshot(); as s) {
+    @if (service.securities()) {
       <div tuiCardLarge="compact" appearance="floating">
         <header tuiHeader="body-l">
           <tui-icon icon="@tui.scroll-text" />
@@ -37,7 +37,7 @@ export default class Securities {
   protected readonly service = inject(CapTableService)
 
   protected readonly securities = computed(() =>
-    [...(this.service.snapshot()?.securities.values() ?? [])].sort((a, b) =>
+    [...(this.service.securities()?.values() ?? [])].sort((a, b) =>
       a.date.localeCompare(b.date),
     ),
   )

@@ -36,7 +36,7 @@ import { SessionService } from '../../services/session.service'
         <h1 tuiTitle>StartEquity</h1>
       </header>
       <tui-textfield>
-        <label tuiLabel>Username</label>
+        <label tuiLabel>Username or email</label>
         <input
           tuiInput
           autocomplete="username"

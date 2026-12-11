@@ -1,9 +1,14 @@
 import { inject } from '@angular/core'
 import { Router, type Routes } from '@angular/router'
+import type { Role } from './services/api.service'
 import Shell from './components/shell'
 import { SessionService } from './services/session.service'
 
+const not = (role: Role) => () => inject(SessionService).user()?.role !== role
+const only = (role: Role) => () => inject(SessionService).user()?.role === role
+
 export const routes: Routes = [
+  { path: 'invite/:token', loadComponent: () => import('./routes/invite') },
   {
     path: 'sign-in',
     canMatch: [async () => !(await inject(SessionService).signedIn())],
@@ -26,34 +31,64 @@ export const routes: Routes = [
       },
     ],
     children: [
-      { path: 'cap-table', loadComponent: () => import('./routes/cap-table') },
-      {
-        path: 'stakeholders',
-        loadComponent: () => import('./routes/stakeholders'),
-      },
       {
         path: 'stakeholders/:id',
         loadComponent: () => import('./routes/stakeholders/detail'),
-      },
-      {
-        path: 'securities',
-        loadComponent: () => import('./routes/securities'),
       },
       {
         path: 'securities/:id',
         loadComponent: () => import('./routes/securities/detail'),
       },
       {
-        path: 'stock-classes',
-        loadComponent: () => import('./routes/stock-classes'),
+        path: '',
+        canMatch: [not('holder')],
+        children: [
+          {
+            path: 'cap-table',
+            loadComponent: () => import('./routes/cap-table'),
+          },
+          {
+            path: 'stakeholders',
+            loadComponent: () => import('./routes/stakeholders'),
+          },
+          {
+            path: 'securities',
+            loadComponent: () => import('./routes/securities'),
+          },
+          {
+            path: 'stock-classes',
+            loadComponent: () => import('./routes/stock-classes'),
+          },
+          { path: 'plans', loadComponent: () => import('./routes/plans') },
+          {
+            path: '',
+            canMatch: [only('admin')],
+            children: [
+              {
+                path: 'import',
+                loadComponent: () => import('./routes/import'),
+              },
+              {
+                path: 'import-ocf',
+                loadComponent: () => import('./routes/import-ocf'),
+              },
+              { path: 'users', loadComponent: () => import('./routes/users') },
+            ],
+          },
+        ],
       },
-      { path: 'plans', loadComponent: () => import('./routes/plans') },
-      { path: 'import', loadComponent: () => import('./routes/import') },
       {
-        path: 'import-ocf',
-        loadComponent: () => import('./routes/import-ocf'),
+        path: '**',
+        redirectTo: () => {
+          const user = inject(SessionService).user()
+          return user?.role === 'holder' && user.stakeholderId !== null
+            ? inject(Router).createUrlTree([
+                '/stakeholders',
+                user.stakeholderId,
+              ])
+            : '/cap-table'
+        },
       },
-      { path: '**', redirectTo: 'cap-table' },
     ],
   },
   { path: '**', redirectTo: '' },

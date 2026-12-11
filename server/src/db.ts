@@ -43,8 +43,9 @@ export function openDatabase(dir: string): DatabaseSync {
   const db = new DatabaseSync(
     dir === ':memory:' ? dir : join(dir, 'start-equity.db'),
   )
+  // Off while migrating, so a migration can rebuild a table others reference.
   db.exec(
-    'PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000',
+    'PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = OFF',
   )
   const applied = Number(
     (db.prepare('PRAGMA user_version').get() as { user_version: number })
@@ -66,6 +67,9 @@ export function openDatabase(dir: string): DatabaseSync {
     db.exec('BEGIN')
     try {
       run()
+      if (db.prepare('PRAGMA foreign_key_check').get()) {
+        throw new Error(`${name} broke a foreign key`)
+      }
       db.exec(`PRAGMA user_version = ${Number(name.slice(0, 3))}`)
       db.exec('COMMIT')
     } catch (error) {
@@ -73,5 +77,6 @@ export function openDatabase(dir: string): DatabaseSync {
       throw error
     }
   }
+  db.exec('PRAGMA foreign_keys = ON')
   return db
 }

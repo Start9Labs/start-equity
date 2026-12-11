@@ -1,7 +1,7 @@
 import { TitleCasePipe } from '@angular/common'
 import { Component, computed, inject, input } from '@angular/core'
 import { RouterLink } from '@angular/router'
-import type { Security } from '@start-equity/engine'
+import { dec, type SecurityView } from '@start-equity/engine'
 import {
   TuiComparator,
   TuiTable,
@@ -14,10 +14,8 @@ import { QuantityPipe } from '../pipes/format'
 import { KindPipe, StatusAppearancePipe } from '../pipes/labels'
 import { CapTableService } from '../services/cap-table.service'
 
-const ISSUANCE_TYPES = { RSA: 'RSA', FOUNDERS_STOCK: 'Founders’ stock' }
-
 interface Row {
-  security: Security
+  security: SecurityView
   holder: string
   instrument: string
 }
@@ -108,7 +106,9 @@ interface Row {
 export class SecuritiesTable {
   private readonly service = inject(CapTableService)
 
-  readonly securities = input.required<Security[]>({ alias: 'appSecurities' })
+  public readonly securities = input.required<SecurityView[]>({
+    alias: 'appSecurities',
+  })
   readonly holder = input(true)
 
   protected readonly rows = computed((): Row[] =>
@@ -128,39 +128,36 @@ export class SecuritiesTable {
   protected readonly byDate: TuiComparator<Row> = (a, b) =>
     a.security.date.localeCompare(b.security.date)
   protected readonly byQuantity: TuiComparator<Row> = (a, b) =>
-    a.security.quantity.comparedTo(b.security.quantity)
+    dec(a.security.quantity).comparedTo(b.security.quantity)
   protected readonly byOutstanding: TuiComparator<Row> = (a, b) =>
-    a.security.outstanding.comparedTo(b.security.outstanding)
+    dec(a.security.outstanding).comparedTo(b.security.outstanding)
 
   private instrument({
-    issuance,
+    instrumentType,
+    kind,
     stockClassId,
     stockPlanId,
-  }: Security): string {
-    const plan = this.service.stockPlans().get(stockPlanId ?? '')
-    const stockClass = this.service.stockClasses().get(stockClassId ?? '')
-    switch (issuance.object_type) {
-      case 'TX_CONVERTIBLE_ISSUANCE':
-        return issuance.convertible_type === 'CONVERTIBLE_SECURITY'
+  }: SecurityView): string {
+    const plan = this.service.planNames().get(stockPlanId ?? '')
+    switch (kind) {
+      case 'convertible':
+        return instrumentType === 'CONVERTIBLE_SECURITY'
           ? 'Convertible security'
-          : issuance.convertible_type
-      case 'TX_WARRANT_ISSUANCE':
+          : (instrumentType ?? '')
+      case 'warrant':
         return 'Warrant'
-      case 'TX_STOCK_ISSUANCE':
+      case 'stock':
         return [
-          stockClass?.name,
-          issuance.issuance_type && ISSUANCE_TYPES[issuance.issuance_type],
-          plan?.plan_name,
+          this.service.classNames().get(stockClassId ?? ''),
+          instrumentType === 'FOUNDERS_STOCK'
+            ? 'Founders’ stock'
+            : instrumentType,
+          plan,
         ]
           .filter(Boolean)
           .join(' · ')
-      default:
-        return [
-          issuance.option_grant_type ?? issuance.compensation_type,
-          plan?.plan_name,
-        ]
-          .filter(Boolean)
-          .join(' · ')
+      case 'equity_compensation':
+        return [instrumentType, plan].filter(Boolean).join(' · ')
     }
   }
 }

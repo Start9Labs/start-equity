@@ -8,8 +8,21 @@ export {
   type OcfFiles,
 } from './ocf/files.ts'
 export { Decimal, dec, numeric, sum, ZERO } from './decimal.ts'
-export { addDays, addMonths, daysInMonth, parseDate } from './dates.ts'
+export {
+  addDays,
+  addMonths,
+  daysInMonth,
+  isIsoDate,
+  parseDate,
+} from './dates.ts'
 export { emptyPackage, EngineError, type Package } from './package.ts'
+export {
+  holderEquity,
+  holdingView,
+  securityView,
+  type HolderEquity,
+  type SecurityView,
+} from './holder.ts'
 export {
   vestedAsOf,
   vestingSchedule,

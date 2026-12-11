@@ -1,8 +1,17 @@
-import { computed, DOCUMENT, inject, Service, signal } from '@angular/core'
+import {
+  computed,
+  DOCUMENT,
+  inject,
+  resource,
+  Service,
+  signal,
+} from '@angular/core'
 import { toSignal } from '@angular/core/rxjs-interop'
 import { ActivatedRoute, Router } from '@angular/router'
 import {
-  parseDate,
+  holdingView,
+  isIsoDate,
+  securityView,
   snapshot,
   writeOcf,
   type IsoDate,
@@ -10,39 +19,47 @@ import {
 } from '@start-equity/engine'
 import { TuiDay } from '@taiga-ui/cdk'
 import { map } from 'rxjs'
-import { ApiService, type ImportState } from './api.service'
+import { ApiService, type CapTable, type ImportState } from './api.service'
 import { zipOcf } from './ocf-zip'
-
-const isDate = (value: string | null): value is IsoDate => {
-  if (!value) return false
-  try {
-    parseDate(value)
-    return true
-  } catch {
-    return false
-  }
-}
+import { SessionService } from './session.service'
 
 @Service()
 export class CapTableService {
   private readonly api = inject(ApiService)
   private readonly router = inject(Router)
   private readonly document = inject(DOCUMENT)
+  private readonly session = inject(SessionService)
+  private readonly holder = computed(
+    () => this.session.user()?.role === 'holder',
+  )
 
   private readonly loadError = signal<unknown>(undefined)
   private readonly importState = signal<ImportState | undefined>(undefined)
 
+  private readonly ledger = signal<
+    Pick<CapTable, 'package' | 'seq'> | undefined
+  >(undefined)
+
   /** Undefined while loading, null before anything is saved. */
-  readonly package = signal<Package | null | undefined>(undefined)
+  readonly package = computed(() => this.ledger()?.package)
+  readonly packageSeq = computed(() => this.ledger()?.seq)
   readonly importing = computed(() => this.importState()?.importing ?? null)
   readonly asOf = toSignal(
     inject(ActivatedRoute).queryParamMap.pipe(
       map(params => {
         const asOf = params.get('asOf')
-        return isDate(asOf) ? asOf : TuiDay.currentLocal().toJSON()
+        return isIsoDate(asOf) ? asOf : TuiDay.currentLocal().toJSON()
       }),
     ),
     { initialValue: TuiDay.currentLocal().toJSON() },
+  )
+
+  private readonly holderResource = resource({
+    params: () => (this.holder() ? this.asOf() : undefined),
+    loader: ({ params, abortSignal }) => this.api.myEquity(params, abortSignal),
+  })
+  private readonly equity = computed(() =>
+    this.holderResource.hasValue() ? this.holderResource.value() : undefined,
   )
 
   private readonly state = computed(() => {
@@ -56,9 +73,45 @@ export class CapTableService {
   })
 
   readonly snapshot = computed(() => this.state()?.snapshot)
-  readonly error = computed(() => this.loadError() ?? this.state()?.error)
-  readonly stakeholders = computed(
-    () => new Map(this.package()?.stakeholders.map(s => [s.id, s])),
+  readonly error = computed(() =>
+    this.holder()
+      ? this.holderResource.error()
+      : (this.loadError() ?? this.state()?.error),
+  )
+  readonly noEquity = computed(() =>
+    this.holder() ? this.equity() === null : this.package() === null,
+  )
+  readonly issuerName = computed(() =>
+    this.holder()
+      ? this.equity()?.issuerName
+      : this.package()?.issuer.legal_name,
+  )
+  readonly stakeholders = computed(() => {
+    const holder = this.equity()?.stakeholder
+    const visible = holder ? [holder] : this.package()?.stakeholders
+    return new Map(visible?.map(s => [s.id, s]))
+  })
+  readonly securities = computed(() => {
+    const full = this.snapshot()?.securities
+    const visible =
+      this.equity()?.securities ??
+      (full && [...full.values()].map(s => securityView(s, full)))
+    return visible && new Map(visible.map(s => [s.id, s]))
+  })
+
+  readonly classNames = computed(
+    () =>
+      new Map(
+        this.equity()?.stockClassNames ??
+          this.package()?.stockClasses.map(c => [c.id, c.name] as const),
+      ),
+  )
+  readonly planNames = computed(
+    () =>
+      new Map(
+        this.equity()?.stockPlanNames ??
+          this.package()?.stockPlans.map(p => [p.id, p.plan_name] as const),
+      ),
   )
   readonly stockClasses = computed(
     () => new Map(this.package()?.stockClasses.map(c => [c.id, c])),
@@ -68,7 +121,14 @@ export class CapTableService {
   )
 
   constructor() {
-    void this.load()
+    if (!this.holder()) void this.load()
+  }
+
+  holding(id: string) {
+    const view = this.equity()
+    if (view?.stakeholder.id === id) return view.holding
+    const full = this.snapshot()?.holdings.get(id)
+    return full && holdingView(full)
   }
 
   setAsOf(asOf: IsoDate): void {
@@ -80,18 +140,18 @@ export class CapTableService {
       this.importState.set({ importRevision, importing })
   }
 
-  acceptPackage(pkg: Package): void {
-    this.package.set(pkg)
+  acceptPackage(pkg: Package, seq: number): void {
+    this.ledger.set({ package: pkg, seq })
     this.loadError.set(undefined)
   }
 
   private async load(): Promise<void> {
     try {
-      const { package: pkg, ...state } = await this.api.capTable()
-      if (this.package() === undefined) this.package.set(pkg)
+      const { package: pkg, seq, ...state } = await this.api.capTable()
+      if (!this.ledger()) this.ledger.set({ package: pkg, seq })
       this.observeImport(state)
     } catch (error) {
-      if (this.package() === undefined) this.loadError.set(error)
+      if (!this.ledger()) this.loadError.set(error)
     }
   }
 

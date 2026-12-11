@@ -1,12 +1,23 @@
 import { TitleCasePipe } from '@angular/common'
 import { Component, computed, inject, input } from '@angular/core'
-import { TuiLoader, TuiTitle, TuiIcon } from '@taiga-ui/core'
+import { RouterLink } from '@angular/router'
+import { dec, type Stakeholder } from '@start-equity/engine'
+import {
+  TuiButton,
+  TuiDialogService,
+  TuiIcon,
+  TuiLoader,
+  TuiTitle,
+} from '@taiga-ui/core'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
 import { SecuritiesTable } from '../../components/securities-table'
 import { Tiles, type Tile } from '../../components/tiles'
 import { formatOwnership, formatQuantity } from '../../pipes/format'
 import { RelationshipPipe } from '../../pipes/labels'
 import { CapTableService } from '../../services/cap-table.service'
+import { SessionService } from '../../services/session.service'
+import { UsersService } from '../../services/users.service'
+import { INVITE } from '../users/invite'
 
 @Component({
   template: `
@@ -19,6 +30,25 @@ import { CapTableService } from '../../services/cap-table.service'
             · {{ stakeholder.stakeholder_type | titlecase }}
           </span>
         </hgroup>
+        @if (admin()) {
+          <aside tuiAccessories>
+            @if (users.byStakeholder().get(stakeholder.id); as user) {
+              <a tuiButton appearance="flat" size="s" routerLink="/users">
+                {{ user.invited ? 'Invited' : 'Signs in' }} as
+                {{ user.username }}
+              </a>
+            } @else if (users.users()) {
+              <button
+                tuiButton
+                size="s"
+                iconStart="@tui.user-plus"
+                (click)="invite(stakeholder)"
+              >
+                Invite to sign in
+              </button>
+            }
+          </aside>
+        }
       </header>
       <section [appTiles]="tiles()"></section>
       <div tuiCardLarge="compact" appearance="floating">
@@ -28,7 +58,7 @@ import { CapTableService } from '../../services/cap-table.service'
         </header>
         <table [appSecurities]="securities()" [holder]="false"></table>
       </div>
-    } @else if (service.snapshot()) {
+    } @else if (service.securities()) {
       <tui-block-status size="l">
         <h2>No such stakeholder</h2>
       </tui-block-status>
@@ -49,6 +79,8 @@ import { CapTableService } from '../../services/cap-table.service'
     }
   `,
   imports: [
+    RouterLink,
+    TuiButton,
     TuiIcon,
     RelationshipPipe,
     SecuritiesTable,
@@ -62,7 +94,14 @@ import { CapTableService } from '../../services/cap-table.service'
   ],
 })
 export default class StakeholderDetail {
+  private readonly session = inject(SessionService)
+  private readonly dialogs = inject(TuiDialogService)
+
   protected readonly service = inject(CapTableService)
+  protected readonly users = inject(UsersService)
+  protected readonly admin = computed(
+    () => this.session.user()?.role === 'admin',
+  )
 
   readonly id = input.required<string>()
 
@@ -71,20 +110,23 @@ export default class StakeholderDetail {
   )
 
   protected readonly securities = computed(() =>
-    [...(this.service.snapshot()?.securities.values() ?? [])]
+    [...(this.service.securities()?.values() ?? [])]
       .filter(security => security.stakeholderId === this.id())
       .sort((a, b) => a.date.localeCompare(b.date)),
   )
 
   protected readonly tiles = computed((): Tile[] => {
-    const holding = this.service.snapshot()?.holdings.get(this.id())
+    const holding = this.service.holding(this.id())
     if (!holding) return []
+    const ownership = this.service
+      .snapshot()
+      ?.holdings.get(this.id())?.ownership
     return [
-      ...[...holding.stock].map(([classId, shares]) => ({
-        label: this.service.stockClasses().get(classId)?.name ?? classId,
+      ...holding.stock.map(([classId, shares]) => ({
+        label: this.service.classNames().get(classId) ?? classId,
         value: formatQuantity(shares),
       })),
-      ...(holding.equityCompensation.isZero()
+      ...(dec(holding.equityCompensation).isZero()
         ? []
         : [
             {
@@ -96,15 +138,25 @@ export default class StakeholderDetail {
               value: formatQuantity(holding.equityCompensationVested),
             },
           ]),
-      ...(holding.warrants.isZero()
+      ...(dec(holding.warrants).isZero()
         ? []
         : [{ label: 'Warrants', value: formatQuantity(holding.warrants) }]),
-      ...[...holding.convertibles].map(([currency, amount]) => ({
+      ...holding.convertibles.map(([currency, amount]) => ({
         label: `Convertibles (${currency})`,
         value: formatQuantity(amount),
       })),
       { label: 'Fully diluted', value: formatQuantity(holding.fullyDiluted) },
-      { label: 'Ownership', value: formatOwnership(holding.ownership) },
+      ...(ownership
+        ? [{ label: 'Ownership', value: formatOwnership(ownership) }]
+        : []),
     ]
   })
+
+  constructor() {
+    if (this.admin()) void this.users.load()
+  }
+
+  protected invite(stakeholder: Stakeholder) {
+    this.dialogs.open(INVITE, { data: { stakeholder } }).subscribe()
+  }
 }

@@ -1,0 +1,166 @@
+import type { Decimal } from './decimal.ts'
+import { snapshot, type Holding, type Security } from './ledger.ts'
+import type {
+  IsoDate,
+  Monetary,
+  Numeric,
+  SecurityIssuance,
+  SecurityTransaction,
+} from './ocf/index.ts'
+import type { Package } from './package.ts'
+
+const money = ({ amount, currency }: Monetary): Monetary => ({
+  amount,
+  currency,
+})
+
+const instrumentType = (issuance: SecurityIssuance) => {
+  switch (issuance.object_type) {
+    case 'TX_CONVERTIBLE_ISSUANCE':
+      return issuance.convertible_type
+    case 'TX_STOCK_ISSUANCE':
+      return issuance.issuance_type
+    case 'TX_WARRANT_ISSUANCE':
+      return undefined
+    default:
+      return issuance.option_grant_type ?? issuance.compensation_type
+  }
+}
+
+type HistoryAmount =
+  { money: Monetary } | { quantity: Numeric; currency?: string }
+
+const historyAmount = (
+  tx: SecurityTransaction,
+  currency?: string,
+): HistoryAmount | undefined => {
+  if ('investment_amount' in tx) return { money: money(tx.investment_amount) }
+  if ('amount' in tx) return { money: money(tx.amount) }
+  if ('quantity_converted' in tx && tx.quantity_converted)
+    return { quantity: tx.quantity_converted, currency }
+  if ('quantity' in tx && typeof tx.quantity === 'string')
+    return { quantity: tx.quantity }
+  return undefined
+}
+
+const relatedIds = (tx: SecurityTransaction) => [
+  ...('resulting_security_ids' in tx ? tx.resulting_security_ids : []),
+  ...('balance_security_id' in tx && tx.balance_security_id
+    ? [tx.balance_security_id]
+    : []),
+]
+
+/** Display fields for one security. Links resolve only within the supplied securities. */
+export function securityView(
+  security: Security,
+  visible: ReadonlyMap<string, Security>,
+) {
+  const {
+    id,
+    kind,
+    stakeholderId,
+    customId,
+    date,
+    status,
+    issuance,
+    currency,
+  } = security
+  const price =
+    'share_price' in issuance
+      ? money(issuance.share_price)
+      : 'exercise_price' in issuance && issuance.exercise_price
+        ? money(issuance.exercise_price)
+        : undefined
+  return {
+    id,
+    kind,
+    stakeholderId,
+    customId,
+    date,
+    status,
+    currency,
+    instrumentType: instrumentType(issuance),
+    stockClassId: security.stockClassId,
+    stockPlanId: security.stockPlanId,
+    price,
+    quantity: security.quantity.toFixed(),
+    outstanding: security.outstanding.toFixed(),
+    transferred: security.transferred.toFixed(),
+    cancelled: security.cancelled.toFixed(),
+    repurchased: security.repurchased.toFixed(),
+    exercised: security.exercised.toFixed(),
+    vested: security.vested.toFixed(),
+    unvested: security.unvested.toFixed(),
+    schedule: security.schedule.map(({ date, quantity }) => ({
+      date,
+      quantity: quantity.toFixed(),
+    })),
+    history: security.transactions.map(tx => ({
+      id: tx.id,
+      date: tx.date,
+      objectType: tx.object_type,
+      amount: historyAmount(tx, currency),
+      relatedIds: relatedIds(tx).filter(id => visible.has(id)),
+    })),
+  }
+}
+
+export type SecurityView = ReturnType<typeof securityView>
+
+const quantities = (amounts: ReadonlyMap<string, Decimal>) =>
+  [...amounts].map(([id, value]) => [id, value.toFixed()] as const)
+
+/** A stakeholder's quantities, without company-wide denominators. */
+export function holdingView(holding: Holding) {
+  return {
+    stock: quantities(holding.stock),
+    convertibles: quantities(holding.convertibles),
+    equityCompensation: holding.equityCompensation.toFixed(),
+    equityCompensationVested: holding.equityCompensationVested.toFixed(),
+    warrants: holding.warrants.toFixed(),
+    fullyDiluted: holding.fullyDiluted.toFixed(),
+  }
+}
+
+/** One stakeholder's as-of view, without counterparty records, unstructured notes or company totals. */
+export function holderEquity(
+  pkg: Package,
+  stakeholderId: string,
+  asOf: IsoDate,
+) {
+  const holder = pkg.stakeholders.find(
+    stakeholder => stakeholder.id === stakeholderId,
+  )
+  if (!holder) return null
+  const state = snapshot(pkg, asOf)
+  const own = new Map(
+    [...state.securities].filter(
+      ([, security]) => security.stakeholderId === stakeholderId,
+    ),
+  )
+  const securities = [...own.values()].map(security =>
+    securityView(security, own),
+  )
+  const classes = new Set(securities.map(security => security.stockClassId))
+  const plans = new Set(securities.map(security => security.stockPlanId))
+  return {
+    issuerName: pkg.issuer.legal_name,
+    stakeholder: {
+      id: holder.id,
+      object_type: holder.object_type,
+      name: { legal_name: holder.name.legal_name },
+      stakeholder_type: holder.stakeholder_type,
+      current_relationship: holder.current_relationship,
+    },
+    holding: holdingView(state.holdings.get(stakeholderId)!),
+    securities,
+    stockClassNames: pkg.stockClasses
+      .filter(c => classes.has(c.id))
+      .map(c => [c.id, c.name] as const),
+    stockPlanNames: pkg.stockPlans
+      .filter(p => plans.has(p.id))
+      .map(p => [p.id, p.plan_name] as const),
+  }
+}
+
+export type HolderEquity = NonNullable<ReturnType<typeof holderEquity>>

@@ -22,7 +22,17 @@ export class SessionService {
   }
 
   async signIn(username: string, password: string): Promise<void> {
-    const user = await this.api.signIn(username, password)
+    this.start(await this.api.signIn(username, password))
+  }
+
+  async acceptInvitation(token: string, password: string): Promise<void> {
+    await this.api.acceptInvitation(token, password)
+    this.location.replace(
+      this.router.serializeUrl(this.router.createUrlTree(['/'])),
+    )
+  }
+
+  private start(user: SessionUser) {
     this.checked = Promise.resolve(user)
     this.user.set(user)
   }
