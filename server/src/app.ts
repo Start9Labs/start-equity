@@ -2,6 +2,9 @@ import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import {
   acceptance,
+  documentCollectionProblem,
+  documentName,
+  documentsForHolder,
   draftIssuance,
   EngineError,
   holderEquity,
@@ -11,6 +14,7 @@ import {
   isIssuance,
   isModificationReason,
   isRetraction,
+  MAX_DOCUMENT_BYTES,
   MODIFICATION_REASONS,
   modifyIssuance,
   OCF_COLLECTIONS,
@@ -40,8 +44,9 @@ import {
 } from './auth.ts'
 import { auditLog, userSubject } from './audit.ts'
 import { draftStore, isDraftRevision } from './drafts.ts'
+import { fileStore } from './files.ts'
 import type { Mailer } from './mail.ts'
-import { packageProblem } from './ocf.ts'
+import { packageProblem, prepareDocuments } from './ocf.ts'
 
 // Services sharing a hostname share cookies across ports, so the name is the app's own.
 const COOKIE = 'start_equity_session'
@@ -129,8 +134,13 @@ const prepareDraft = (
 /** The API under `/_api`, and `web` (the built frontend) everywhere else when given. */
 export function createApp(
   db: DatabaseSync,
-  { web, mailer }: { web?: string; mailer?: Mailer } = {},
+  {
+    web,
+    mailer,
+    files: documentsDir,
+  }: { web?: string; mailer?: Mailer; files?: string } = {},
 ) {
+  const files = documentsDir === undefined ? undefined : fileStore(documentsDir)
   const attempts = new Map<string, { count: number; reset: number }>()
   const drafts = draftStore(db)
   const audit = auditLog(db)
@@ -361,20 +371,39 @@ export function createApp(
         },
       }),
     )
-    .use(express.json({ limit: '10mb' }))
     // A browser names the page that sent a write; one from another site is refused.
     .use('/_api', (req, res, next) => {
       const origin = req.headers.origin
       if (
         req.method !== 'GET' &&
         origin &&
-        new URL(origin).host !== req.headers.host
+        (!req.headers.host || URL.parse(origin)?.host !== req.headers.host)
       ) {
         res.status(403).json({ error: 'Cross-origin request' })
         return
       }
       next()
     })
+    .put(
+      '/_api/files',
+      authenticate,
+      admin,
+      express.raw({ type: () => true, limit: MAX_DOCUMENT_BYTES }),
+      (req, res) => {
+        if (!files) {
+          res
+            .status(503)
+            .json({ error: 'Documents are not stored on this server' })
+          return
+        }
+        if (!Buffer.isBuffer(req.body)) {
+          res.status(400).json({ error: 'Expected the file’s bytes' })
+          return
+        }
+        res.json(files.put(req.body))
+      },
+    )
+    .use(express.json({ limit: '10mb' }))
     .get('/_api/health', (_req, res) => {
       res.json({ ok: true })
     })
@@ -463,7 +492,9 @@ export function createApp(
         res.status(400).json({ error: 'Expected an OCF package and a note' })
         return
       }
-      const problem = packageProblem(pkg, utcToday())
+      const problem =
+        packageProblem(pkg, utcToday()) ??
+        documentCollectionProblem(pkg.documents)
       if (problem !== undefined) {
         res.status(422).json({ error: problem })
         return
@@ -635,6 +666,114 @@ export function createApp(
       res
         .set('Cache-Control', 'no-store')
         .json({ lineage: lineageStart(), entries: audit.activity() })
+    })
+    .post('/_api/documents', authenticate, admin, (req, res) => {
+      const { basedOn, documents } = req.body ?? {}
+      if (!files || !Array.isArray(documents) || !documents.length) {
+        res
+          .status(400)
+          .json({ error: 'Expected documents and the version they follow' })
+        return
+      }
+      const row = observedVersion(basedOn, res)
+      if (!row) return
+      const prepared = prepareDocuments(row.package, documents)
+      if (prepared.problem !== undefined) {
+        res.status(422).json({ error: prepared.problem })
+        return
+      }
+      const { pkg, added } = prepared
+      const missing = added.find(doc => !files.find(doc.md5))
+      if (missing) {
+        res
+          .status(422)
+          .json({ error: `No file uploaded for ${documentName(missing)}` })
+        return
+      }
+      const { user } = req as Authed
+      const seq = audit.write(record => {
+        const packageSeq = saveVersion(
+          pkg,
+          added.length === 1
+            ? `Attached ${documentName(added[0]!)}`
+            : `Attached ${added.length} documents`,
+          user.id,
+          false,
+        )
+        for (const doc of added) {
+          record(user, {
+            action: 'document.added',
+            subject: String(doc.id),
+            label: documentName(doc),
+            packageSeq,
+          })
+        }
+        return packageSeq
+      })
+      res.json({ seq, documents: added })
+    })
+    .delete('/_api/documents/:id', authenticate, admin, (req, res) => {
+      const row = observedVersion(req.body?.basedOn, res)
+      if (!row) return
+      const id = String(req.params['id'])
+      const doc = row.package.documents.find(d => d.id === id)
+      if (!doc) {
+        res.status(404).json({ error: 'No such document' })
+        return
+      }
+      const pkg = {
+        ...row.package,
+        documents: row.package.documents.filter(d => d !== doc),
+      }
+      const { user } = req as Authed
+      res.json({
+        seq: audit.write(record => {
+          const seq = saveVersion(
+            pkg,
+            `Removed ${documentName(doc)}`,
+            user.id,
+            false,
+          )
+          record(user, {
+            action: 'document.removed',
+            subject: id,
+            label: documentName(doc),
+            packageSeq: seq,
+          })
+          return seq
+        }),
+      })
+    })
+    .get('/_api/documents/:id/file', authenticate, (req, res) => {
+      const { user } = req as Authed
+      const id = String(req.params['id'])
+      const row = latest()
+      const basedOn = req.query['basedOn']
+      if (
+        user.role !== 'holder' &&
+        basedOn !== undefined &&
+        (!row || typeof basedOn !== 'string' || row.seq !== Number(basedOn))
+      ) {
+        capTableConflict(res)
+        return
+      }
+      const doc =
+        user.role === 'holder'
+          ? row && inCurrentLineage(row, user.holderPackageSeq)
+            ? documentsForHolder(row.package, user.stakeholderId).find(
+                ({ doc }) => doc.id === id,
+              )?.doc
+            : undefined
+          : row?.package.documents.find(d => d.id === id)
+      const path = doc && files?.find(doc.md5)
+      if (!doc || !path) {
+        res.status(404).json({ error: 'No such document' })
+        return
+      }
+      res
+        .set('Cache-Control', 'private, no-store')
+        .attachment(documentName(doc) || id)
+        .sendFile(path)
     })
     .get('/_api/drafts', authenticate, admin, (_req, res) => {
       const row = latest()

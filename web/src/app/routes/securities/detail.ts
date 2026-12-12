@@ -5,6 +5,7 @@ import {
   dec,
   isSar,
   MODIFICATION_REASONS,
+  type DocumentTarget,
   type SecurityTransaction,
   type SecurityView,
 } from '@start-equity/engine'
@@ -23,6 +24,7 @@ import { TUI_CONFIRM, TuiBadge } from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
 import { filter } from 'rxjs'
 import { changeLines } from '../../components/changes'
+import { Documents } from '../../components/documents'
 import { Tiles, type Tile } from '../../components/tiles'
 import { formatMoney, formatQuantity, QuantityPipe } from '../../pipes/format'
 import {
@@ -113,6 +115,8 @@ import { LIFECYCLE } from './lifecycle'
       </header>
       <section [appTiles]="tiles()"></section>
 
+      <app-documents [target]="documentTarget()" />
+
       @if (log.error()) {
         <div tuiNotification appearance="negative">
           The changes couldn't be loaded.
@@ -191,6 +195,9 @@ import { LIFECYCLE } from './lifecycle'
                     <a tuiLink [routerLink]="['/securities', link.id]">
                       {{ link.label }}
                     </a>
+                    @if (!$last) {
+                      <ng-container>,&ngsp;</ng-container>
+                    }
                   }
                 </td>
               </tr>
@@ -258,12 +265,9 @@ import { LIFECYCLE } from './lifecycle'
     .note {
       color: var(--tui-text-secondary);
     }
-
-    td a + a::before {
-      content: ', ';
-    }
   `,
   imports: [
+    Documents,
     TuiButton,
     TuiIcon,
     KindPipe,
@@ -298,6 +302,10 @@ export default class SecurityDetail {
   protected readonly security = computed(() =>
     this.service.securities()?.get(this.id()),
   )
+  protected readonly documentTarget = computed((): DocumentTarget => ({
+    kind: 'security',
+    securityId: this.id(),
+  }))
 
   protected readonly log = resource({
     params: () =>

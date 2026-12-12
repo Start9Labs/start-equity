@@ -1,7 +1,11 @@
 import { TitleCasePipe } from '@angular/common'
 import { Component, computed, inject, input } from '@angular/core'
 import { RouterLink } from '@angular/router'
-import { dec, type Stakeholder } from '@start-equity/engine'
+import {
+  dec,
+  type DocumentTarget,
+  type Stakeholder,
+} from '@start-equity/engine'
 import {
   TuiButton,
   TuiDialogService,
@@ -10,6 +14,7 @@ import {
   TuiTitle,
 } from '@taiga-ui/core'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
+import { Documents } from '../../components/documents'
 import { SecuritiesTable } from '../../components/securities-table'
 import { Tiles, type Tile } from '../../components/tiles'
 import { formatOwnership, formatQuantity } from '../../pipes/format'
@@ -58,6 +63,7 @@ import { INVITE } from '../users/invite'
         </header>
         <table [appSecurities]="securities()" [holder]="false"></table>
       </div>
+      <app-documents [target]="documentTarget()" />
     } @else if (service.securities()) {
       <tui-block-status size="l">
         <h2>No such stakeholder</h2>
@@ -79,6 +85,7 @@ import { INVITE } from '../users/invite'
     }
   `,
   imports: [
+    Documents,
     RouterLink,
     TuiButton,
     TuiIcon,
@@ -105,6 +112,10 @@ export default class StakeholderDetail {
 
   readonly id = input.required<string>()
 
+  protected readonly documentTarget = computed((): DocumentTarget => ({
+    kind: 'stakeholder',
+    stakeholderId: this.id(),
+  }))
   protected readonly stakeholder = computed(() =>
     this.service.stakeholders().get(this.id()),
   )

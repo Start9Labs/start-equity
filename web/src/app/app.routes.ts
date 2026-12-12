@@ -61,6 +61,10 @@ export const routes: Routes = [
           },
           { path: 'plans', loadComponent: () => import('./routes/plans') },
           {
+            path: 'documents',
+            loadComponent: () => import('./routes/documents'),
+          },
+          {
             path: '',
             canMatch: [only('admin')],
             children: [
@@ -73,6 +77,10 @@ export const routes: Routes = [
                 loadComponent: () => import('./routes/import-ocf'),
               },
               { path: 'users', loadComponent: () => import('./routes/users') },
+              {
+                path: 'documents/import',
+                loadComponent: () => import('./routes/documents/import'),
+              },
               {
                 path: 'activity',
                 loadComponent: () => import('./routes/activity'),

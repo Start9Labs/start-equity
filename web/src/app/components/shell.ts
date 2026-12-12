@@ -318,6 +318,7 @@ export default class Shell {
     { name: 'Securities', icon: '@tui.scroll-text', link: 'securities' },
     { name: 'Stock classes', icon: '@tui.layers', link: 'stock-classes' },
     { name: 'Plans', icon: '@tui.briefcase-business', link: 'plans' },
+    { name: 'Documents', icon: '@tui.files', link: 'documents' },
     ...(this.session.user()?.role === 'admin' &&
     (this.service.package() === null || this.service.importing())
       ? [{ name: 'Import from Pulley', icon: '@tui.upload', link: 'import' }]

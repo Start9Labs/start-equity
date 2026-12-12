@@ -69,6 +69,7 @@ export type {
   IssuerAuthorizedSharesAdjustment,
   Monetary,
   Numeric,
+  ObjectReference,
   OptionType,
   Ratio,
   SecurityExemption,
@@ -175,12 +176,12 @@ export const isSecurityTransaction = (
   tx: Transaction,
 ): tx is SecurityTransaction => 'security_id' in tx
 
-export const isIssuance = (tx: Transaction): tx is SecurityIssuance =>
-  tx.object_type === 'TX_STOCK_ISSUANCE' ||
-  tx.object_type === 'TX_EQUITY_COMPENSATION_ISSUANCE' ||
-  tx.object_type === 'TX_PLAN_SECURITY_ISSUANCE' ||
-  tx.object_type === 'TX_CONVERTIBLE_ISSUANCE' ||
-  tx.object_type === 'TX_WARRANT_ISSUANCE'
+export const isIssuance = (object: OcfObject): object is SecurityIssuance =>
+  object.object_type === 'TX_STOCK_ISSUANCE' ||
+  object.object_type === 'TX_EQUITY_COMPENSATION_ISSUANCE' ||
+  object.object_type === 'TX_PLAN_SECURITY_ISSUANCE' ||
+  object.object_type === 'TX_CONVERTIBLE_ISSUANCE' ||
+  object.object_type === 'TX_WARRANT_ISSUANCE'
 
 /** Whether an award type uses an OCF base price. */
 export const isSar = (type: unknown): type is 'CSAR' | 'SSAR' =>

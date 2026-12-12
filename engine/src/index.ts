@@ -17,6 +17,24 @@ export {
 } from './dates.ts'
 export { emptyPackage, EngineError, type Package } from './package.ts'
 export {
+  assignDocumentPaths,
+  attachedTo,
+  attachmentProblem,
+  documentArchive,
+  documentArchivePath,
+  documentCollectionProblem,
+  documentName,
+  documentsFor,
+  documentsForHolder,
+  matchDocument,
+  MAX_DOCUMENT_BYTES,
+  objectsByReference,
+  referenceKey,
+  referenceOf,
+  targetReference,
+  type DocumentTarget,
+} from './documents.ts'
+export {
   isModificationReason,
   issuanceFields,
   MODIFICATION_REASONS,
