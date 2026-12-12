@@ -11,10 +11,12 @@ import { ActivatedRoute, Router } from '@angular/router'
 import {
   holdingView,
   isIsoDate,
+  modifyIssuance,
   securityView,
   snapshot,
   writeOcf,
   type IsoDate,
+  type ModificationReason,
   type Package,
   type SecurityIssuance,
   type Transaction,
@@ -152,6 +154,31 @@ export class CapTableService {
     const ledger = this.loadedLedger()
     const { seq } = await this.api.append(ledger.seq, transactions, note)
     this.observeAppend(ledger.package, seq, transactions)
+  }
+
+  /** Modifies an issued security in place; a 409 means someone else saved first. */
+  async modify(
+    id: string,
+    basedOn: number,
+    changes: Record<string, string>,
+    reason: ModificationReason,
+    note: string,
+  ): Promise<void> {
+    const ledger = this.loadedLedger()
+    if (ledger.seq !== basedOn)
+      throw new Error('The cap table has changed. Reload and try again.')
+    const { seq } = await this.api.modifySecurity(
+      id,
+      basedOn,
+      changes,
+      reason,
+      note,
+    )
+    if (seq > (this.packageSeq() ?? 0))
+      this.acceptPackage(
+        modifyIssuance(ledger.package, id, changes).package,
+        seq,
+      )
   }
 
   async issueDraft(edit: DraftEdit): Promise<SecurityIssuance> {

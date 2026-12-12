@@ -186,6 +186,10 @@ export const isIssuance = (tx: Transaction): tx is SecurityIssuance =>
 export const isSar = (type: unknown): type is 'CSAR' | 'SSAR' =>
   type === 'CSAR' || type === 'SSAR'
 
+/** The OCF property that stores an exercise or base price. */
+export const exercisePriceKey = (compensationType: unknown) =>
+  isSar(compensationType) ? 'base_price' : 'exercise_price'
+
 export const isVestingTransaction = (
   tx: Transaction,
 ): tx is VestingTransaction =>

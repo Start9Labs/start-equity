@@ -116,7 +116,7 @@ import { SessionService } from '../services/session.service'
               </div>
             }
           }
-          @if (service.noEquity() && !onImport() && !onUsers()) {
+          @if (service.noEquity() && !onImport() && !onAdministration()) {
             <tui-block-status>
               <tui-icon tuiSlot="top" icon="@tui.chart-pie" />
               <h2>
@@ -291,9 +291,10 @@ export default class Shell {
   protected readonly onImport = computed(
     () => !!this.navigation()?.urlAfterRedirects.startsWith('/import'),
   )
-  protected readonly onUsers = computed(
-    () => !!this.navigation()?.urlAfterRedirects.startsWith('/users'),
-  )
+  protected readonly onAdministration = computed(() => {
+    const url = this.navigation()?.urlAfterRedirects
+    return url?.startsWith('/users') || url?.startsWith('/activity')
+  })
   protected readonly service = inject(CapTableService)
   protected readonly session = inject(SessionService)
   protected readonly dark = inject(TUI_DARK_MODE)
@@ -330,7 +331,10 @@ export default class Shell {
       ? [{ name: 'Drafts', icon: '@tui.file-pen', link: 'drafts' }]
       : []),
     ...(this.session.user()?.role === 'admin'
-      ? [{ name: 'Users', icon: '@tui.user-cog', link: 'users' }]
+      ? [
+          { name: 'Users', icon: '@tui.user-cog', link: 'users' },
+          { name: 'Activity', icon: '@tui.history', link: 'activity' },
+        ]
       : []),
   ])
 

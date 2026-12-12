@@ -1,8 +1,10 @@
 import { Service } from '@angular/core'
 import type {
   DraftValue,
+  FieldChange,
   HolderEquity,
   IsoDate,
+  ModificationReason,
   Package,
   SecurityIssuance,
   Transaction,
@@ -54,6 +56,26 @@ export interface DraftEdit {
 export interface IssuedDraft {
   seq: number
   issuance: SecurityIssuance
+}
+
+/** One recorded change: who made it, when, and to what. */
+export interface ChangeEntry {
+  id: number
+  at: string
+  username: string | null
+  action: string
+  subject: string | null
+  label: string | null
+  reason: ModificationReason | null
+  note: string | null
+  changes: FieldChange[]
+  packageSeq: number | null
+}
+
+export interface ActivityLog {
+  /** First package version of the current cap table, or zero before import. */
+  lineage: number
+  entries: ChangeEntry[]
 }
 
 export interface Invitation {
@@ -130,6 +152,21 @@ export abstract class ApiService {
     transactions: Transaction[],
     note: string,
   ): Promise<{ seq: number }>
+  /** Modifies an issued security in place at version `basedOn`; refused when another save came first. */
+  abstract modifySecurity(
+    id: string,
+    basedOn: number,
+    changes: Record<string, string>,
+    reason: ModificationReason,
+    note: string,
+  ): Promise<{ seq: number }>
+  /** Modifications in the current lineage, newest first. */
+  abstract securityChanges(
+    id: string,
+    basedOn?: number | null,
+  ): Promise<ChangeEntry[]>
+  /** The newest 500 recorded changes; admins only. */
+  abstract activity(): Promise<ActivityLog>
   /** Records the signed-in holder's acceptance of one of their securities, dated today. */
   abstract acceptMine(securityId: string): Promise<{ seq: number }>
   abstract drafts(): Promise<Draft[]>
@@ -221,6 +258,33 @@ export class LiveApiService implements ApiService {
       transactions,
       note,
     })
+  }
+
+  modifySecurity(
+    id: string,
+    basedOn: number,
+    changes: Record<string, string>,
+    reason: ModificationReason,
+    note: string,
+  ): Promise<{ seq: number }> {
+    return this.call('PUT', `/_api/securities/${encodeURIComponent(id)}`, {
+      basedOn,
+      changes,
+      reason,
+      note,
+    })
+  }
+
+  securityChanges(id: string, basedOn?: number | null): Promise<ChangeEntry[]> {
+    const query = basedOn == null ? '' : `?basedOn=${basedOn}`
+    return this.call(
+      'GET',
+      `/_api/securities/${encodeURIComponent(id)}/changes${query}`,
+    )
+  }
+
+  activity(): Promise<ActivityLog> {
+    return this.call('GET', '/_api/activity')
   }
 
   acceptMine(securityId: string): Promise<{ seq: number }> {

@@ -10,6 +10,8 @@ export const dec = (value: Numeric | number | Decimal): Decimal =>
 
 export const ZERO = new Decimal(0)
 
+export const isUnsignedDecimal = (value: string) => /^\d+(\.\d+)?$/.test(value)
+
 export const sum = (values: Iterable<Decimal>): Decimal => {
   let total = ZERO
   for (const value of values) total = total.plus(value)

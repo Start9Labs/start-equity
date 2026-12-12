@@ -5,6 +5,7 @@ import {
   timingSafeEqual,
 } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
+import { auditLog, userSubject } from './audit.ts'
 
 export type User = { id: number; username: string } & (
   | { role: 'admin' | 'viewer'; stakeholderId: null; holderPackageSeq: null }
@@ -46,9 +47,11 @@ export const verifyPassword = (
 const tokenHash = (token: string) =>
   createHash('sha256').update(token).digest('hex')
 
+export class PasswordError extends Error {}
+
 const checkPassword = (password: string) => {
   if (password.length < 12) {
-    throw new Error('A password is at least 12 characters')
+    throw new PasswordError('A password is at least 12 characters')
   }
 }
 
@@ -161,10 +164,9 @@ export function acceptInvitation(
   password: string,
 ): { token: string; user: User } | undefined {
   checkPassword(password)
-  const user = invitedUser(db, token)
-  if (!user) return undefined
-  db.exec('BEGIN')
-  try {
+  return auditLog(db).write(record => {
+    const user = invitedUser(db, token)
+    if (!user) return undefined
     db.prepare('UPDATE user SET password_hash = ? WHERE id = ?').run(
       hashPassword(password),
       user.id,
@@ -172,12 +174,13 @@ export function acceptInvitation(
     db.prepare('DELETE FROM invitation WHERE user_id = ?').run(user.id)
     db.prepare('DELETE FROM session WHERE user_id = ?').run(user.id)
     const session = startSession(db, user.id)
-    db.exec('COMMIT')
+    record(user, {
+      action: 'user.activated',
+      subject: userSubject(user.id),
+      label: user.username,
+    })
     return { token: session, user }
-  } catch (error) {
-    db.exec('ROLLBACK')
-    throw error
-  }
+  })
 }
 
 export const signOut = (db: DatabaseSync, token: string): void => {

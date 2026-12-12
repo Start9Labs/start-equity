@@ -1,8 +1,7 @@
 import {
   EngineError,
-  ledgerEnd,
   OCF_COLLECTIONS,
-  snapshot,
+  validateLedger,
   type IsoDate,
   type Package,
 } from '@start-equity/engine'
@@ -28,9 +27,7 @@ export function packageProblem(
     return `Not valid OCF: ${invalid.slice(0, 3).join('; ')}${invalid.length > 3 ? `; and ${invalid.length - 3} more` : ''}`
   }
   try {
-    const end = ledgerEnd(pkg, today)
-    snapshot(pkg, today)
-    if (end !== today) snapshot(pkg, end)
+    validateLedger(pkg, today)
   } catch (error) {
     if (error instanceof EngineError) return error.message
     throw error

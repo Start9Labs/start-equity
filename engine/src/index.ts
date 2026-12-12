@@ -17,6 +17,17 @@ export {
 } from './dates.ts'
 export { emptyPackage, EngineError, type Package } from './package.ts'
 export {
+  isModificationReason,
+  issuanceFields,
+  MODIFICATION_REASONS,
+  modificationProblem,
+  modifyIssuance,
+  type FieldChange,
+  type FieldType,
+  type IssuanceField,
+  type ModificationReason,
+} from './modify.ts'
+export {
   draftInputProblem,
   draftIssuance,
   emptyDraft,
@@ -28,6 +39,8 @@ export {
 export {
   acceptAtIssuance,
   acceptance,
+  isAcceptance,
+  isRetraction,
   nextCustomId,
   retraction,
   safeConversionTriggers,
@@ -53,6 +66,7 @@ export {
   ledgerEnd,
   returnToPool,
   snapshot,
+  validateLedger,
   type ClassState,
   type Holding,
   type PlanState,
