@@ -9,14 +9,22 @@ import {
 import { toSignal } from '@angular/core/rxjs-interop'
 import { ActivatedRoute, Router } from '@angular/router'
 import {
+  documentArchive,
+  documentName,
+  documentsFor,
   holdingView,
   isIsoDate,
+  MAX_DOCUMENT_BYTES,
   modifyIssuance,
   securityView,
   snapshot,
+  targetReference,
   writeOcf,
+  type Document,
+  type DocumentTarget,
   type IsoDate,
   type ModificationReason,
+  type ObjectReference,
   type Package,
   type SecurityIssuance,
   type Transaction,
@@ -24,11 +32,13 @@ import {
 import { TuiDay } from '@taiga-ui/cdk'
 import { map } from 'rxjs'
 import {
+  ApiError,
   ApiService,
   type CapTable,
   type DraftEdit,
   type ImportState,
 } from './api.service'
+import { newEntityId } from './entity-id'
 import { zipOcf } from './ocf-zip'
 import { SessionService } from './session.service'
 
@@ -133,6 +143,28 @@ export class CapTableService {
     if (!this.holder()) void this.load()
   }
 
+  /** The documents attached to a target that the signed-in user may open. */
+  documents(target: DocumentTarget): { id: string; name: string }[] {
+    const view = this.equity()
+    if (view) {
+      return view.documents.filter(doc =>
+        target.kind === 'security'
+          ? doc.securityIds.includes(target.securityId)
+          : target.kind === 'stakeholder' &&
+            target.stakeholderId === view.stakeholder.id &&
+            doc.attachedToStakeholder,
+      )
+    }
+    const pkg = this.package()
+    const ref = pkg && targetReference(pkg, target)
+    return pkg && ref
+      ? documentsFor(pkg, ref).map(doc => ({
+          id: String(doc.id),
+          name: documentName(doc),
+        }))
+      : []
+  }
+
   holding(id: string) {
     const view = this.equity()
     if (view?.stakeholder.id === id) return view.holding
@@ -177,6 +209,57 @@ export class CapTableService {
     if (seq > (this.packageSeq() ?? 0))
       this.acceptPackage(
         modifyIssuance(ledger.package, id, changes).package,
+        seq,
+      )
+  }
+
+  /** Uploads each file and attaches it as an OCF document; one version for them all. */
+  async attach(
+    files: { file: File; path: string; related: ObjectReference[] }[],
+    progress?: (uploaded: number) => void,
+  ): Promise<void> {
+    const ledger = this.loadedLedger()
+    const oversized = files.find(({ file }) => file.size > MAX_DOCUMENT_BYTES)
+    if (oversized) {
+      throw new Error(
+        `${oversized.path} exceeds the document upload limit (${MAX_DOCUMENT_BYTES / 1024 ** 2} MiB)`,
+      )
+    }
+    const documents: Document[] = []
+    for (const { file, path, related } of files) {
+      const { md5 } = await this.api.uploadFile(file)
+      documents.push({
+        id: newEntityId(),
+        object_type: 'DOCUMENT',
+        path,
+        md5,
+        related_objects: related,
+      })
+      progress?.(documents.length)
+    }
+    const { seq, documents: added } = await this.api.addDocuments(
+      ledger.seq,
+      documents,
+    )
+    if (seq > (this.packageSeq() ?? 0))
+      this.acceptPackage(
+        {
+          ...ledger.package,
+          documents: [...ledger.package.documents, ...added],
+        },
+        seq,
+      )
+  }
+
+  async removeDocument(id: string): Promise<void> {
+    const ledger = this.loadedLedger()
+    const { seq } = await this.api.removeDocument(id, ledger.seq)
+    if (seq > (this.packageSeq() ?? 0))
+      this.acceptPackage(
+        {
+          ...ledger.package,
+          documents: ledger.package.documents.filter(d => d.id !== id),
+        },
         seq,
       )
   }
@@ -228,6 +311,41 @@ export class CapTableService {
     }
   }
 
+  /** Downloads the files named by OCF paths in the observed package. */
+  async exportDocuments(): Promise<void> {
+    const { package: pkg, seq } = this.loadedLedger()
+    const archive = documentArchive(pkg.documents)
+    if (!archive.size) return
+    const { zipSync } = await import('fflate')
+    const files: Record<string, Uint8Array> = Object.create(null)
+    for (const [path, doc] of archive) {
+      try {
+        files[path] = new Uint8Array(
+          await this.api.documentFile(String(doc.id), seq),
+        )
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404) {
+          throw new Error(`No file stored for ${path}`)
+        }
+        throw error
+      }
+    }
+    this.save(
+      zipSync(files),
+      `${pkg.issuer.legal_name} documents ${TuiDay.currentLocal().toJSON()}.zip`,
+    )
+  }
+
+  private save(data: Uint8Array<ArrayBuffer>, name: string) {
+    const link = this.document.createElement('a')
+    link.href = URL.createObjectURL(
+      new Blob([data], { type: 'application/zip' }),
+    )
+    link.download = name
+    link.click()
+    URL.revokeObjectURL(link.href)
+  }
+
   /** Downloads the whole ledger as an OCF package, dated today. */
   async exportOcf(): Promise<void> {
     const pkg = this.package()
@@ -236,12 +354,6 @@ export class CapTableService {
     const zip = await zipOcf(
       writeOcf(pkg, { asOf, generatedAt: new Date().toISOString() }),
     )
-    const link = this.document.createElement('a')
-    link.href = URL.createObjectURL(
-      new Blob([zip], { type: 'application/zip' }),
-    )
-    link.download = `${pkg.issuer.legal_name} OCF ${asOf}.zip`
-    link.click()
-    URL.revokeObjectURL(link.href)
+    this.save(zip, `${pkg.issuer.legal_name} OCF ${asOf}.zip`)
   }
 }

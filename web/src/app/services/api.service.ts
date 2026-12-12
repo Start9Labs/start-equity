@@ -1,5 +1,6 @@
 import { Service } from '@angular/core'
 import type {
+  Document,
   DraftValue,
   FieldChange,
   HolderEquity,
@@ -167,6 +168,18 @@ export abstract class ApiService {
   ): Promise<ChangeEntry[]>
   /** The newest 500 recorded changes; admins only. */
   abstract activity(): Promise<ActivityLog>
+  /** Stores a file on the server once, by its MD5. */
+  abstract uploadFile(file: Blob): Promise<{ md5: string; size: number }>
+  /** Attaches uploaded documents at `basedOn` and returns their saved paths. */
+  abstract addDocuments(
+    basedOn: number,
+    documents: Document[],
+  ): Promise<{ seq: number; documents: Document[] }>
+  abstract removeDocument(id: string, basedOn: number): Promise<{ seq: number }>
+  /** Where the browser downloads a document's file. */
+  abstract documentUrl(id: string): string
+  /** File bytes from the package version being exported. */
+  abstract documentFile(id: string, basedOn: number): Promise<ArrayBuffer>
   /** Records the signed-in holder's acceptance of one of their securities, dated today. */
   abstract acceptMine(securityId: string): Promise<{ seq: number }>
   abstract drafts(): Promise<Draft[]>
@@ -348,22 +361,61 @@ export class LiveApiService implements ApiService {
     })
   }
 
+  async uploadFile(file: Blob): Promise<{ md5: string; size: number }> {
+    const res = await this.request('/_api/files', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/octet-stream' },
+      body: file,
+    })
+    return res.json()
+  }
+
+  addDocuments(
+    basedOn: number,
+    documents: Document[],
+  ): Promise<{ seq: number; documents: Document[] }> {
+    return this.call('POST', '/_api/documents', { basedOn, documents })
+  }
+
+  removeDocument(id: string, basedOn: number): Promise<{ seq: number }> {
+    return this.call('DELETE', `/_api/documents/${encodeURIComponent(id)}`, {
+      basedOn,
+    })
+  }
+
+  documentUrl(id: string): string {
+    return `/_api/documents/${encodeURIComponent(id)}/file`
+  }
+
+  async documentFile(id: string, basedOn: number): Promise<ArrayBuffer> {
+    const res = await this.request(`${this.documentUrl(id)}?basedOn=${basedOn}`)
+    return res.arrayBuffer()
+  }
+
   private async call<T>(
     method: string,
     path: string,
     body?: unknown,
     signal?: AbortSignal,
   ): Promise<T> {
-    const res = await fetch(path, {
+    const res = await this.request(path, {
       method,
       signal,
       headers: body === undefined ? {} : { 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
     })
+    return (res.status === 204 ? undefined : await res.json()) as T
+  }
+
+  private async request(
+    path: string,
+    options?: RequestInit,
+  ): Promise<Response> {
+    const res = await fetch(path, options)
     if (!res.ok) {
       const reply = await res.json().catch(() => ({}))
       throw new ApiError(res.status, reply.error ?? res.statusText)
     }
-    return (res.status === 204 ? undefined : await res.json()) as T
+    return res
   }
 }

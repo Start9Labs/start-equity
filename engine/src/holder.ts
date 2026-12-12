@@ -1,4 +1,5 @@
 import type { Decimal } from './decimal.ts'
+import { documentName, documentsForHolder } from './documents.ts'
 import { snapshot, type Holding, type Security } from './ledger.ts'
 import {
   exercisePriceKey,
@@ -147,6 +148,21 @@ export function holderEquity(
   )
   const classes = new Set(securities.map(security => security.stockClassId))
   const plans = new Set(securities.map(security => security.stockPlanId))
+  const documents = documentsForHolder(pkg, stakeholderId).flatMap(
+    ({ doc, securityIds, attachedToStakeholder }) => {
+      const visibleSecurities = securityIds.filter(id => own.has(id))
+      return visibleSecurities.length || attachedToStakeholder
+        ? [
+            {
+              id: String(doc.id),
+              name: documentName(doc),
+              securityIds: visibleSecurities,
+              attachedToStakeholder,
+            },
+          ]
+        : []
+    },
+  )
   return {
     issuerName: pkg.issuer.legal_name,
     stakeholder: {
@@ -164,6 +180,7 @@ export function holderEquity(
     stockPlanNames: pkg.stockPlans
       .filter(p => plans.has(p.id))
       .map(p => [p.id, p.plan_name] as const),
+    documents,
   }
 }
 

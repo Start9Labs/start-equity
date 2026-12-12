@@ -1,0 +1,202 @@
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import {
+  assignDocumentPaths,
+  attachmentProblem,
+  documentArchive,
+  documentCollectionProblem,
+  documentName,
+  documentsFor,
+  matchDocument,
+  targetReference,
+} from './documents.ts'
+import { referenceCompany } from './fixture/reference-company.ts'
+import { holderEquity } from './holder.ts'
+import type { Document } from './ocf/index.ts'
+import { assertValidOcf } from './ocf/validate.testing.ts'
+
+const md5 = '0123456789abcdef0123456789abcdef'
+
+const document = (
+  id: string,
+  path: string,
+  related: Document['related_objects'],
+): Document => ({
+  id,
+  object_type: 'DOCUMENT',
+  path,
+  md5,
+  related_objects: related,
+})
+
+describe('documents', () => {
+  test('a target resolves to the OCF reference of its object', () => {
+    assert.deepEqual(
+      targetReference(referenceCompany, {
+        kind: 'security',
+        securityId: 'sec-opt-1',
+      }),
+      {
+        object_type: 'TX_EQUITY_COMPENSATION_ISSUANCE',
+        object_id: 'tx-sec-opt-1',
+      },
+    )
+    assert.deepEqual(targetReference(referenceCompany, { kind: 'issuer' }), {
+      object_type: 'ISSUER',
+      object_id: 'issuer',
+    })
+    assert.equal(
+      targetReference(referenceCompany, {
+        kind: 'stakeholder',
+        stakeholderId: 'sh-zed',
+      }),
+      undefined,
+    )
+  })
+
+  test('a file is matched by the IDs and names in its path', () => {
+    const match = (path: string) => matchDocument(referenceCompany, path)
+    assert.deepEqual(match('certificates/CS-3.pdf'), {
+      kind: 'security',
+      securityId: 'sec-cs-3',
+    })
+    assert.deepEqual(match('documents/83(b) elections/cs-1/election.pdf'), {
+      kind: 'security',
+      securityId: 'sec-cs-1',
+    })
+    assert.deepEqual(
+      match('documents/Stakeholders/Fern Capital LP/side letter.pdf'),
+      {
+        kind: 'stakeholder',
+        stakeholderId: 'sh-fern',
+      },
+    )
+    assert.deepEqual(
+      match('documents/Equity plans/2023 Equity Incentive Plan/plan.pdf'),
+      { kind: 'plan', planId: 'plan-2023' },
+    )
+    assert.deepEqual(
+      match('documents/Board approvals/2024-05-06/consent.pdf'),
+      {
+        kind: 'issuer',
+      },
+    )
+    assert.deepEqual(match('documents/CS-300/notes.pdf'), { kind: 'issuer' })
+  })
+
+  test('an attachment must resolve to an object of the referenced type', () => {
+    const certificate = document('doc-1', 'certificates/CS-3.pdf', [
+      targetReference(referenceCompany, {
+        kind: 'security',
+        securityId: 'sec-cs-3',
+      })!,
+    ])
+    assert.equal(attachmentProblem(referenceCompany, [certificate]), undefined)
+    assert.match(
+      attachmentProblem(referenceCompany, [
+        {
+          ...certificate,
+          related_objects: [
+            { object_type: 'STAKEHOLDER', object_id: 'tx-sec-cs-3' },
+          ],
+        },
+      ])!,
+      /No STAKEHOLDER tx-sec-cs-3/,
+    )
+    const pkg = { ...referenceCompany, documents: [certificate] }
+    assertValidOcf(pkg)
+    assert.equal(documentName(certificate), 'CS-3.pdf')
+    assert.equal(
+      documentsFor(pkg, {
+        object_type: 'TX_STOCK_ISSUANCE',
+        object_id: 'tx-sec-cs-3',
+      }).length,
+      1,
+    )
+    assert.match(
+      documentCollectionProblem([certificate, certificate])!,
+      /already in use/,
+    )
+  })
+
+  test('assigned paths identify the same files in OCF metadata and its companion archive', () => {
+    const first = document('first', './grants/agreement.pdf', [])
+    const second = {
+      ...document('second', 'grants/agreement.pdf', []),
+      md5: 'd'.repeat(32),
+    }
+    const alias = { ...first, id: 'alias', md5: first.md5.toUpperCase() }
+    const remote: Document = {
+      object_type: 'DOCUMENT',
+      id: 'remote',
+      uri: 'https://example.com/agreement.pdf',
+      md5,
+    }
+    const added = assignDocumentPaths([first], [alias, second, remote])
+    assert.deepEqual(
+      added.map(doc => doc.path),
+      ['grants/agreement.pdf', 'grants/agreement (2).pdf', undefined],
+    )
+    assert.deepEqual(
+      [...documentArchive([first, ...added])].map(([path, doc]) => [
+        path,
+        doc.id,
+      ]),
+      [
+        ['grants/agreement.pdf', 'first'],
+        ['grants/agreement (2).pdf', 'second'],
+      ],
+    )
+    assert.match(documentCollectionProblem([first, second])!, /same path/)
+    assert.match(
+      documentCollectionProblem([
+        document('absolute', 'C:\\grants\\agreement.pdf', []),
+      ])!,
+      /Invalid document path/,
+    )
+  })
+
+  test('a holder sees the documents of their own securities and record only', () => {
+    const pkg = {
+      ...referenceCompany,
+      documents: [
+        document('own', 'Securities/OPT-1/grant.pdf', [
+          {
+            object_type: 'TX_EQUITY_COMPENSATION_ISSUANCE',
+            object_id: 'tx-sec-opt-1',
+          },
+        ]),
+        document('record', 'Stakeholders/Dev Patel/offer.pdf', [
+          { object_type: 'STAKEHOLDER', object_id: 'sh-dev' },
+          {
+            object_type: 'TX_EQUITY_COMPENSATION_ISSUANCE',
+            object_id: 'tx-sec-opt-1',
+          },
+        ]),
+        document('company', 'Board approvals/consent.pdf', [
+          { object_type: 'ISSUER', object_id: 'issuer' },
+        ]),
+        document('other-type', 'Plans/supporting.pdf', [
+          { object_type: 'STOCK_PLAN', object_id: 'tx-sec-opt-1' },
+        ]),
+        document('other', 'certificates/CS-1.pdf', [
+          { object_type: 'TX_STOCK_ISSUANCE', object_id: 'tx-sec-cs-1' },
+        ]),
+      ],
+    }
+    assert.deepEqual(holderEquity(pkg, 'sh-dev', '2026-01-01')?.documents, [
+      {
+        id: 'own',
+        name: 'grant.pdf',
+        securityIds: ['sec-opt-1'],
+        attachedToStakeholder: false,
+      },
+      {
+        id: 'record',
+        name: 'offer.pdf',
+        securityIds: ['sec-opt-1'],
+        attachedToStakeholder: true,
+      },
+    ])
+  })
+})

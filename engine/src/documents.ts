@@ -1,0 +1,230 @@
+import {
+  isIssuance,
+  type Document,
+  type ObjectReference,
+  type OcfObject,
+  type SecurityIssuance,
+} from './ocf/index.ts'
+import { OCF_COLLECTIONS } from './ocf/files.ts'
+import { EngineError, type Package } from './package.ts'
+
+/** What a document is attached to: a security's issuance, a stakeholder, a plan, or the company. */
+export type DocumentTarget =
+  | { kind: 'issuer' }
+  | { kind: 'security'; securityId: string }
+  | { kind: 'stakeholder'; stakeholderId: string }
+  | { kind: 'plan'; planId: string }
+
+/** Maximum size of one uploaded document file. */
+export const MAX_DOCUMENT_BYTES = 100 * 1024 * 1024
+
+/** The reference to a schema-valid OCF object. */
+export const referenceOf = (object: OcfObject): ObjectReference => ({
+  object_type: object.object_type,
+  object_id: object.id,
+})
+
+/** Identity includes the object type, even when two objects share an ID. */
+export const referenceKey = (ref: ObjectReference): string =>
+  `${ref.object_type}:${ref.object_id}`
+
+/** OCF objects indexed by their typed references. */
+export function objectsByReference(pkg: Package): Map<string, OcfObject> {
+  const objects = [
+    pkg.issuer,
+    ...OCF_COLLECTIONS.flatMap(([key]): OcfObject[] => pkg[key]),
+  ]
+  return new Map(
+    objects.map(object => [referenceKey(referenceOf(object)), object]),
+  )
+}
+
+/** The file name a document shows, from its path or URI. */
+export const documentName = (doc: Document): string =>
+  (doc.path ?? doc.uri ?? '').split(/[\\/]/).filter(Boolean).at(-1) ?? ''
+
+const issuanceOf = (pkg: Package, securityId: string) =>
+  pkg.transactions.find(
+    (tx): tx is SecurityIssuance =>
+      isIssuance(tx) && tx.security_id === securityId,
+  )
+
+/** The OCF reference a target takes, or undefined when the package has no such object. */
+export function targetReference(
+  pkg: Package,
+  target: DocumentTarget,
+): ObjectReference | undefined {
+  switch (target.kind) {
+    case 'issuer':
+      return { object_type: 'ISSUER', object_id: pkg.issuer.id }
+    case 'security': {
+      const issuance = issuanceOf(pkg, target.securityId)
+      return issuance && referenceOf(issuance)
+    }
+    case 'stakeholder':
+      return pkg.stakeholders.some(s => s.id === target.stakeholderId)
+        ? { object_type: 'STAKEHOLDER', object_id: target.stakeholderId }
+        : undefined
+    case 'plan':
+      return pkg.stockPlans.some(p => p.id === target.planId)
+        ? { object_type: 'STOCK_PLAN', object_id: target.planId }
+        : undefined
+  }
+}
+
+/** Whether the document is attached to the referenced object. */
+export function attachedTo(doc: Document, ref: ObjectReference): boolean {
+  const key = referenceKey(ref)
+  return doc.related_objects?.some(r => referenceKey(r) === key) ?? false
+}
+
+/** The package's documents attached to the referenced object. */
+export const documentsFor = (pkg: Package, ref: ObjectReference) =>
+  pkg.documents.filter(doc => attachedTo(doc, ref))
+
+/** Current attachments to the holder's record or issuances, independent of the viewing date. */
+export function documentsForHolder(pkg: Package, stakeholderId: string) {
+  const securities = new Map(
+    pkg.transactions.flatMap(tx =>
+      isIssuance(tx) && tx.stakeholder_id === stakeholderId
+        ? [[referenceKey(referenceOf(tx)), tx.security_id] as const]
+        : [],
+    ),
+  )
+  const stakeholder: ObjectReference = {
+    object_type: 'STAKEHOLDER',
+    object_id: stakeholderId,
+  }
+  return pkg.documents.flatMap(doc => {
+    const securityIds = (doc.related_objects ?? []).flatMap(ref => {
+      const id = securities.get(referenceKey(ref))
+      return id === undefined ? [] : [id]
+    })
+    const attachedToStakeholder = attachedTo(doc, stakeholder)
+    return securityIds.length || attachedToStakeholder
+      ? [{ doc, securityIds, attachedToStakeholder }]
+      : []
+  })
+}
+
+/** Why the new attachments cannot join the schema-valid package. */
+export function attachmentProblem(
+  pkg: Package,
+  documents: readonly Document[],
+): string | undefined {
+  const objects = objectsByReference(pkg)
+  for (const doc of documents) {
+    const missing = doc.related_objects?.find(
+      r => !objects.has(referenceKey(r)),
+    )
+    if (missing)
+      return `No ${missing.object_type} ${missing.object_id} to attach to`
+  }
+}
+
+/** The relative ZIP entry named by an OCF path, or undefined for a non-relative path. */
+export function documentArchivePath(path: string): string | undefined {
+  const relative = path.replaceAll('\\', '/').replace(/^\.\//, '')
+  if (
+    /[:\p{Cc}]/u.test(relative) ||
+    relative.split('/').some(part => !part || part === '.' || part === '..')
+  )
+    return undefined
+  return relative
+}
+
+const archivePath = (path: string): string => {
+  const relative = documentArchivePath(path)
+  if (relative === undefined)
+    throw new EngineError(`Invalid document path: ${path}`)
+  return relative
+}
+
+const sameFile = (first: Document, second: Document) =>
+  first.md5.toLowerCase() === second.md5.toLowerCase()
+
+/** One file per relative OCF path. A path can be shared only by documents with the same checksum. */
+export function documentArchive(
+  documents: readonly Document[],
+): Map<string, Document> {
+  const entries = new Map<string, Document>()
+  const ids = new Set<string>()
+  for (const doc of documents) {
+    if (!doc.id) throw new EngineError('A document needs an ID')
+    if (ids.has(doc.id))
+      throw new EngineError(`${String(doc.id)} is already in use`)
+    ids.add(doc.id)
+    if (doc.uri === '')
+      throw new EngineError('A document needs a path or a URI')
+    if (doc.path === undefined) continue
+    const path = archivePath(doc.path)
+    const previous = entries.get(path)
+    if (previous && !sameFile(previous, doc)) {
+      throw new EngineError(
+        `Different document files use the same path: ${path}`,
+      )
+    }
+    if (!previous) entries.set(path, doc)
+  }
+  return entries
+}
+
+/** Paths for new attachments, without displacing a file already named by the package. */
+export function assignDocumentPaths(
+  existing: readonly Document[],
+  documents: readonly Document[],
+): Document[] {
+  const entries = documentArchive(existing)
+  return documents.map(doc => {
+    if (doc.path === undefined) return doc
+    const path = archivePath(doc.path)
+    let unique = path
+    for (let n = 2; ; n++) {
+      const previous = entries.get(unique)
+      if (!previous || sameFile(previous, doc)) break
+      unique = path.replace(/(\.[^./]+)?$/, ext => ` (${n})${ext}`)
+    }
+    const assigned = { ...doc, path: unique }
+    entries.set(unique, assigned)
+    return assigned
+  })
+}
+
+/** Why a schema-valid document collection cannot be saved or exported. */
+export function documentCollectionProblem(
+  documents: readonly Document[],
+): string | undefined {
+  try {
+    documentArchive(documents)
+  } catch (error) {
+    if (error instanceof EngineError) return error.message
+    throw error
+  }
+}
+
+const normalize = (text: string) => text.normalize('NFKC').trim().toLowerCase()
+
+/**
+ * What a file in an exported folder most likely belongs to, read from its path: a security whose
+ * ID is a folder or the file's name, else a stakeholder or plan named by a folder, else the company.
+ */
+export function matchDocument(pkg: Package, path: string): DocumentTarget {
+  const segments = path.split(/[\\/]/).filter(Boolean)
+  const stem = (segments.at(-1) ?? '').replace(/\.[^.]+$/, '')
+  const folders = segments.slice(0, -1).map(normalize)
+  const candidates = [...folders, normalize(stem)]
+  const security = pkg.transactions.find(
+    (tx): tx is SecurityIssuance =>
+      isIssuance(tx) && candidates.includes(normalize(tx.custom_id)),
+  )
+  if (security) return { kind: 'security', securityId: security.security_id }
+  const stakeholder = pkg.stakeholders.find(s =>
+    folders.includes(normalize(s.name.legal_name)),
+  )
+  if (stakeholder) return { kind: 'stakeholder', stakeholderId: stakeholder.id }
+  const plan = pkg.stockPlans.find(p =>
+    folders.includes(normalize(p.plan_name)),
+  )
+  if (plan) return { kind: 'plan', planId: plan.id }
+  return { kind: 'issuer' }
+}
