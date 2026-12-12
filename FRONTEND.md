@@ -35,3 +35,5 @@ From the repo root: `npm run check`, `npm test`.
   `base-alt` carries the contrast.
 - Heavy libraries load on demand: `await import('exceljs')`, `await import('fflate')`, and the Pulley importer has its
   own subpath export, `@start-equity/engine/import/pulley`.
+- Textfields default to size `s` (`app.config.ts`); only a `tuiForm="m"` raises them. A labelled
+  textfield outside a `tuiForm` therefore takes the skill's size-`s` label pattern.

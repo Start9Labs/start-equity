@@ -99,14 +99,16 @@ interface Row {
         </button>
       } @else {
         <div class="filter">
-          <tui-textfield>
-            <label tuiLabel>Show files whose path contains</label>
-            <input
-              tuiInput
-              [disabled]="progress() !== null"
-              [(ngModel)]="query"
-            />
-          </tui-textfield>
+          <label tuiLabel>
+            Show files whose path contains
+            <tui-textfield>
+              <input
+                tuiInput
+                [disabled]="progress() !== null"
+                [(ngModel)]="query"
+              />
+            </tui-textfield>
+          </label>
           <button
             tuiButton
             appearance="secondary"
@@ -213,7 +215,7 @@ interface Row {
       gap: 0.5rem;
       align-items: end;
 
-      tui-textfield {
+      label {
         flex: 1;
       }
     }
