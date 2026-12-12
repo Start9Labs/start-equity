@@ -109,28 +109,43 @@ export const terminationWindows = (days: number): TerminationWindow[] => [
   { reason: 'INVOLUNTARY_WITH_CAUSE', period: 0, period_type: 'DAYS' },
 ]
 
-/** The next unused `<prefix><n>` among the package's custom IDs. */
-export const nextCustomId = (pkg: Package, prefix: string): string => {
-  const used = new Set(
+const customIds = (pkg: Package) =>
+  new Set(
     pkg.transactions.flatMap(tx => ('custom_id' in tx ? [tx.custom_id] : [])),
   )
+
+export const customIdTaken = (pkg: Package, id: string) =>
+  customIds(pkg).has(id)
+
+/** The next unused `<prefix><n>` among the package's custom IDs. */
+export const nextCustomId = (pkg: Package, prefix: string): string => {
+  const used = customIds(pkg)
   let n = 1
   while (used.has(`${prefix}${n}`)) n++
   return `${prefix}${n}`
 }
 
-const SETTLING = new Set<string>([
+const ACCEPTANCES = new Set<string>([
   ...Object.values(ACCEPTANCE),
-  ...Object.values(RETRACTION),
   'TX_PLAN_SECURITY_ACCEPTANCE',
+])
+
+/** Whether a transaction records an acceptance, including legacy plan securities. */
+export const isAcceptance = (tx: Transaction) => ACCEPTANCES.has(tx.object_type)
+
+const RETRACTIONS = new Set<string>([
+  ...Object.values(RETRACTION),
   'TX_PLAN_SECURITY_RETRACTION',
 ])
+
+/** Whether a transaction records a retraction, including legacy plan securities. */
+export const isRetraction = (tx: Transaction) => RETRACTIONS.has(tx.object_type)
 
 /** The securities with neither an acceptance nor a retraction on record. */
 export const unaccepted = (pkg: Package): SecurityIssuance[] => {
   const settled = new Set(
     pkg.transactions.flatMap(tx =>
-      SETTLING.has(tx.object_type) && 'security_id' in tx
+      (isAcceptance(tx) || isRetraction(tx)) && 'security_id' in tx
         ? [tx.security_id]
         : [],
     ),

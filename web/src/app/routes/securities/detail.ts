@@ -1,10 +1,11 @@
 import { TitleCasePipe } from '@angular/common'
-import { Component, computed, inject, input } from '@angular/core'
+import { Component, computed, inject, input, resource } from '@angular/core'
 import { RouterLink } from '@angular/router'
 import {
   dec,
-  type SecurityTransaction,
   isSar,
+  MODIFICATION_REASONS,
+  type SecurityTransaction,
   type SecurityView,
 } from '@start-equity/engine'
 import { TuiTable } from '@taiga-ui/addon-table'
@@ -14,12 +15,14 @@ import {
   TuiIcon,
   TuiLink,
   TuiLoader,
+  TuiNotification,
   TuiNotificationService,
   TuiTitle,
 } from '@taiga-ui/core'
 import { TUI_CONFIRM, TuiBadge } from '@taiga-ui/kit'
-import { filter } from 'rxjs'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
+import { filter } from 'rxjs'
+import { changeLines } from '../../components/changes'
 import { Tiles, type Tile } from '../../components/tiles'
 import { formatMoney, formatQuantity, QuantityPipe } from '../../pipes/format'
 import {
@@ -27,6 +30,7 @@ import {
   StatusAppearancePipe,
   TransactionTypePipe,
 } from '../../pipes/labels'
+import { ApiService } from '../../services/api.service'
 import { CapTableService } from '../../services/cap-table.service'
 import { SessionService } from '../../services/session.service'
 import { LIFECYCLE } from './lifecycle'
@@ -55,9 +59,20 @@ import { LIFECYCLE } from './lifecycle'
             }}
           </span>
         </hgroup>
-        @if (security.status === 'outstanding' && !security.accepted) {
+        @let pending = security.status === 'outstanding' && !security.accepted;
+        @if (session.user()?.role === 'admin' || pending) {
           <aside tuiAccessories>
-            @switch (session.user()?.role) {
+            @if (session.user()?.role === 'admin') {
+              <a
+                tuiButton
+                appearance="secondary"
+                size="s"
+                [routerLink]="['/securities', security.id, 'modify']"
+              >
+                Modify
+              </a>
+            }
+            @switch (pending ? session.user()?.role : '') {
               @case ('admin') {
                 <button
                   tuiButton
@@ -97,6 +112,48 @@ import { LIFECYCLE } from './lifecycle'
         }
       </header>
       <section [appTiles]="tiles()"></section>
+
+      @if (log.error()) {
+        <div tuiNotification appearance="negative">
+          The changes couldn't be loaded.
+        </div>
+      } @else if (changes().length) {
+        <div tuiCardLarge="compact" appearance="floating">
+          <header tuiHeader="body-l">
+            <tui-icon icon="@tui.file-pen-line" />
+            <h3 tuiTitle>Changes</h3>
+          </header>
+          <table tuiTable class="g-table">
+            <thead>
+              <tr>
+                <th tuiTh>When</th>
+                <th tuiTh>By</th>
+                <th tuiTh>Reason</th>
+                <th tuiTh>What changed</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (change of changes(); track change.id) {
+                <tr>
+                  <td tuiTd>{{ change.at }}</td>
+                  <td tuiTd data-label="By">{{ change.username ?? '–' }}</td>
+                  <td tuiTd data-label="Reason">
+                    {{ change.reason }}
+                    @if (change.note) {
+                      <div class="note">{{ change.note }}</div>
+                    }
+                  </td>
+                  <td tuiTd data-label="What changed">
+                    @for (line of change.lines; track $index) {
+                      <div>{{ line }}</div>
+                    }
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
 
       <div tuiCardLarge="compact" appearance="floating">
         <header tuiHeader="body-l">
@@ -198,6 +255,10 @@ import { LIFECYCLE } from './lifecycle'
       align-items: center;
     }
 
+    .note {
+      color: var(--tui-text-secondary);
+    }
+
     td a + a::before {
       content: ', ';
     }
@@ -218,11 +279,13 @@ import { LIFECYCLE } from './lifecycle'
     TuiHeader,
     TuiLink,
     TuiLoader,
+    TuiNotification,
     TuiTable,
     TuiTitle,
   ],
 })
 export default class SecurityDetail {
+  private readonly api = inject(ApiService)
   private readonly dialogs = inject(TuiDialogService)
   private readonly notifications = inject(TuiNotificationService)
 
@@ -234,6 +297,22 @@ export default class SecurityDetail {
 
   protected readonly security = computed(() =>
     this.service.securities()?.get(this.id()),
+  )
+
+  protected readonly log = resource({
+    params: () =>
+      this.security() && { id: this.id(), seq: this.service.packageSeq() },
+    loader: ({ params }) => this.api.securityChanges(params.id, params.seq),
+  })
+  protected readonly changes = computed(() =>
+    (this.log.hasValue() ? this.log.value() : []).map(entry => ({
+      id: entry.id,
+      at: entry.at.slice(0, 10),
+      username: entry.username,
+      reason: entry.reason ? MODIFICATION_REASONS[entry.reason] : '',
+      note: entry.note,
+      lines: changeLines(entry, this.service),
+    })),
   )
 
   protected readonly holder = computed(() => {

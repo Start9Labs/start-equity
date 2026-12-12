@@ -1,7 +1,7 @@
 import type { Decimal } from './decimal.ts'
 import { snapshot, type Holding, type Security } from './ledger.ts'
 import {
-  isSar,
+  exercisePriceKey,
   type IsoDate,
   type Monetary,
   type Numeric,
@@ -69,8 +69,8 @@ export function securityView(
   const price =
     'share_price' in issuance
       ? issuance.share_price
-      : 'compensation_type' in issuance && isSar(issuance.compensation_type)
-        ? issuance.base_price
+      : 'compensation_type' in issuance
+        ? issuance[exercisePriceKey(issuance.compensation_type)]
         : 'exercise_price' in issuance
           ? issuance.exercise_price
           : undefined

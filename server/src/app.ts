@@ -5,9 +5,14 @@ import {
   draftIssuance,
   EngineError,
   holderEquity,
+  isAcceptance,
   isDraftValue,
   isIsoDate,
   isIssuance,
+  isModificationReason,
+  isRetraction,
+  MODIFICATION_REASONS,
+  modifyIssuance,
   OCF_COLLECTIONS,
   snapshot,
   type DraftValue,
@@ -26,12 +31,14 @@ import {
   emailAddress,
   invite,
   invitedUser,
+  PasswordError,
   SESSION_MAX_AGE_MS,
   signIn,
   signOut,
   userForToken,
   type User,
 } from './auth.ts'
+import { auditLog, userSubject } from './audit.ts'
 import { draftStore, isDraftRevision } from './drafts.ts'
 import type { Mailer } from './mail.ts'
 import { packageProblem } from './ocf.ts'
@@ -126,6 +133,7 @@ export function createApp(
 ) {
   const attempts = new Map<string, { count: number; reset: number }>()
   const drafts = draftStore(db)
+  const audit = auditLog(db)
 
   const latest = () => {
     const row = db
@@ -161,7 +169,7 @@ export function createApp(
     seq >= row.lineage &&
     seq <= row.seq
 
-  const versionForAppend = (basedOn: unknown, res: Response) => {
+  const observedVersion = (basedOn: unknown, res: Response) => {
     const row = latest()
     if (row && row.seq === basedOn) return row
     capTableConflict(res)
@@ -186,19 +194,19 @@ export function createApp(
         current: user['role'] !== 'holder' || !!current,
       }))
 
-  /** Issues a new invitation, emailing it when it can; the link is always returned for the admin to pass on. */
+  /** Delivery failure does not invalidate the invitation. */
   const sendInvitation = async (
     req: Request,
-    user: { id: number; username: string },
+    username: string,
+    { token, expiresAt }: ReturnType<typeof invite>,
   ) => {
-    const { token, expiresAt } = invite(db, user.id, (req as Authed).user.id)
     const url = `${req.protocol}://${req.get('host')}/invite/${token}`
-    const issuer = latest()?.package.issuer.legal_name
     let emailError: string | null = null
     if (mailer) {
       try {
+        const issuer = latest()?.package.issuer.legal_name
         await mailer(
-          user.username,
+          username,
           `Your StartEquity invitation${issuer ? ` from ${issuer}` : ''}`,
           `${(req as Authed).user.username} invited you to see your equity${issuer ? ` in ${issuer}` : ''} on StartEquity.\n\nSet your password here before ${expiresAt.slice(0, 10)}:\n\n${url}\n`,
         )
@@ -266,18 +274,6 @@ export function createApp(
     next()
   }
 
-  const transact = <T>(operation: () => T): T => {
-    db.exec('BEGIN')
-    try {
-      const result = operation()
-      db.exec('COMMIT')
-      return result
-    } catch (error) {
-      db.exec('ROLLBACK')
-      throw error
-    }
-  }
-
   const saveVersion = (
     pkg: Package,
     note: string,
@@ -305,7 +301,37 @@ export function createApp(
       res.status(422).json({ error: problem })
       return
     }
-    res.json({ seq: saveVersion(next, note, (req as Authed).user.id, false) })
+    const { user } = req as Authed
+    const customIds = new Map(
+      next.transactions.flatMap(tx =>
+        isIssuance(tx) ? [[tx.security_id, tx.custom_id] as const] : [],
+      ),
+    )
+    res.json({
+      seq: audit.write(record => {
+        const seq = saveVersion(next, note, user.id, false)
+        for (const tx of transactions) {
+          const subject = 'security_id' in tx ? tx.security_id : undefined
+          record(user, {
+            action: isIssuance(tx)
+              ? 'security.issued'
+              : isAcceptance(tx)
+                ? 'security.accepted'
+                : isRetraction(tx)
+                  ? 'security.retracted'
+                  : 'ledger.appended',
+            subject,
+            label: subject && customIds.get(subject),
+            note:
+              'reason_text' in tx && typeof tx.reason_text === 'string'
+                ? tx.reason_text
+                : note,
+            packageSeq: seq,
+          })
+        }
+        return seq
+      }),
+    })
   }
 
   const setSession = (req: Request, res: Response, token: string) =>
@@ -442,11 +468,17 @@ export function createApp(
         res.status(422).json({ error: problem })
         return
       }
-      const seq = transact(() =>
-        revision === undefined || clearImport(revision)
-          ? saveVersion(pkg, note.trim(), (req as Authed).user.id, true)
-          : undefined,
-      )
+      const { user } = req as Authed
+      const seq = audit.write(record => {
+        if (revision !== undefined && !clearImport(revision)) return undefined
+        const seq = saveVersion(pkg, note.trim(), user.id, true)
+        record(user, {
+          action: 'cap_table.replaced',
+          note: note.trim(),
+          packageSeq: seq,
+        })
+        return seq
+      })
       if (seq === undefined) {
         importConflict(res)
         return
@@ -467,7 +499,7 @@ export function createApp(
         })
         return
       }
-      const row = versionForAppend(basedOn, res)
+      const row = observedVersion(basedOn, res)
       if (!row) return
       append(req, res, row.package, transactions, note.trim())
     })
@@ -507,6 +539,102 @@ export function createApp(
         [acceptance(security, randomUUID(), today)],
         `${security.customId} accepted by ${user.username}`,
       )
+    })
+    .put('/_api/securities/:id', authenticate, admin, (req, res) => {
+      const { basedOn, changes, reason, note: inputNote = '' } = req.body ?? {}
+      if (
+        !changes ||
+        typeof changes !== 'object' ||
+        Array.isArray(changes) ||
+        Object.values(changes).some(v => typeof v !== 'string') ||
+        !isModificationReason(reason) ||
+        typeof inputNote !== 'string'
+      ) {
+        res.status(400).json({
+          error: 'Expected the changed fields, a reason and an optional note',
+        })
+        return
+      }
+      const row = observedVersion(basedOn, res)
+      if (!row) return
+      const id = String(req.params['id'])
+      let modified: ReturnType<typeof modifyIssuance>
+      try {
+        modified = modifyIssuance(row.package, id, changes)
+      } catch (error) {
+        if (!(error instanceof EngineError)) throw error
+        res.status(422).json({ error: error.message })
+        return
+      }
+      const problem = packageProblem(modified.package, utcToday())
+      if (problem !== undefined) {
+        res.status(422).json({ error: problem })
+        return
+      }
+      const { user } = req as Authed
+      const label = modified.after.custom_id
+      const note = inputNote.trim()
+      const summary = `Modified ${label} (${MODIFICATION_REASONS[reason]})`
+      const seq = audit.write(record => {
+        const seq = saveVersion(
+          modified.package,
+          note ? `${summary}: ${note}` : summary,
+          user.id,
+          false,
+        )
+        record(user, {
+          action: 'security.modified',
+          subject: id,
+          label,
+          reason,
+          note: note || undefined,
+          changes: modified.changes,
+          before: modified.before,
+          after: modified.after,
+          packageSeq: seq,
+        })
+        return seq
+      })
+      res.json({ seq })
+    })
+    .get('/_api/securities/:id/changes', authenticate, (req, res) => {
+      const { user } = req as Authed
+      const id = String(req.params['id'])
+      const row = latest()
+      const basedOn = req.query['basedOn']
+      if (
+        user.role !== 'holder' &&
+        basedOn !== undefined &&
+        (!row ||
+          typeof basedOn !== 'string' ||
+          !inCurrentLineage(row, Number(basedOn)))
+      ) {
+        capTableConflict(res)
+        return
+      }
+      const holder = user.role === 'holder' ? user.stakeholderId : undefined
+      if (
+        user.role === 'holder' &&
+        (!row ||
+          !inCurrentLineage(row, user.holderPackageSeq) ||
+          !row.package.transactions.some(
+            tx =>
+              isIssuance(tx) &&
+              tx.security_id === id &&
+              tx.stakeholder_id === holder,
+          ))
+      ) {
+        res.status(404).json({ error: 'No such security of yours' })
+        return
+      }
+      res
+        .set('Cache-Control', 'no-store')
+        .json(audit.securityChanges(id, row?.lineage ?? 0, holder))
+    })
+    .get('/_api/activity', authenticate, admin, (_req, res) => {
+      res
+        .set('Cache-Control', 'no-store')
+        .json({ lineage: lineageStart(), entries: audit.activity() })
     })
     .get('/_api/drafts', authenticate, admin, (_req, res) => {
       const row = latest()
@@ -561,7 +689,16 @@ export function createApp(
         res.status(400).json({ error: 'Expected a draft revision' })
         return
       }
-      if (!drafts.discard(String(req.params['id']), revision)) {
+      const id = String(req.params['id'])
+      const removed = audit.write(record => {
+        if (!drafts.discard(id, revision)) return false
+        record((req as Authed).user, {
+          action: 'draft.deleted',
+          subject: id,
+        })
+        return true
+      })
+      if (!removed) {
         draftConflict(res)
         return
       }
@@ -570,7 +707,7 @@ export function createApp(
     .post('/_api/drafts/:id/issue', authenticate, admin, (req, res) => {
       const edit = draftEdit(req, res)
       if (!edit) return
-      const row = versionForAppend(req.body.basedOn, res)
+      const row = observedVersion(req.body.basedOn, res)
       if (!row) return
       const prepared = prepareDraft(
         row.package,
@@ -582,7 +719,7 @@ export function createApp(
         res.status(422).json({ error: prepared.problem })
         return
       }
-      const seq = transact(() => {
+      const seq = audit.write(record => {
         const current = drafts.current(edit.id)
         if (
           (current?.revision ?? null) !== edit.revision ||
@@ -592,12 +729,21 @@ export function createApp(
         }
         if (current && !drafts.discard(edit.id, current.revision))
           return undefined
-        return saveVersion(
+        const { user } = req as Authed
+        const seq = saveVersion(
           prepared.pkg,
           `Issued ${prepared.issuance.custom_id}`,
-          (req as Authed).user.id,
+          user.id,
           false,
         )
+        record(user, {
+          action: 'security.issued',
+          subject: edit.id,
+          label: prepared.issuance.custom_id,
+          after: prepared.issuance,
+          packageSeq: seq,
+        })
+        return seq
       })
       if (seq === undefined) {
         draftConflict(res)
@@ -704,23 +850,32 @@ export function createApp(
         })
         return
       }
-      const { lastInsertRowid } = db
-        .prepare(
-          `INSERT INTO user (username, role, stakeholder_id, holder_package_seq)
-           VALUES (?, ?, ?, ?)`,
-        )
-        .run(
-          username,
-          role,
-          holder ? stakeholderId : null,
-          version?.seq ?? null,
-        )
+      const { user: actor } = req as Authed
+      const { id, invitation } = audit.write(record => {
+        const { lastInsertRowid } = db
+          .prepare(
+            `INSERT INTO user (username, role, stakeholder_id, holder_package_seq)
+             VALUES (?, ?, ?, ?)`,
+          )
+          .run(
+            username,
+            role,
+            holder ? stakeholderId : null,
+            version?.seq ?? null,
+          )
+        const id = Number(lastInsertRowid)
+        const invitation = invite(db, id, actor.id)
+        record(actor, {
+          action: 'user.invited',
+          subject: userSubject(id),
+          label: username,
+          note: holder ? `${role} for ${stakeholderId}` : role,
+        })
+        return { id, invitation }
+      })
       res.status(201).json({
-        id: Number(lastInsertRowid),
-        ...(await sendInvitation(req, {
-          id: Number(lastInsertRowid),
-          username,
-        })),
+        id,
+        ...(await sendInvitation(req, username, invitation)),
       })
     })
     .post(
@@ -728,19 +883,30 @@ export function createApp(
       authenticate,
       admin,
       async (req, res) => {
-        const user = db
-          .prepare(
-            'SELECT id, username FROM user WHERE id = ? AND password_hash IS NULL',
-          )
-          .get(Number(req.params['id'])) as
-          { id: number; username: string } | undefined
-        if (!user) {
+        const { user: actor } = req as Authed
+        const id = Number(req.params['id'])
+        const issued = audit.write(record => {
+          const target = db
+            .prepare(
+              'SELECT username FROM user WHERE id = ? AND password_hash IS NULL',
+            )
+            .get(id) as { username: string } | undefined
+          if (!target) return undefined
+          const invitation = invite(db, id, actor.id)
+          record(actor, {
+            action: 'user.reinvited',
+            subject: userSubject(id),
+            label: target.username,
+          })
+          return { username: target.username, invitation }
+        })
+        if (!issued) {
           res
             .status(404)
             .json({ error: 'No user is waiting on an invitation there' })
           return
         }
-        res.json(await sendInvitation(req, user))
+        res.json(await sendInvitation(req, issued.username, issued.invitation))
       },
     )
     .patch('/_api/users/:id', authenticate, admin, (req, res) => {
@@ -750,29 +916,59 @@ export function createApp(
         res.status(400).json({ error: 'Expected admin or viewer' })
         return
       }
-      if (id === (req as Authed).user.id) {
+      const { user: actor } = req as Authed
+      if (id === actor.id) {
         res.status(409).json({ error: 'You cannot change your own role' })
         return
       }
-      const { changes } = db
-        .prepare(
-          "UPDATE user SET role = ? WHERE id = ? AND role IN ('admin', 'viewer')",
-        )
-        .run(role, id)
-      if (!changes) {
+      const updated = audit.write(record => {
+        const target = db
+          .prepare(
+            "SELECT username, role FROM user WHERE id = ? AND role IN ('admin', 'viewer')",
+          )
+          .get(id) as { username: string; role: string } | undefined
+        if (!target) return false
+        db.prepare('UPDATE user SET role = ? WHERE id = ?').run(role, id)
+        db.prepare('DELETE FROM session WHERE user_id = ?').run(id)
+        if (target.role !== role) {
+          record(actor, {
+            action: 'user.role_changed',
+            subject: userSubject(id),
+            label: target.username,
+            changes: [
+              { key: 'role', label: 'Role', before: target.role, after: role },
+            ],
+          })
+        }
+        return true
+      })
+      if (!updated) {
         res.status(404).json({ error: 'No admin or viewer there' })
         return
       }
-      db.prepare('DELETE FROM session WHERE user_id = ?').run(id)
       res.json(users())
     })
     .delete('/_api/users/:id', authenticate, admin, (req, res) => {
       const id = Number(req.params['id'])
-      if (id === (req as Authed).user.id) {
+      const { user: actor } = req as Authed
+      if (id === actor.id) {
         res.status(409).json({ error: 'You cannot remove yourself' })
         return
       }
-      if (!db.prepare('DELETE FROM user WHERE id = ?').run(id).changes) {
+      const removed = audit.write(record => {
+        const target = db
+          .prepare('SELECT username FROM user WHERE id = ?')
+          .get(id) as { username: string } | undefined
+        if (!target) return false
+        db.prepare('DELETE FROM user WHERE id = ?').run(id)
+        record(actor, {
+          action: 'user.removed',
+          subject: userSubject(id),
+          label: target.username,
+        })
+        return true
+      })
+      if (!removed) {
         res.sendStatus(404)
         return
       }
@@ -795,7 +991,8 @@ export function createApp(
             ? acceptInvitation(db, req.params['token'] ?? '', password)
             : undefined
       } catch (error) {
-        res.status(400).json({ error: (error as Error).message })
+        if (!(error instanceof PasswordError)) throw error
+        res.status(400).json({ error: error.message })
         return
       }
       if (!result) {

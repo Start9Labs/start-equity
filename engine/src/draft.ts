@@ -1,6 +1,7 @@
 import { isIsoDate } from './dates.ts'
-import { dec } from './decimal.ts'
+import { dec, isUnsignedDecimal } from './decimal.ts'
 import {
+  customIdTaken,
   nextCustomId,
   safeConversionTriggers,
   terminationWindows,
@@ -8,6 +9,7 @@ import {
 } from './issue.ts'
 import { issuanceKind, type SecurityKind } from './ledger.ts'
 import {
+  exercisePriceKey,
   isIssuance,
   isSar,
   type CompensationType,
@@ -98,7 +100,6 @@ export function isDraftValue(value: unknown): value is DraftValue {
   )
 }
 
-const decimal = /^\d+(\.\d+)?$/
 const whole = (value: string) =>
   /^\d+$/.test(value) && Number.isSafeInteger(Number(value))
 
@@ -108,13 +109,13 @@ export function draftInputProblem(v: DraftValue): string | undefined {
   if (!isIsoDate(v.date)) return 'Enter an issue date'
   if (!/^[A-Z]{3}$/.test(v.currency))
     return 'Enter a three-letter currency code'
-  if (v.kind !== 'convertible' && !decimal.test(v.quantity))
+  if (v.kind !== 'convertible' && !isUnsignedDecimal(v.quantity))
     return 'Enter a decimal quantity'
   const needsPrice =
     v.kind === 'stock' ||
     v.kind === 'convertible' ||
     (v.kind === 'equity_compensation' && v.compensation_type !== 'RSU')
-  if ((needsPrice || v.price) && !decimal.test(v.price))
+  if ((needsPrice || v.price) && !isUnsignedDecimal(v.price))
     return 'Enter a decimal price or investment amount'
   if ((v.kind === 'stock' || v.kind === 'warrant') && !v.stock_class_id)
     return 'Choose a stock class'
@@ -125,12 +126,14 @@ export function draftInputProblem(v: DraftValue): string | undefined {
   }
   if (v.kind === 'convertible') {
     if (!whole(v.seniority)) return 'Enter whole-number seniority'
-    if (v.cap && !decimal.test(v.cap)) return 'Enter a decimal valuation cap'
-    if (v.discount && !decimal.test(v.discount))
+    if (v.cap && !isUnsignedDecimal(v.cap))
+      return 'Enter a decimal valuation cap'
+    if (v.discount && !isUnsignedDecimal(v.discount))
       return 'Enter a decimal discount percentage'
   }
   if (v.kind === 'warrant') {
-    if (!decimal.test(v.purchase_price)) return 'Enter a decimal purchase price'
+    if (!isUnsignedDecimal(v.purchase_price))
+      return 'Enter a decimal purchase price'
     if (v.expiration_date && !isIsoDate(v.expiration_date))
       return 'Enter a valid expiration date'
   }
@@ -164,9 +167,7 @@ export function draftIssuance(
   if (problem !== undefined) throw new EngineError(problem)
   const custom_id =
     v.custom_id || suggestedCustomId(pkg, v.kind, v.stock_class_id)
-  if (
-    pkg.transactions.some(tx => 'custom_id' in tx && tx.custom_id === custom_id)
-  ) {
+  if (customIdTaken(pkg, custom_id)) {
     throw new EngineError(`${custom_id} is already in use`)
   }
   const money = (amount: string) => ({ amount, currency: v.currency })
@@ -204,10 +205,9 @@ export function draftIssuance(
         compensation_type: v.compensation_type,
         ...(v.stock_class_id && { stock_class_id: v.stock_class_id }),
         quantity: v.quantity,
-        ...(v.price &&
-          (isSar(v.compensation_type)
-            ? { base_price: money(v.price) }
-            : { exercise_price: money(v.price) })),
+        ...(v.price && {
+          [exercisePriceKey(v.compensation_type)]: money(v.price),
+        }),
         expiration_date: v.expiration_date,
         termination_exercise_windows: terminationWindows(Number(v.window_days)),
       }

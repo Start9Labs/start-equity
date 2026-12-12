@@ -8,6 +8,7 @@ import type {
   StockClass,
   StockPlanReturnToPool,
   Transaction,
+  VestingTerms,
   VestingTransaction,
 } from './ocf/index.ts'
 import { isIssuance, isVestingTransaction } from './ocf/index.ts'
@@ -867,6 +868,61 @@ export function returnToPool(pkg: Package, asOf: IsoDate): Package {
   return { ...pkg, transactions }
 }
 
+/** Throws if the ledger cannot be folded through the date or its latest transaction. */
+export function validateLedger(pkg: Package, asOf: IsoDate): void {
+  const end = ledgerEnd(pkg, asOf)
+  snapshot(pkg, asOf)
+  if (end !== asOf) snapshot(pkg, end)
+}
+
+function scheduleFor(sec: Security, terms: ReadonlyMap<string, VestingTerms>) {
+  if (sec.kind === 'convertible' || sec.status === 'retracted') return undefined
+  const { issuance } = sec
+  const termsId =
+    'vesting_terms_id' in issuance ? issuance.vesting_terms_id : undefined
+  const vestingTerms = termsId ? terms.get(termsId) : undefined
+  if (termsId && !vestingTerms) {
+    throw new EngineError(`${issuance.id}: no vesting terms ${termsId}`)
+  }
+  const scaleAfter = (date: IsoDate) =>
+    sec.splits
+      .filter(split => split.date > date)
+      .reduce((factor, split) => factor.mul(split.ratio), dec(1))
+  return vestingSchedule({
+    quantity: sec.quantity,
+    issuanceDate: sec.date,
+    terms: vestingTerms,
+    vestings:
+      'vestings' in issuance
+        ? issuance.vestings?.map(v => ({
+            ...v,
+            amount: numeric(dec(v.amount).mul(scaleAfter(sec.date))),
+          }))
+        : undefined,
+    transactions: sec.transactions
+      .filter((tx): tx is VestingTransaction => isVestingTransaction(tx))
+      .map(tx =>
+        tx.object_type === 'TX_VESTING_ACCELERATION'
+          ? {
+              ...tx,
+              quantity: numeric(dec(tx.quantity).mul(scaleAfter(tx.date))),
+            }
+          : tx,
+      ),
+  })
+}
+
+/** Checks the vesting visible for one security on the given date. */
+export function validateSecurityVesting(
+  pkg: Package,
+  securityId: string,
+  asOf: IsoDate,
+): void {
+  const { securities, terms } = replay(pkg, asOf)
+  const sec = securities.get(securityId)
+  if (sec) scheduleFor(sec, terms)
+}
+
 /** The cap table as of a date: a fold over every transaction dated on or before it. */
 export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
   const {
@@ -879,41 +935,11 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
   } = replay(pkg, asOf)
 
   for (const sec of securities.values()) {
-    if (sec.kind === 'convertible' || sec.status === 'retracted') continue
-    const { issuance } = sec
-    const termsId =
-      'vesting_terms_id' in issuance ? issuance.vesting_terms_id : undefined
-    if (termsId && !terms.has(termsId)) {
-      throw new EngineError(`${issuance.id}: no vesting terms ${termsId}`)
-    }
-    const scaleAfter = (date: IsoDate) =>
-      sec.splits
-        .filter(split => split.date > date)
-        .reduce((factor, split) => factor.mul(split.ratio), dec(1))
-    sec.schedule = vestingSchedule({
-      quantity: sec.quantity,
-      issuanceDate: sec.date,
-      terms: termsId ? terms.get(termsId) : undefined,
-      vestings:
-        'vestings' in issuance
-          ? issuance.vestings?.map(v => ({
-              ...v,
-              amount: numeric(dec(v.amount).mul(scaleAfter(sec.date))),
-            }))
-          : undefined,
-      transactions: sec.transactions
-        .filter((tx): tx is VestingTransaction => isVestingTransaction(tx))
-        .map(tx =>
-          tx.object_type === 'TX_VESTING_ACCELERATION'
-            ? {
-                ...tx,
-                quantity: numeric(dec(tx.quantity).mul(scaleAfter(tx.date))),
-              }
-            : tx,
-        ),
-    })
+    const schedule = scheduleFor(sec, terms)
+    if (!schedule) continue
+    sec.schedule = schedule
     const vestedRaw = vestedAsOf(
-      sec.schedule,
+      schedule,
       earliest(asOf, vestingStops.get(sec.id) ?? asOf),
     )
     const spent =

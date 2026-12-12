@@ -37,6 +37,18 @@ const steps: Record<string, (db: DatabaseSync) => void> = {
   },
 }
 
+export function transact<T>(db: DatabaseSync, operation: () => T): T {
+  db.exec('BEGIN')
+  try {
+    const result = operation()
+    db.exec('COMMIT')
+    return result
+  } catch (error) {
+    db.exec('ROLLBACK')
+    throw error
+  }
+}
+
 /** Opens the database in `dir` (`:memory:` for tests) and applies every migration it has not seen. */
 export function openDatabase(dir: string): DatabaseSync {
   if (dir !== ':memory:') mkdirSync(dir, { recursive: true })
@@ -64,18 +76,13 @@ export function openDatabase(dir: string): DatabaseSync {
     })),
   ].sort((a, b) => a.name.localeCompare(b.name))
   for (const { name, run } of all.slice(applied)) {
-    db.exec('BEGIN')
-    try {
+    transact(db, () => {
       run()
       if (db.prepare('PRAGMA foreign_key_check').get()) {
         throw new Error(`${name} broke a foreign key`)
       }
       db.exec(`PRAGMA user_version = ${Number(name.slice(0, 3))}`)
-      db.exec('COMMIT')
-    } catch (error) {
-      db.exec('ROLLBACK')
-      throw error
-    }
+    })
   }
   db.exec('PRAGMA foreign_keys = ON')
   return db
