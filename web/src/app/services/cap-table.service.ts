@@ -11,6 +11,7 @@ import { ActivatedRoute, Router } from '@angular/router'
 import {
   holdingView,
   isIsoDate,
+  modifyIssuance,
   securityView,
   snapshot,
   writeOcf,
@@ -26,6 +27,7 @@ import {
   type CapTable,
   type DraftEdit,
   type ImportState,
+  type Reason,
 } from './api.service'
 import { zipOcf } from './ocf-zip'
 import { SessionService } from './session.service'
@@ -152,6 +154,28 @@ export class CapTableService {
     const ledger = this.loadedLedger()
     const { seq } = await this.api.append(ledger.seq, transactions, note)
     this.observeAppend(ledger.package, seq, transactions)
+  }
+
+  /** Modifies an issued security in place; a 409 means someone else saved first. */
+  async modify(
+    id: string,
+    changes: Record<string, string>,
+    reason: Reason,
+    note: string,
+  ): Promise<void> {
+    const ledger = this.loadedLedger()
+    const { seq } = await this.api.modifySecurity(
+      id,
+      ledger.seq,
+      changes,
+      reason,
+      note,
+    )
+    if (seq > (this.packageSeq() ?? 0))
+      this.acceptPackage(
+        modifyIssuance(ledger.package, id, changes).package,
+        seq,
+      )
   }
 
   async issueDraft(edit: DraftEdit): Promise<SecurityIssuance> {

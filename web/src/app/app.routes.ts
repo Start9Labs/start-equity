@@ -74,6 +74,14 @@ export const routes: Routes = [
               },
               { path: 'users', loadComponent: () => import('./routes/users') },
               {
+                path: 'activity',
+                loadComponent: () => import('./routes/activity'),
+              },
+              {
+                path: 'securities/:id/modify',
+                loadComponent: () => import('./routes/securities/modify'),
+              },
+              {
                 path: 'drafts',
                 loadComponent: () => import('./routes/drafts'),
               },

@@ -8,6 +8,7 @@ import {
   isDraftValue,
   isIsoDate,
   isIssuance,
+  modifyIssuance,
   OCF_COLLECTIONS,
   snapshot,
   type DraftValue,
@@ -32,6 +33,7 @@ import {
   userForToken,
   type User,
 } from './auth.ts'
+import { auditLog, type Reason } from './audit.ts'
 import { draftStore, isDraftRevision } from './drafts.ts'
 import type { Mailer } from './mail.ts'
 import { packageProblem } from './ocf.ts'
@@ -49,6 +51,12 @@ const cookieToken = (req: Request) =>
     .map(c => c.trim())
     .find(c => c.startsWith(`${COOKIE}=`))
     ?.slice(COOKIE.length + 1)
+
+const REASON_LABELS: Record<Reason, string> = {
+  clerical: 'clerical error',
+  amendment: 'amendment',
+}
+const REASONS = new Set<unknown>(Object.keys(REASON_LABELS))
 
 const isPackage = (value: unknown): value is Package => {
   if (!value || typeof value !== 'object') return false
@@ -126,6 +134,7 @@ export function createApp(
 ) {
   const attempts = new Map<string, { count: number; reset: number }>()
   const drafts = draftStore(db)
+  const audit = auditLog(db)
 
   const latest = () => {
     const row = db
@@ -305,7 +314,35 @@ export function createApp(
       res.status(422).json({ error: problem })
       return
     }
-    res.json({ seq: saveVersion(next, note, (req as Authed).user.id, false) })
+    const { user } = req as Authed
+    const customIds = new Map(
+      next.transactions.flatMap(tx =>
+        isIssuance(tx) ? [[tx.security_id, tx.custom_id] as const] : [],
+      ),
+    )
+    res.json({
+      seq: transact(() => {
+        const seq = saveVersion(next, note, user.id, false)
+        for (const tx of transactions) {
+          const subject = 'security_id' in tx ? tx.security_id : undefined
+          audit.record(user, {
+            action: tx.object_type.endsWith('_ACCEPTANCE')
+              ? 'security.accepted'
+              : tx.object_type.endsWith('_RETRACTION')
+                ? 'security.retracted'
+                : 'ledger.appended',
+            subject,
+            label: subject && customIds.get(subject),
+            note:
+              'reason_text' in tx && typeof tx.reason_text === 'string'
+                ? tx.reason_text
+                : note,
+            packageSeq: seq,
+          })
+        }
+        return seq
+      }),
+    })
   }
 
   const setSession = (req: Request, res: Response, token: string) =>
@@ -442,11 +479,17 @@ export function createApp(
         res.status(422).json({ error: problem })
         return
       }
-      const seq = transact(() =>
-        revision === undefined || clearImport(revision)
-          ? saveVersion(pkg, note.trim(), (req as Authed).user.id, true)
-          : undefined,
-      )
+      const { user } = req as Authed
+      const seq = transact(() => {
+        if (revision !== undefined && !clearImport(revision)) return undefined
+        const seq = saveVersion(pkg, note.trim(), user.id, true)
+        audit.record(user, {
+          action: 'cap_table.replaced',
+          note: note.trim(),
+          packageSeq: seq,
+        })
+        return seq
+      })
       if (seq === undefined) {
         importConflict(res)
         return
@@ -508,6 +551,90 @@ export function createApp(
         `${security.customId} accepted by ${user.username}`,
       )
     })
+    .put('/_api/securities/:id', authenticate, admin, (req, res) => {
+      const { basedOn, changes, reason, note } = req.body ?? {}
+      if (
+        !changes ||
+        typeof changes !== 'object' ||
+        Object.values(changes).some(v => typeof v !== 'string') ||
+        !REASONS.has(reason) ||
+        typeof note !== 'string'
+      ) {
+        res.status(400).json({
+          error: 'Expected the changed fields, a reason and a note',
+        })
+        return
+      }
+      const row = versionForAppend(basedOn, res)
+      if (!row) return
+      const id = String(req.params['id'])
+      let modified: ReturnType<typeof modifyIssuance>
+      try {
+        modified = modifyIssuance(row.package, id, changes)
+      } catch (error) {
+        if (!(error instanceof EngineError)) throw error
+        res.status(422).json({ error: error.message })
+        return
+      }
+      const problem = packageProblem(modified.package, utcToday())
+      if (problem !== undefined) {
+        res.status(422).json({ error: problem })
+        return
+      }
+      const { user } = req as Authed
+      const label = modified.after.custom_id
+      const seq = transact(() => {
+        const seq = saveVersion(
+          modified.package,
+          `Modified ${label} (${REASON_LABELS[reason as Reason]})${note.trim() ? `: ${note.trim()}` : ''}`,
+          user.id,
+          false,
+        )
+        audit.record(user, {
+          action: 'security.modified',
+          subject: id,
+          label,
+          reason,
+          note: note.trim() || undefined,
+          changes: modified.changes,
+          before: modified.before,
+          after: modified.after,
+          packageSeq: seq,
+        })
+        return seq
+      })
+      res.json({ seq })
+    })
+    .get('/_api/securities/:id/changes', authenticate, (req, res) => {
+      const { user } = req as Authed
+      const id = String(req.params['id'])
+      if (user.role === 'holder') {
+        const row = latest()
+        const own =
+          row &&
+          inCurrentLineage(row, user.holderPackageSeq) &&
+          row.package.transactions.some(
+            tx =>
+              isIssuance(tx) &&
+              tx.security_id === id &&
+              tx.stakeholder_id === user.stakeholderId,
+          )
+        if (!own) {
+          res.status(404).json({ error: 'No such security of yours' })
+          return
+        }
+      }
+      res
+        .set('Cache-Control', 'no-store')
+        .json(
+          audit
+            .list({ subject: id })
+            .filter(entry => entry.action === 'security.modified'),
+        )
+    })
+    .get('/_api/activity', authenticate, admin, (_req, res) => {
+      res.set('Cache-Control', 'no-store').json(audit.list())
+    })
     .get('/_api/drafts', authenticate, admin, (_req, res) => {
       const row = latest()
       const today = utcToday()
@@ -561,7 +688,16 @@ export function createApp(
         res.status(400).json({ error: 'Expected a draft revision' })
         return
       }
-      if (!drafts.discard(String(req.params['id']), revision)) {
+      const id = String(req.params['id'])
+      const removed = transact(() => {
+        if (!drafts.discard(id, revision)) return false
+        audit.record((req as Authed).user, {
+          action: 'draft.deleted',
+          subject: id,
+        })
+        return true
+      })
+      if (!removed) {
         draftConflict(res)
         return
       }
@@ -592,12 +728,21 @@ export function createApp(
         }
         if (current && !drafts.discard(edit.id, current.revision))
           return undefined
-        return saveVersion(
+        const { user } = req as Authed
+        const seq = saveVersion(
           prepared.pkg,
           `Issued ${prepared.issuance.custom_id}`,
-          (req as Authed).user.id,
+          user.id,
           false,
         )
+        audit.record(user, {
+          action: 'security.issued',
+          subject: edit.id,
+          label: prepared.issuance.custom_id,
+          after: prepared.issuance,
+          packageSeq: seq,
+        })
+        return seq
       })
       if (seq === undefined) {
         draftConflict(res)
@@ -715,6 +860,12 @@ export function createApp(
           holder ? stakeholderId : null,
           version?.seq ?? null,
         )
+      audit.record((req as Authed).user, {
+        action: 'user.invited',
+        subject: `user:${Number(lastInsertRowid)}`,
+        label: username,
+        note: holder ? `${role} for ${stakeholderId}` : role,
+      })
       res.status(201).json({
         id: Number(lastInsertRowid),
         ...(await sendInvitation(req, {
@@ -740,6 +891,11 @@ export function createApp(
             .json({ error: 'No user is waiting on an invitation there' })
           return
         }
+        audit.record((req as Authed).user, {
+          action: 'user.reinvited',
+          subject: `user:${user.id}`,
+          label: user.username,
+        })
         res.json(await sendInvitation(req, user))
       },
     )
@@ -754,11 +910,26 @@ export function createApp(
         res.status(409).json({ error: 'You cannot change your own role' })
         return
       }
+      const target = db
+        .prepare(
+          "SELECT username, role FROM user WHERE id = ? AND role IN ('admin', 'viewer')",
+        )
+        .get(id) as { username: string; role: string } | undefined
       const { changes } = db
         .prepare(
           "UPDATE user SET role = ? WHERE id = ? AND role IN ('admin', 'viewer')",
         )
         .run(role, id)
+      if (target && changes && target.role !== role) {
+        audit.record((req as Authed).user, {
+          action: 'user.role_changed',
+          subject: `user:${id}`,
+          label: target.username,
+          changes: [
+            { key: 'role', label: 'Role', before: target.role, after: role },
+          ],
+        })
+      }
       if (!changes) {
         res.status(404).json({ error: 'No admin or viewer there' })
         return
@@ -772,10 +943,18 @@ export function createApp(
         res.status(409).json({ error: 'You cannot remove yourself' })
         return
       }
+      const target = db
+        .prepare('SELECT username FROM user WHERE id = ?')
+        .get(id) as { username: string } | undefined
       if (!db.prepare('DELETE FROM user WHERE id = ?').run(id).changes) {
         res.sendStatus(404)
         return
       }
+      audit.record((req as Authed).user, {
+        action: 'user.removed',
+        subject: `user:${id}`,
+        label: target?.username,
+      })
       res.json(users())
     })
     .get('/_api/invitations/:token', (req, res) => {
@@ -802,6 +981,11 @@ export function createApp(
         res.status(404).json({ error: 'This invitation has expired' })
         return
       }
+      audit.record(result.user, {
+        action: 'user.activated',
+        subject: `user:${result.user.id}`,
+        label: result.user.username,
+      })
       setSession(req, res, result.token)
       res.json(sessionUser(result.user))
     })
