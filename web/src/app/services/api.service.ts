@@ -1,5 +1,6 @@
 import { Service } from '@angular/core'
 import type {
+  FieldChange,
   DraftValue,
   HolderEquity,
   IsoDate,
@@ -54,6 +55,22 @@ export interface DraftEdit {
 export interface IssuedDraft {
   seq: number
   issuance: SecurityIssuance
+}
+
+export type Reason = 'clerical' | 'amendment'
+
+/** One recorded change: who made it, when, and to what. */
+export interface ChangeEntry {
+  id: number
+  at: string
+  username: string | null
+  action: string
+  subject: string | null
+  label: string | null
+  reason: Reason | null
+  note: string | null
+  changes: FieldChange[]
+  packageSeq: number | null
 }
 
 export interface Invitation {
@@ -130,6 +147,18 @@ export abstract class ApiService {
     transactions: Transaction[],
     note: string,
   ): Promise<{ seq: number }>
+  /** Modifies an issued security in place at version `basedOn`; refused when another save came first. */
+  abstract modifySecurity(
+    id: string,
+    basedOn: number,
+    changes: Record<string, string>,
+    reason: Reason,
+    note: string,
+  ): Promise<{ seq: number }>
+  /** The recorded modifications of one security, newest first. */
+  abstract securityChanges(id: string): Promise<ChangeEntry[]>
+  /** Every recorded change, newest first; admins only. */
+  abstract activity(): Promise<ChangeEntry[]>
   /** Records the signed-in holder's acceptance of one of their securities, dated today. */
   abstract acceptMine(securityId: string): Promise<{ seq: number }>
   abstract drafts(): Promise<Draft[]>
@@ -221,6 +250,32 @@ export class LiveApiService implements ApiService {
       transactions,
       note,
     })
+  }
+
+  modifySecurity(
+    id: string,
+    basedOn: number,
+    changes: Record<string, string>,
+    reason: Reason,
+    note: string,
+  ): Promise<{ seq: number }> {
+    return this.call('PUT', `/_api/securities/${encodeURIComponent(id)}`, {
+      basedOn,
+      changes,
+      reason,
+      note,
+    })
+  }
+
+  securityChanges(id: string): Promise<ChangeEntry[]> {
+    return this.call(
+      'GET',
+      `/_api/securities/${encodeURIComponent(id)}/changes`,
+    )
+  }
+
+  activity(): Promise<ChangeEntry[]> {
+    return this.call('GET', '/_api/activity')
   }
 
   acceptMine(securityId: string): Promise<{ seq: number }> {

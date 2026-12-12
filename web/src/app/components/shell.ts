@@ -330,7 +330,10 @@ export default class Shell {
       ? [{ name: 'Drafts', icon: '@tui.file-pen', link: 'drafts' }]
       : []),
     ...(this.session.user()?.role === 'admin'
-      ? [{ name: 'Users', icon: '@tui.user-cog', link: 'users' }]
+      ? [
+          { name: 'Users', icon: '@tui.user-cog', link: 'users' },
+          { name: 'Activity', icon: '@tui.history', link: 'activity' },
+        ]
       : []),
   ])
 

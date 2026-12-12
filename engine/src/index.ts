@@ -17,6 +17,14 @@ export {
 } from './dates.ts'
 export { emptyPackage, EngineError, type Package } from './package.ts'
 export {
+  issuanceFields,
+  modificationProblem,
+  modifyIssuance,
+  type FieldChange,
+  type FieldType,
+  type IssuanceField,
+} from './modify.ts'
+export {
   draftInputProblem,
   draftIssuance,
   emptyDraft,

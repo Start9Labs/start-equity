@@ -1,0 +1,73 @@
+import type { FieldChange } from '@start-equity/engine'
+import { COMPENSATION_TYPES, ISSUANCE_TYPES } from '../routes/drafts/labels'
+import { formatQuantity } from '../pipes/format'
+import type { ChangeEntry, Reason } from '../services/api.service'
+import type { CapTableService } from '../services/cap-table.service'
+
+export const REASONS: Record<Reason, string> = {
+  clerical: 'Clerical error',
+  amendment: 'Amendment',
+}
+
+const ACTIONS: Record<string, string> = {
+  'security.modified': 'Modified',
+  'security.issued': 'Issued',
+  'security.accepted': 'Accepted',
+  'security.retracted': 'Retracted',
+  'ledger.appended': 'Recorded a transaction on',
+  'cap_table.replaced': 'Replaced the cap table',
+  'draft.deleted': 'Deleted a draft',
+  'user.invited': 'Invited',
+  'user.reinvited': 'Sent a new invitation to',
+  'user.role_changed': 'Changed the role of',
+  'user.removed': 'Removed',
+  'user.activated': 'Set their password:',
+}
+
+export const actionLabel = (action: string) => ACTIONS[action] ?? action
+
+/** A changed value as people read it: names for references, grouped digits for numbers. */
+export function changeValue(
+  { key }: Pick<FieldChange, 'key'>,
+  value: string,
+  capTable: CapTableService,
+): string {
+  if (!value) return '—'
+  switch (key) {
+    case 'stakeholder_id':
+      return capTable.stakeholders().get(value)?.name.legal_name ?? value
+    case 'stock_class_id':
+      return capTable.classNames().get(value) ?? value
+    case 'stock_plan_id':
+      return capTable.planNames().get(value) ?? value
+    case 'vesting_terms_id':
+      return (
+        capTable.package()?.vestingTerms.find(t => t.id === value)?.name ??
+        value
+      )
+    case 'issuance_type':
+      return ISSUANCE_TYPES[value as keyof typeof ISSUANCE_TYPES] ?? value
+    case 'compensation_type':
+      return (
+        COMPENSATION_TYPES[value as keyof typeof COMPENSATION_TYPES] ?? value
+      )
+    case 'quantity':
+    case 'share_price':
+    case 'exercise_price':
+    case 'investment_amount':
+    case 'purchase_price':
+    case 'cap':
+      return formatQuantity(value)
+    case 'discount':
+      return `${value}%`
+    default:
+      return value
+  }
+}
+
+/** Each field change of an entry, as "Label: before → after". */
+export const changeLines = (entry: ChangeEntry, capTable: CapTableService) =>
+  entry.changes.map(
+    change =>
+      `${change.label}: ${changeValue(change, change.before, capTable)} → ${changeValue(change, change.after, capTable)}`,
+  )
