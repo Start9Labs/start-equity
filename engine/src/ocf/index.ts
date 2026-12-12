@@ -182,6 +182,10 @@ export const isIssuance = (tx: Transaction): tx is SecurityIssuance =>
   tx.object_type === 'TX_CONVERTIBLE_ISSUANCE' ||
   tx.object_type === 'TX_WARRANT_ISSUANCE'
 
+/** Whether an award type uses an OCF base price. */
+export const isSar = (type: unknown): type is 'CSAR' | 'SSAR' =>
+  type === 'CSAR' || type === 'SSAR'
+
 export const isVestingTransaction = (
   tx: Transaction,
 ): tx is VestingTransaction =>

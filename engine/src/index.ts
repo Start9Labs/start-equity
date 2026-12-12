@@ -17,6 +17,25 @@ export {
 } from './dates.ts'
 export { emptyPackage, EngineError, type Package } from './package.ts'
 export {
+  draftInputProblem,
+  draftIssuance,
+  emptyDraft,
+  isDraftKind,
+  isDraftValue,
+  suggestedCustomId,
+  type DraftValue,
+} from './draft.ts'
+export {
+  acceptAtIssuance,
+  acceptance,
+  nextCustomId,
+  retraction,
+  safeConversionTriggers,
+  terminationWindows,
+  unaccepted,
+  warrantExerciseTriggers,
+} from './issue.ts'
+export {
   holderEquity,
   holdingView,
   securityView,
@@ -30,6 +49,7 @@ export {
   type VestingInput,
 } from './vesting.ts'
 export {
+  issuanceKind,
   ledgerEnd,
   returnToPool,
   snapshot,

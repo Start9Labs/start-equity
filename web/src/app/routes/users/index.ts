@@ -46,13 +46,12 @@ const ROLES = { admin: 'Admin', viewer: 'Viewer', holder: 'Holder' }
         </thead>
         <tbody>
           @for (user of users.users(); track user.id) {
-            @let current = capTable.packageSeq() === user.holderPackageSeq;
-            @let previous = user.holderPackageSeq !== null && !current;
+            @let previous = !user.current;
             <tr>
               <td tuiTd>{{ user.username }}</td>
               <td tuiTd data-label="Role">{{ roles[user.role] }}</td>
               <td tuiTd data-label="Stakeholder">
-                @if (user.stakeholderId !== null && current) {
+                @if (user.stakeholderId !== null && user.current) {
                   <a
                     tuiLink
                     [routerLink]="['/stakeholders', user.stakeholderId]"

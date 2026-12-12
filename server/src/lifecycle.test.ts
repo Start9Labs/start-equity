@@ -1,0 +1,381 @@
+import assert from 'node:assert/strict'
+import type { AddressInfo } from 'node:net'
+import { after, before, describe, test } from 'node:test'
+import {
+  acceptance,
+  addDays,
+  emptyDraft,
+  retraction,
+  type DraftValue,
+  type HolderEquity,
+} from '@start-equity/engine'
+import { referenceCompany } from '@start-equity/engine/fixture/reference-company'
+import { createApp } from './app.ts'
+import { setUser } from './auth.ts'
+import { openDatabase } from './db.ts'
+
+const db = openDatabase(':memory:')
+setUser(db, 'admin', 'correct horse battery', 'admin')
+const server = createApp(db).listen(0)
+let base = ''
+
+before(() => {
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/_api`
+})
+after(() => {
+  server.close()
+})
+
+const call = (
+  method: string,
+  path: string,
+  body?: unknown,
+  headers: Record<string, string> = {},
+) =>
+  fetch(`${base}${path}`, {
+    method,
+    headers: { 'content-type': 'application/json', ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+
+const signIn = async (username: string, password = 'correct horse battery') => {
+  const res = await call('POST', '/session', { username, password })
+  assert.equal(res.status, 200)
+  return { cookie: res.headers.get('set-cookie')!.split(';')[0]! }
+}
+
+const latestSeq = async (auth: { cookie: string }) =>
+  (await (await call('GET', '/package', undefined, auth)).json()).seq as number
+
+const fields: DraftValue = {
+  ...emptyDraft('stock', 'USD'),
+  date: '2025-07-01',
+  stakeholder_id: 'sh-dev',
+  stock_class_id: 'cls-common',
+  quantity: '1000',
+  price: '0.35',
+}
+
+type SavedDraft = {
+  id: string
+  fields: DraftValue
+  revision: number
+  current: boolean
+  problem: string | null
+  updatedBy: string
+}
+
+const listDrafts = async (auth: { cookie: string }): Promise<SavedDraft[]> =>
+  (await call('GET', '/drafts', undefined, auth)).json()
+
+describe('security lifecycle', () => {
+  test('incomplete drafts reopen unchanged and only the observed revision is issued', async () => {
+    const admin = await signIn('admin')
+    assert.equal(
+      (
+        await call(
+          'PUT',
+          '/package',
+          { package: referenceCompany, note: 'Imported' },
+          admin,
+        )
+      ).status,
+      200,
+    )
+    const basedOn = await latestSeq(admin)
+    const unfinished = { ...fields, quantity: '' }
+    const save = (fields: DraftValue, revision: number | null) =>
+      call('PUT', '/drafts/new', { basedOn, fields, revision }, admin)
+    const issue = (fields: DraftValue, revision: number) =>
+      call('POST', '/drafts/new/issue', { basedOn, fields, revision }, admin)
+
+    assert.equal((await save(unfinished, null)).status, 204)
+    const [incomplete] = await listDrafts(admin)
+    assert.deepEqual(incomplete.fields, unfinished)
+    assert.match(incomplete.problem ?? '', /quantity/)
+    assert.equal(incomplete.updatedBy, 'admin')
+    assert.equal((await issue(unfinished, incomplete.revision)).status, 422)
+
+    const invalidPrice = { ...fields, price: '0.12345678901' }
+    assert.equal((await save(invalidPrice, incomplete.revision)).status, 204)
+    const [invalid] = await listDrafts(admin)
+    assert.match(invalid.problem ?? '', /Not valid OCF/)
+    assert.equal((await issue(invalidPrice, invalid.revision)).status, 422)
+
+    assert.equal((await save(fields, invalid.revision)).status, 204)
+    const [ready] = await listDrafts(admin)
+    assert.equal(ready.problem, null)
+    assert.equal((await issue(fields, incomplete.revision)).status, 409)
+    assert.equal((await save(unfinished, incomplete.revision)).status, 409)
+    assert.equal(
+      (
+        await call(
+          'DELETE',
+          '/drafts/new',
+          { revision: incomplete.revision },
+          admin,
+        )
+      ).status,
+      409,
+    )
+    assert.deepEqual((await listDrafts(admin))[0].fields, fields)
+    assert.equal(await latestSeq(admin), basedOn)
+
+    const issued = await issue(fields, ready.revision)
+    assert.equal(issued.status, 200)
+    const { seq, issuance } = await issued.json()
+    assert.equal(seq, basedOn + 1)
+    assert.equal(issuance.custom_id, 'CS-8')
+    assert.deepEqual(await listDrafts(admin), [])
+    assert.equal((await save(unfinished, ready.revision)).status, 409)
+
+    assert.equal(
+      (
+        await call(
+          'POST',
+          '/transactions',
+          {
+            basedOn,
+            transactions: [
+              acceptance({ id: 'new', kind: 'stock' }, 'a', '2025-07-02'),
+            ],
+            note: 'late',
+          },
+          admin,
+        )
+      ).status,
+      409,
+    )
+  })
+
+  test('an append the engine cannot fold is refused, and nothing is saved', async () => {
+    const admin = await signIn('admin')
+    const basedOn = await latestSeq(admin)
+    const accepted = acceptance(
+      { id: 'new', kind: 'stock' },
+      'acc',
+      '2025-07-02',
+    )
+    assert.equal(
+      (
+        await call(
+          'POST',
+          '/transactions',
+          { basedOn, transactions: [accepted], note: 'Accepted on paper' },
+          admin,
+        )
+      ).status,
+      200,
+    )
+    const res = await call(
+      'POST',
+      '/transactions',
+      {
+        basedOn: basedOn + 1,
+        transactions: [
+          retraction(
+            { id: 'new', kind: 'stock' },
+            'ret',
+            '2025-07-03',
+            'Wrong holder',
+          ),
+        ],
+        note: 'Retract',
+      },
+      admin,
+    )
+    assert.equal(res.status, 422)
+    assert.match((await res.json()).error, /can only be cancelled/)
+    assert.equal(await latestSeq(admin), basedOn + 1)
+  })
+
+  test('a holder accepts their own securities as of today, and appends keep their access', async () => {
+    const admin = await signIn('admin')
+    const created = await (
+      await call(
+        'POST',
+        '/users',
+        {
+          email: 'eve@example.com',
+          role: 'holder',
+          stakeholderId: 'sh-eve',
+          packageSeq: await latestSeq(admin),
+        },
+        admin,
+      )
+    ).json()
+    await call(
+      'POST',
+      `/invitations/${created.inviteUrl.split('/invite/')[1]}`,
+      {
+        password: 'a long holder password',
+      },
+    )
+    const eve = await signIn('eve@example.com', 'a long holder password')
+    const today = new Date().toISOString().slice(0, 10)
+    assert.equal(
+      (
+        await call(
+          'POST',
+          '/transactions',
+          {
+            basedOn: await latestSeq(admin),
+            note: 'Scheduled cancellation',
+            transactions: [
+              {
+                id: 'cancel-tomorrow',
+                object_type: 'TX_STOCK_CANCELLATION',
+                date: addDays(today, 2),
+                security_id: 'sec-cs-7',
+                quantity: '34000',
+                reason_text: 'Scheduled cancellation',
+              },
+            ],
+          },
+          admin,
+        )
+      ).status,
+      200,
+    )
+    const view = async () =>
+      (await (
+        await call('GET', '/my-equity?asOf=2026-01-01', undefined, eve)
+      ).json()) as HolderEquity | null
+
+    assert.equal(
+      (await view())?.securities.find(s => s.id === 'sec-cs-7')?.accepted,
+      null,
+    )
+    assert.equal(
+      (
+        await call(
+          'POST',
+          '/my-equity/acceptances',
+          { securityId: 'sec-cs-1' },
+          eve,
+        )
+      ).status,
+      404,
+    )
+    assert.equal(
+      (
+        await call(
+          'POST',
+          '/my-equity/acceptances',
+          { securityId: 'sec-opt-2' },
+          eve,
+        )
+      ).status,
+      404,
+    )
+    assert.equal(
+      (
+        await call(
+          'POST',
+          '/my-equity/acceptances',
+          { securityId: 'sec-cs-7' },
+          eve,
+        )
+      ).status,
+      200,
+    )
+    assert.equal(
+      (
+        await call(
+          'POST',
+          '/my-equity/acceptances',
+          { securityId: 'sec-cs-7' },
+          eve,
+        )
+      ).status,
+      409,
+    )
+    const after = (await (
+      await call('GET', `/my-equity?asOf=${today}`, undefined, eve)
+    ).json()) as HolderEquity
+    assert.equal(
+      after.securities.find(s => s.id === 'sec-cs-7')?.accepted,
+      today,
+    )
+
+    const users = async () =>
+      (await (await call('GET', '/users', undefined, admin)).json()) as {
+        username: string
+        current: boolean
+      }[]
+    assert.equal(
+      (await users()).find(u => u.username === 'eve@example.com')?.current,
+      true,
+    )
+    const oldVersion = await latestSeq(admin)
+    assert.equal(
+      (
+        await call(
+          'PUT',
+          '/drafts/old',
+          {
+            fields,
+            revision: null,
+            basedOn: oldVersion,
+          },
+          admin,
+        )
+      ).status,
+      204,
+    )
+
+    assert.equal(
+      (
+        await call(
+          'PUT',
+          '/package',
+          { package: referenceCompany, note: 'Imported again' },
+          admin,
+        )
+      ).status,
+      200,
+    )
+    assert.equal(await view(), null)
+    assert.equal(
+      (
+        await call(
+          'POST',
+          '/my-equity/acceptances',
+          { securityId: 'sec-cs-7' },
+          eve,
+        )
+      ).status,
+      403,
+    )
+    assert.equal(
+      (await users()).find(u => u.username === 'eve@example.com')?.current,
+      false,
+    )
+    const [old] = await listDrafts(admin)
+    assert.equal(old.current, false)
+    assert.match(old.problem ?? '', /previous cap table/)
+    const basedOn = await latestSeq(admin)
+    assert.equal(
+      (
+        await call(
+          'POST',
+          '/drafts/old/issue',
+          {
+            fields,
+            revision: old.revision,
+            basedOn,
+          },
+          admin,
+        )
+      ).status,
+      409,
+    )
+    assert.equal(await latestSeq(admin), basedOn)
+    assert.equal(
+      (await call('DELETE', '/drafts/old', { revision: old.revision }, admin))
+        .status,
+      204,
+    )
+    assert.deepEqual(await listDrafts(admin), [])
+  })
+})

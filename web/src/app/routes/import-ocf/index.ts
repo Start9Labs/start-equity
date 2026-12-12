@@ -1,8 +1,26 @@
-import { Component, inject, signal } from '@angular/core'
+import {
+  Component,
+  computed,
+  inject,
+  linkedSignal,
+  signal,
+} from '@angular/core'
 import { FormsModule } from '@angular/forms'
 import { Router } from '@angular/router'
-import { readOcf, snapshot } from '@start-equity/engine'
-import { TuiButton, TuiIcon, TuiNotification, TuiTitle } from '@taiga-ui/core'
+import {
+  acceptAtIssuance,
+  readOcf,
+  snapshot,
+  unaccepted,
+} from '@start-equity/engine'
+import {
+  TuiButton,
+  TuiCheckbox,
+  TuiIcon,
+  TuiLabel,
+  TuiNotification,
+  TuiTitle,
+} from '@taiga-ui/core'
 import { TuiButtonLoading, TuiFiles } from '@taiga-ui/kit'
 import { TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
 import { QuantityPipe } from '../../pipes/format'
@@ -71,6 +89,14 @@ const message = (error: unknown) =>
             earlier version.
           </div>
         }
+        @if (unaccepted()) {
+          <label tuiLabel>
+            <input type="checkbox" tuiCheckbox [(ngModel)]="acceptAll" />
+            Record the {{ unaccepted() }} securities with no acceptance as
+            accepted on their issue dates. Leave this off for any that are still
+            waiting for their holder.
+          </label>
+        }
       }
       <footer>
         <button
@@ -98,9 +124,11 @@ const message = (error: unknown) =>
     TuiButton,
     TuiButtonLoading,
     TuiCardLarge,
+    TuiCheckbox,
     TuiFiles,
     TuiHeader,
     TuiIcon,
+    TuiLabel,
     TuiNotification,
     TuiTitle,
   ],
@@ -120,6 +148,14 @@ export default class ImportOcf {
       })
     | null
   >(null)
+  protected readonly unaccepted = computed(() => {
+    const pkg = this.opened()?.package
+    return pkg ? unaccepted(pkg).length : 0
+  })
+  protected readonly acceptAll = linkedSignal({
+    source: this.opened,
+    computation: () => false,
+  })
 
   protected async pick(file: File | null): Promise<void> {
     this.file.set(file)
@@ -148,12 +184,15 @@ export default class ImportOcf {
     if (!opened || this.saving()) return
     this.error.set('')
     this.saving.set(true)
+    const pkg = this.acceptAll()
+      ? acceptAtIssuance(opened.package)
+      : opened.package
     try {
       const state = await this.api.savePackage(
-        opened.package,
+        pkg,
         `Imported from an OCF package as of ${opened.asOf}`,
       )
-      this.capTable.acceptPackage(opened.package, state.seq)
+      this.capTable.acceptPackage(pkg, state.seq)
       this.capTable.observeImport(state)
       await this.router.navigate(['/cap-table'], {
         queryParams: { asOf: opened.asOf },

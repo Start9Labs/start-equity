@@ -4,11 +4,21 @@ import { RouterLink } from '@angular/router'
 import {
   dec,
   type SecurityTransaction,
+  isSar,
   type SecurityView,
 } from '@start-equity/engine'
 import { TuiTable } from '@taiga-ui/addon-table'
-import { TuiLink, TuiLoader, TuiTitle, TuiIcon } from '@taiga-ui/core'
-import { TuiBadge } from '@taiga-ui/kit'
+import {
+  TuiButton,
+  TuiDialogService,
+  TuiIcon,
+  TuiLink,
+  TuiLoader,
+  TuiNotificationService,
+  TuiTitle,
+} from '@taiga-ui/core'
+import { TUI_CONFIRM, TuiBadge } from '@taiga-ui/kit'
+import { filter } from 'rxjs'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
 import { Tiles, type Tile } from '../../components/tiles'
 import { formatMoney, formatQuantity, QuantityPipe } from '../../pipes/format'
@@ -18,6 +28,8 @@ import {
   TransactionTypePipe,
 } from '../../pipes/labels'
 import { CapTableService } from '../../services/cap-table.service'
+import { SessionService } from '../../services/session.service'
+import { LIFECYCLE } from './lifecycle'
 
 @Component({
   template: `
@@ -35,9 +47,54 @@ import { CapTableService } from '../../services/cap-table.service'
             <a tuiLink [routerLink]="['/stakeholders', security.stakeholderId]">
               {{ holder() }}
             </a>
-            · issued {{ security.date }}
+            · issued {{ security.date }} ·
+            {{
+              security.accepted
+                ? 'accepted ' + security.accepted
+                : 'not accepted'
+            }}
           </span>
         </hgroup>
+        @if (security.status === 'outstanding' && !security.accepted) {
+          <aside tuiAccessories>
+            @switch (session.user()?.role) {
+              @case ('admin') {
+                <button
+                  tuiButton
+                  appearance="secondary"
+                  size="s"
+                  (click)="open(security, 'accept')"
+                >
+                  Record acceptance
+                </button>
+                <button
+                  tuiButton
+                  appearance="secondary-destructive"
+                  size="s"
+                  (click)="open(security, 'retract')"
+                >
+                  Retract
+                </button>
+              }
+              @case ('holder') {
+                @if (service.asOf() === today) {
+                  <button tuiButton size="s" (click)="accept(security)">
+                    Accept
+                  </button>
+                } @else {
+                  <a
+                    tuiButton
+                    size="s"
+                    [routerLink]="[]"
+                    [queryParams]="{ asOf: today }"
+                  >
+                    View today
+                  </a>
+                }
+              }
+            }
+          </aside>
+        }
       </header>
       <section [appTiles]="tiles()"></section>
 
@@ -146,6 +203,7 @@ import { CapTableService } from '../../services/cap-table.service'
     }
   `,
   imports: [
+    TuiButton,
     TuiIcon,
     KindPipe,
     QuantityPipe,
@@ -165,7 +223,12 @@ import { CapTableService } from '../../services/cap-table.service'
   ],
 })
 export default class SecurityDetail {
+  private readonly dialogs = inject(TuiDialogService)
+  private readonly notifications = inject(TuiNotificationService)
+
   protected readonly service = inject(CapTableService)
+  protected readonly session = inject(SessionService)
+  protected readonly today = new Date().toISOString().slice(0, 10)
 
   public readonly id = input.required<string>()
 
@@ -214,7 +277,11 @@ export default class SecurityDetail {
         ? [
             {
               label:
-                security.kind === 'stock' ? 'Share price' : 'Exercise price',
+                security.kind === 'stock'
+                  ? 'Share price'
+                  : isSar(security.instrumentType)
+                    ? 'Base price'
+                    : 'Exercise price',
               value: formatMoney(price),
             },
           ]
@@ -269,6 +336,34 @@ export default class SecurityDetail {
       return { ...tranche, cumulative }
     })
   })
+
+  protected open(security: SecurityView, action: 'accept' | 'retract') {
+    this.dialogs.open(LIFECYCLE, { data: { security, action } }).subscribe()
+  }
+
+  protected accept(security: SecurityView) {
+    this.dialogs
+      .open<boolean>(TUI_CONFIRM, {
+        label: 'Accept this security?',
+        size: 's',
+        data: {
+          content:
+            'You confirm you hold it as shown here. Acceptance is recorded with today’s date and can’t be undone.',
+          yes: 'Accept',
+          no: 'Not now',
+        },
+      })
+      .pipe(filter(Boolean))
+      .subscribe(() =>
+        this.service
+          .acceptMine(security.id)
+          .catch((error: Error) =>
+            this.notifications
+              .open(error.message, { appearance: 'negative', label: 'Failed' })
+              .subscribe(),
+          ),
+      )
+  }
 }
 
 function formatAmount(

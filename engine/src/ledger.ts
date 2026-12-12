@@ -49,6 +49,8 @@ export interface Security {
   exercised: Decimal
   /** Plan shares cancelled or repurchased from this security, pending an explicit pool return. */
   returnable: Decimal
+  /** When the holder accepted it, as recorded by an OCF acceptance. */
+  accepted?: IsoDate
   /** Splits applied since issuance; amounts recorded before one are scaled by it. */
   splits: { date: IsoDate; ratio: Decimal }[]
   /** The whole schedule; `vested` is what counts as of the snapshot date. */
@@ -158,7 +160,8 @@ const authorizedOf = (
     ? value
     : nonNegative(dec(value), context)
 
-const kindOf = (tx: SecurityIssuance): SecurityKind => {
+/** The kind of security an issuance creates. */
+export const issuanceKind = (tx: SecurityIssuance): SecurityKind => {
   switch (tx.object_type) {
     case 'TX_STOCK_ISSUANCE':
       return 'stock'
@@ -472,14 +475,14 @@ function replay(pkg: Package, asOf: IsoDate) {
     if (!stakeholders.has(tx.stakeholder_id)) {
       throw new EngineError(`${tx.id}: no stakeholder ${tx.stakeholder_id}`)
     }
-    const kind = kindOf(tx)
+    const kind = issuanceKind(tx)
     const stockClassId =
-      'stock_class_id' in tx && tx.stock_class_id
+      tx.object_type === 'TX_STOCK_ISSUANCE'
         ? tx.stock_class_id
-        : undefined
+        : ('stock_class_id' in tx && tx.stock_class_id) || undefined
     const stockPlanId =
       'stock_plan_id' in tx && tx.stock_plan_id ? tx.stock_plan_id : undefined
-    if (stockClassId) stockClass(stockClassId, tx.id)
+    if (stockClassId !== undefined) stockClass(stockClassId, tx.id)
     if (stockPlanId) stockPlan(stockPlanId, tx.id)
     const quantity = issuedQuantity(tx)
     securities.set(tx.security_id, {
@@ -549,12 +552,21 @@ function replay(pkg: Package, asOf: IsoDate) {
       case 'TX_VESTING_START':
       case 'TX_VESTING_EVENT':
       case 'TX_VESTING_ACCELERATION':
+        return
       case 'TX_STOCK_ACCEPTANCE':
       case 'TX_EQUITY_COMPENSATION_ACCEPTANCE':
       case 'TX_PLAN_SECURITY_ACCEPTANCE':
       case 'TX_CONVERTIBLE_ACCEPTANCE':
-      case 'TX_WARRANT_ACCEPTANCE':
+      case 'TX_WARRANT_ACCEPTANCE': {
+        const sec = security(tx)
+        if (sec.accepted) {
+          throw new EngineError(
+            `${tx.id}: ${sec.id} was already accepted on ${sec.accepted}`,
+          )
+        }
+        sec.accepted = tx.date
         return
+      }
       case 'TX_STOCK_TRANSFER':
       case 'TX_EQUITY_COMPENSATION_TRANSFER':
       case 'TX_PLAN_SECURITY_TRANSFER':
@@ -689,6 +701,11 @@ function replay(pkg: Package, asOf: IsoDate) {
       case 'TX_CONVERTIBLE_RETRACTION':
       case 'TX_WARRANT_RETRACTION': {
         const sec = security(tx)
+        if (sec.accepted) {
+          throw new EngineError(
+            `${tx.id}: ${sec.id} was accepted on ${sec.accepted}, so it can only be cancelled`,
+          )
+        }
         sec.outstanding = ZERO
         sec.status = 'retracted'
         return

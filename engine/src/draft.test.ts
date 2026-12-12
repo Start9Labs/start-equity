@@ -1,0 +1,141 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import {
+  draftInputProblem,
+  draftIssuance,
+  emptyDraft,
+  isDraftValue,
+  type DraftValue,
+} from './draft.ts'
+import { referenceCompany } from './fixture/reference-company.ts'
+import { securityView } from './holder.ts'
+import { snapshot } from './ledger.ts'
+import { assertValidOcf } from './ocf/validate.testing.ts'
+import { EngineError } from './package.ts'
+
+const drafts: DraftValue[] = [
+  {
+    ...emptyDraft('stock', 'USD'),
+    stakeholder_id: 'sh-dev',
+    custom_id: 'CS-8',
+    date: '2026-01-15',
+    stock_class_id: 'cls-common',
+    stock_plan_id: 'plan-2023',
+    vesting_terms_id: 'vt-4y-1y',
+    issuance_type: 'RSA',
+    quantity: '10000',
+    price: '0.35',
+  },
+  {
+    ...emptyDraft('equity_compensation', 'USD'),
+    stakeholder_id: 'sh-dev',
+    custom_id: 'OPT-4',
+    date: '2026-01-15',
+    stock_plan_id: 'plan-2023',
+    compensation_type: 'OPTION_ISO',
+    quantity: '20000',
+    price: '0.35',
+    expiration_date: '2036-01-15',
+    window_days: '90',
+  },
+  {
+    ...emptyDraft('convertible', 'USD'),
+    stakeholder_id: 'sh-ira',
+    custom_id: 'SAFE-3',
+    date: '2026-01-15',
+    price: '100000',
+    cap: '20000000',
+    discount: '20',
+    mfn: true,
+  },
+  {
+    ...emptyDraft('warrant', 'USD'),
+    stakeholder_id: 'sh-halo',
+    custom_id: 'W-1',
+    date: '2026-01-15',
+    quantity: '5000',
+    price: '1.00',
+    stock_class_id: 'cls-common',
+    expiration_date: '2031-01-15',
+  },
+]
+
+test('each kind of draft becomes an OCF issuance the ledger takes', () => {
+  const pkg = {
+    ...referenceCompany,
+    transactions: [
+      ...referenceCompany.transactions,
+      ...drafts.map((d, i) => draftIssuance(referenceCompany, `new-${i}`, d)),
+    ],
+  }
+  assertValidOcf(pkg)
+  const s = snapshot(pkg, '2026-02-01')
+  assert.equal(s.securities.get('new-0')?.stockPlanId, 'plan-2023')
+  assert.equal(s.securities.get('new-1')?.outstanding.toFixed(), '20000')
+  assert.equal(s.securities.get('new-3')?.outstanding.toFixed(), '5000')
+  assert.equal(
+    s.holdings.get('sh-ira')?.convertibles.get('USD')?.toFixed(),
+    '100000',
+  )
+})
+
+test('incomplete input is a valid draft but cannot become an issuance', () => {
+  const unfinished = { ...drafts[2]!, discount: 'twenty' }
+  assert.ok(isDraftValue(unfinished))
+  assert.match(draftInputProblem(unfinished)!, /discount/)
+  assert.throws(
+    () => draftIssuance(referenceCompany, 'safe', unfinished),
+    EngineError,
+  )
+  assert.equal(isDraftValue({ ...unfinished, kind: 'unknown' }), false)
+})
+
+test('a blank custom ID is assigned at issuance; an explicit duplicate is refused', () => {
+  const stock = drafts[0]!
+  assert.equal(
+    draftIssuance(referenceCompany, 'new-stock', { ...stock, custom_id: '' })
+      .custom_id,
+    'CS-8',
+  )
+  assert.throws(
+    () =>
+      draftIssuance(referenceCompany, 'new-stock', {
+        ...stock,
+        custom_id: 'CS-1',
+      }),
+    /CS-1 is already in use/,
+  )
+})
+
+test('a SAR stores and displays its base price as valid OCF', () => {
+  for (const compensation_type of ['CSAR', 'SSAR'] as const) {
+    const issuance = draftIssuance(referenceCompany, 'sar', {
+      ...drafts[1]!,
+      compensation_type,
+    })
+    const pkg = {
+      ...referenceCompany,
+      transactions: [...referenceCompany.transactions, issuance],
+    }
+    assertValidOcf(pkg)
+    assert.ok('base_price' in issuance)
+    assert.equal('exercise_price' in issuance, false)
+    const { securities } = snapshot(pkg, '2026-02-01')
+    assert.deepEqual(securityView(securities.get('sar')!, securities).price, {
+      amount: '0.35',
+      currency: 'USD',
+    })
+  }
+})
+
+test('a SAFE discount is written as a fraction', () => {
+  const safe = draftIssuance(referenceCompany, 'new-safe', drafts[2]!)
+  assert.equal(
+    safe.object_type === 'TX_CONVERTIBLE_ISSUANCE' &&
+      safe.conversion_triggers[0]?.conversion_right.conversion_mechanism
+        .type === 'SAFE_CONVERSION' &&
+      safe.conversion_triggers[0].conversion_right.conversion_mechanism
+        .conversion_discount,
+    '0.2',
+  )
+})

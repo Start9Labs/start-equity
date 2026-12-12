@@ -20,7 +20,11 @@ import {
   type FormRecord,
 } from '@angular/forms'
 import { Router } from '@angular/router'
-import type { StockPlanCancellationBehaviorType } from '@start-equity/engine'
+import {
+  acceptAtIssuance,
+  unaccepted,
+  type StockPlanCancellationBehaviorType,
+} from '@start-equity/engine'
 import {
   CellError,
   importPulley,
@@ -35,10 +39,12 @@ import { TuiTable } from '@taiga-ui/addon-table'
 import { TuiDay, tuiMarkControlAsTouchedAndValidate } from '@taiga-ui/cdk'
 import {
   TuiButton,
+  TuiCheckbox,
   TuiDialogService,
   TuiError,
   TuiIcon,
   TuiInput,
+  TuiLabel,
   TuiLoader,
   TuiNotification,
   TuiTextfield,
@@ -592,6 +598,18 @@ type StepState = 'normal' | 'pass' | 'error'
                 Answer the earlier steps first: {{ unanswered() }}.
               </div>
             }
+            @if (unaccepted()) {
+              <label tuiLabel>
+                <input
+                  type="checkbox"
+                  tuiCheckbox
+                  [formControl]="form.controls.acceptAtIssuance"
+                />
+                Record all {{ unaccepted() }} securities as accepted on their
+                issue dates. Pulley's export doesn't say which ones were
+                accepted; a holder can't accept with a past date later.
+              </label>
+            }
             <footer>
               <button tuiButton appearance="flat" type="button" (click)="go(4)">
                 Back
@@ -645,6 +663,8 @@ type StepState = 'normal' | 'pass' | 'error'
     ReactiveFormsModule,
     TuiButton,
     TuiButtonLoading,
+    TuiCheckbox,
+    TuiLabel,
     TuiCardLarge,
     TuiChevron,
     TuiDataListWrapper,
@@ -696,6 +716,7 @@ export default class Import {
       '1',
       [Validators.required, Validators.pattern(WHOLE)],
     ],
+    acceptAtIssuance: [true],
     stockClasses: this.fb.record<
       FormGroup<{
         seniority: FormControl<string>
@@ -838,6 +859,10 @@ export default class Import {
   protected readonly importable = computed(() =>
     this.failing().length ? undefined : this.result()?.value,
   )
+  protected readonly unaccepted = computed(() => {
+    const pkg = this.importable()?.package
+    return pkg ? unaccepted(pkg).length : 0
+  })
 
   protected readonly states = computed((): StepState[] => {
     const result = this.result()
@@ -962,7 +987,9 @@ export default class Import {
     this.saving.set(true)
     try {
       const finished = await this.service.finish(
-        done.package,
+        this.form.controls.acceptAtIssuance.value
+          ? acceptAtIssuance(done.package)
+          : done.package,
         `Imported from Pulley's export as of ${done.asOf}`,
       )
       if (finished)

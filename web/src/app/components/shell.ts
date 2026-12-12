@@ -119,11 +119,15 @@ import { SessionService } from '../services/session.service'
           @if (service.noEquity() && !onImport() && !onUsers()) {
             <tui-block-status>
               <tui-icon tuiSlot="top" icon="@tui.chart-pie" />
+              <h2>
+                {{
+                  session.user()?.role === 'holder'
+                    ? 'No access to the current cap table'
+                    : 'No cap table yet'
+                }}
+              </h2>
               @if (session.user()?.role === 'holder') {
-                <h2>No access to the current cap table</h2>
                 Ask an admin to invite you to the current cap table.
-              } @else {
-                <h2>No cap table yet</h2>
               }
               @if (session.user()?.role === 'viewer') {
                 An admin has not imported one yet.
@@ -138,6 +142,8 @@ import { SessionService } from '../services/session.service'
                     to begin.
                   </span>
                 }
+              }
+              @if (session.user()?.role === 'admin') {
                 <a tuiButton routerLink="import">
                   {{
                     service.importing()
@@ -319,6 +325,9 @@ export default class Shell {
     this.service.package() === null &&
     !this.service.importing()
       ? [{ name: 'Import OCF', icon: '@tui.package', link: 'import-ocf' }]
+      : []),
+    ...(this.session.user()?.role === 'admin' && this.service.package()
+      ? [{ name: 'Drafts', icon: '@tui.file-pen', link: 'drafts' }]
       : []),
     ...(this.session.user()?.role === 'admin'
       ? [{ name: 'Users', icon: '@tui.user-cog', link: 'users' }]

@@ -1,11 +1,12 @@
 import type { Decimal } from './decimal.ts'
 import { snapshot, type Holding, type Security } from './ledger.ts'
-import type {
-  IsoDate,
-  Monetary,
-  Numeric,
-  SecurityIssuance,
-  SecurityTransaction,
+import {
+  isSar,
+  type IsoDate,
+  type Monetary,
+  type Numeric,
+  type SecurityIssuance,
+  type SecurityTransaction,
 } from './ocf/index.ts'
 import type { Package } from './package.ts'
 
@@ -67,10 +68,12 @@ export function securityView(
   } = security
   const price =
     'share_price' in issuance
-      ? money(issuance.share_price)
-      : 'exercise_price' in issuance && issuance.exercise_price
-        ? money(issuance.exercise_price)
-        : undefined
+      ? issuance.share_price
+      : 'compensation_type' in issuance && isSar(issuance.compensation_type)
+        ? issuance.base_price
+        : 'exercise_price' in issuance
+          ? issuance.exercise_price
+          : undefined
   return {
     id,
     kind,
@@ -78,11 +81,12 @@ export function securityView(
     customId,
     date,
     status,
+    accepted: security.accepted ?? null,
     currency,
     instrumentType: instrumentType(issuance),
     stockClassId: security.stockClassId,
     stockPlanId: security.stockPlanId,
-    price,
+    price: price && money(price),
     quantity: security.quantity.toFixed(),
     outstanding: security.outstanding.toFixed(),
     transferred: security.transferred.toFixed(),
