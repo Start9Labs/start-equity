@@ -10,6 +10,7 @@ import type {
   ModificationReason,
   ObjectKind,
   Package,
+  RoundModel,
   SecurityIssuance,
   TerminationInput,
   Transaction,
@@ -56,6 +57,22 @@ export interface DraftEdit {
   fields: DraftValue
   /** Null for an unsaved draft. */
   revision: number | null
+}
+
+/** A saved pro forma and whether its references belong to the current cap table. */
+export interface Round {
+  id: number
+  name: string
+  model: RoundModel
+  revision: number
+  current: boolean
+  updatedBy: string | null
+  updatedAt: string
+}
+
+export interface RoundEdit {
+  name: string
+  model: RoundModel
 }
 
 export interface IssuedDraft {
@@ -242,6 +259,18 @@ export abstract class ApiService {
   abstract saveDraft(edit: DraftEdit, basedOn: number): Promise<void>
   abstract deleteDraft(id: string, revision: number): Promise<void>
   abstract issueDraft(edit: DraftEdit, basedOn: number): Promise<IssuedDraft>
+  abstract rounds(basedOn: number, signal?: AbortSignal): Promise<Round[]>
+  abstract createRound(
+    edit: RoundEdit,
+    basedOn: number,
+  ): Promise<{ id: number; revision: number }>
+  abstract saveRound(
+    id: number,
+    edit: RoundEdit,
+    revision: number,
+    basedOn: number,
+  ): Promise<{ revision: number }>
+  abstract deleteRound(id: number, revision: number): Promise<void>
   abstract users(): Promise<User[]>
   /** Invites a holder against the cap table version the admin selected from. */
   abstract invite(request: InvitationRequest): Promise<Invitation>
@@ -474,6 +503,39 @@ export class LiveApiService implements ApiService {
       ...edit,
       basedOn,
     })
+  }
+
+  rounds(basedOn: number, signal?: AbortSignal): Promise<Round[]> {
+    return this.call(
+      'GET',
+      `/_api/rounds?basedOn=${basedOn}`,
+      undefined,
+      signal,
+    )
+  }
+
+  createRound(
+    edit: RoundEdit,
+    basedOn: number,
+  ): Promise<{ id: number; revision: number }> {
+    return this.call('POST', '/_api/rounds', { ...edit, basedOn })
+  }
+
+  saveRound(
+    id: number,
+    edit: RoundEdit,
+    revision: number,
+    basedOn: number,
+  ): Promise<{ revision: number }> {
+    return this.call('PUT', `/_api/rounds/${id}`, {
+      ...edit,
+      revision,
+      basedOn,
+    })
+  }
+
+  deleteRound(id: number, revision: number): Promise<void> {
+    return this.call('DELETE', `/_api/rounds/${id}`, { revision })
   }
 
   users(): Promise<User[]> {

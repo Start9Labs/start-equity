@@ -332,7 +332,10 @@ export default class Shell {
       ? [{ name: 'Import OCF', icon: '@tui.package', link: 'import-ocf' }]
       : []),
     ...(this.session.user()?.role === 'admin' && this.service.package()
-      ? [{ name: 'Drafts', icon: '@tui.file-pen', link: 'drafts' }]
+      ? [
+          { name: 'Drafts', icon: '@tui.file-pen', link: 'drafts' },
+          { name: 'Pro formas', icon: '@tui.calculator', link: 'rounds' },
+        ]
       : []),
     ...(this.session.user()?.role === 'admin'
       ? [

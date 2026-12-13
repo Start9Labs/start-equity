@@ -48,6 +48,7 @@ import type {
 
 export type {
   AllocationType,
+  CapitalizationDefinitionRules,
   CompensationType,
   ConvertibleAcceptance,
   ConvertibleCancellation,
@@ -68,6 +69,7 @@ export type {
   Issuer,
   IssuerAuthorizedSharesAdjustment,
   Monetary,
+  NoteConversionMechanism,
   Numeric,
   ObjectReference,
   OptionType,

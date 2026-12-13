@@ -26,6 +26,7 @@ const ACTIONS: Record<string, string> = {
   'ledger.appended': 'Recorded a transaction on',
   'cap_table.replaced': 'Replaced the cap table',
   'draft.deleted': 'Deleted a draft',
+  'round.deleted': 'Deleted the pro forma',
   'user.invited': 'Invited',
   'user.reinvited': 'Sent a new invitation to',
   'user.role_changed': 'Changed the role of',
