@@ -73,18 +73,34 @@ export {
   warrantExerciseTriggers,
 } from './issue.ts'
 export {
+  classAuthorization,
+  classConversionRatio,
+  classSplit,
+  poolAdjustment,
+  poolReturn,
+  retiredShares,
+  type SharesInput,
+  type SplitInput,
+} from './events.ts'
+export {
   cancellation,
+  conversionTarget,
+  convertibleClasses,
+  convertibleConversion,
   isReversible,
   recordedConditions,
   repurchase,
   reverseRemoval,
+  stockConversion,
   transferStock,
   vestingAcceleration,
   vestingTrigger,
   type CancellationInput,
+  type ConvertibleConversionInput,
   type NewId,
   type PendingCondition,
   type RepurchaseInput,
+  type StockConversionInput,
   type TransferInput,
 } from './record.ts'
 export {
@@ -103,11 +119,13 @@ export {
 export {
   issuanceKind,
   ledgerEnd,
+  ratioConversionRight,
   returnsToPoolByDefault,
   returnToPool,
   snapshot,
   validateAppendedVesting,
   validateLedger,
+  validateShareChange,
   type ClassState,
   type Holding,
   type PlanState,

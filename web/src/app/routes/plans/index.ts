@@ -1,10 +1,20 @@
 import { KeyValuePipe } from '@angular/common'
-import { Component, inject } from '@angular/core'
+import { Component, computed, inject } from '@angular/core'
 import { TuiTable } from '@taiga-ui/addon-table'
-import { TuiIcon, TuiLoader, TuiTitle } from '@taiga-ui/core'
+import {
+  TuiButton,
+  TuiDataList,
+  TuiDialogService,
+  TuiDropdown,
+  TuiIcon,
+  TuiLoader,
+  TuiTitle,
+} from '@taiga-ui/core'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
 import { QuantityPipe } from '../../pipes/format'
+import { EVENT, type EventKind } from '../../components/event'
 import { CapTableService } from '../../services/cap-table.service'
+import { SessionService } from '../../services/session.service'
 
 @Component({
   template: `
@@ -24,6 +34,9 @@ import { CapTableService } from '../../services/cap-table.service'
                 <th tuiTh class="g-num">Issued</th>
                 <th tuiTh class="g-num">Retired</th>
                 <th tuiTh class="g-num">Available</th>
+                @if (admin()) {
+                  <th tuiTh></th>
+                }
               </tr>
             </thead>
             <tbody>
@@ -47,6 +60,50 @@ import { CapTableService } from '../../services/cap-table.service'
                   <td tuiTd class="g-num" data-label="Available">
                     {{ plan.value.available | quantity }}
                   </td>
+                  @if (admin()) {
+                    @let name =
+                      service.stockPlans().get(plan.key)?.plan_name ?? plan.key;
+                    <td tuiTd class="g-num">
+                      <button
+                        tuiIconButton
+                        size="xs"
+                        tuiDropdown
+                        tuiDropdownAlign="end"
+                        tuiDropdownAuto
+                        appearance="flat-grayscale"
+                        iconStart="@tui.ellipsis-vertical"
+                      >
+                        Actions
+                        <tui-data-list
+                          *tuiDropdown="let close"
+                          size="s"
+                          (click)="close()"
+                        >
+                          <button
+                            tuiOption
+                            (click)="
+                              record(
+                                'reserved',
+                                plan.key,
+                                name,
+                                plan.value.reserved.toFixed()
+                              )
+                            "
+                          >
+                            Reserve
+                          </button>
+                          @if (!plan.value.retired.isZero()) {
+                            <button
+                              tuiOption
+                              (click)="record('return', plan.key, name)"
+                            >
+                              Return retired shares
+                            </button>
+                          }
+                        </tui-data-list>
+                      </button>
+                    </td>
+                  }
                 </tr>
               }
             </tbody>
@@ -68,7 +125,10 @@ import { CapTableService } from '../../services/cap-table.service'
     KeyValuePipe,
     QuantityPipe,
     TuiBlockStatus,
+    TuiButton,
     TuiCardLarge,
+    TuiDataList,
+    TuiDropdown,
     TuiHeader,
     TuiIcon,
     TuiLoader,
@@ -77,6 +137,20 @@ import { CapTableService } from '../../services/cap-table.service'
   ],
 })
 export default class Plans {
+  private readonly dialogs = inject(TuiDialogService)
+  private readonly session = inject(SessionService)
   protected readonly service = inject(CapTableService)
+  protected readonly admin = computed(
+    () => this.session.user()?.role === 'admin',
+  )
   protected readonly asIs = () => 0
+
+  protected record(
+    kind: EventKind,
+    id: string,
+    name: string,
+    current?: string,
+  ) {
+    this.dialogs.open(EVENT, { data: { kind, id, name, current } }).subscribe()
+  }
 }

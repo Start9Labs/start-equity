@@ -84,7 +84,7 @@ describe('transfers', () => {
           { ...input, date: '2024-01-16', customId: 'CS-9' },
           newId,
         ),
-      /Stock transfers exceed vested shares on 2024-01-31/,
+      /Stock transactions exceed vested shares on 2024-01-31/,
     )
   })
 
@@ -115,7 +115,7 @@ describe('transfers', () => {
             { conditionId: 'start', date },
             newId,
           ),
-        /Stock transfers exceed vested shares/,
+        /Stock transactions exceed vested shares/,
       )
     }
   })
@@ -132,7 +132,7 @@ describe('transfers', () => {
     refuses(
       () =>
         transferStock(pkg, 'sec-cs-2', { ...input, date: '2024-01-31' }, ids()),
-      /Stock transfers exceed vested shares on 2024-02-01/,
+      /Stock transactions exceed vested shares on 2024-02-01/,
     )
   })
 

@@ -1,12 +1,15 @@
 import { earliest } from './dates.ts'
-import { dec, Decimal, numeric, sum, ZERO } from './decimal.ts'
+import { dec, Decimal, numeric, scaleByRatio, sum, ZERO } from './decimal.ts'
 import type {
   IsoDate,
   Numeric,
+  Ratio,
   SecurityIssuance,
   SecurityTransaction,
   StockClass,
+  StockClassAuthorizedSharesAdjustment,
   StockPlan,
+  StockPlanPoolAdjustment,
   StockPlanReturnToPool,
   Transaction,
   VestingTerms,
@@ -15,7 +18,9 @@ import type {
 import {
   effectiveVestingTermsId,
   isIssuance,
+  isSecurityTransaction,
   isVestingTransaction,
+  relatedSecurityIds,
 } from './ocf/index.ts'
 import { EngineError, type Package } from './package.ts'
 import { vestedAsOf, vestingSchedule, type Tranche } from './vesting.ts'
@@ -53,12 +58,14 @@ export interface Security {
   cancelled: Decimal
   repurchased: Decimal
   exercised: Decimal
+  /** Stock shares converted out of the vested balance. */
+  converted: Decimal
   /** Plan shares cancelled or repurchased from this security, pending an explicit pool return. */
   returnable: Decimal
   /** When the holder accepted it, as recorded by an OCF acceptance. */
   accepted?: IsoDate
   /** Splits applied since issuance; amounts recorded before one are scaled by it. */
-  splits: { date: IsoDate; ratio: Decimal }[]
+  splits: { date: IsoDate; order: number; ratio: Ratio }[]
   /** The whole schedule; `vested` is what counts as of the snapshot date. */
   schedule: Tranche[]
   /** Last date on which the security can vest. */
@@ -89,7 +96,7 @@ export interface Holding {
 
 export interface ClassState {
   authorized: Decimal | 'UNLIMITED' | 'NOT APPLICABLE'
-  conversionRatio: Decimal
+  conversionRatio: Ratio
   votesPerShare: Decimal
   outstanding: Decimal
   asConverted: Decimal
@@ -142,23 +149,72 @@ const nonNegative = (value: Decimal, context: string): Decimal => {
   return value
 }
 
-const ratioOf = (
-  ratio: { numerator: Numeric; denominator: Numeric },
-  context: string,
-) =>
-  positive(dec(ratio.numerator), `${context} numerator`).div(
-    positive(dec(ratio.denominator), `${context} denominator`),
-  )
+const unitRatio: Ratio = { numerator: '1', denominator: '1' }
 
-const classRatio = (cls: StockClass): Decimal => {
+const checkedRatio = (ratio: Ratio, context: string): Ratio => {
+  positive(dec(ratio.numerator), `${context} numerator`)
+  positive(dec(ratio.denominator), `${context} denominator`)
+  return ratio
+}
+
+/** The class's ratio right, if it has exactly one conversion right and it uses a ratio. */
+export function ratioConversionRight(cls: StockClass) {
+  const [right] = cls.conversion_rights ?? []
+  if (
+    cls.conversion_rights?.length === 1 &&
+    right?.conversion_mechanism.type === 'RATIO_CONVERSION'
+  ) {
+    return right
+  }
+  return undefined
+}
+
+const classRatio = (cls: StockClass): Ratio => {
   if ((cls.conversion_rights?.length ?? 0) > 1) {
     throw new EngineError(`${cls.id}: multiple conversion rights are ambiguous`)
   }
-  const right = cls.conversion_rights?.[0]
-  return right?.conversion_mechanism.type === 'RATIO_CONVERSION'
-    ? ratioOf(right.conversion_mechanism.ratio, `${cls.id}: conversion ratio`)
-    : dec(1)
+  const right = ratioConversionRight(cls)
+  return right
+    ? checkedRatio(
+        right.conversion_mechanism.ratio,
+        `${cls.id}: conversion ratio`,
+      )
+    : { ...unitRatio }
 }
+
+const approvedBy = (
+  subject: { board_approval_date?: IsoDate },
+  date: IsoDate,
+) => !subject.board_approval_date || subject.board_approval_date <= date
+
+export function splitPlanIds(
+  plans: Iterable<StockPlan>,
+  stockClassId: string,
+  date: IsoDate,
+) {
+  return new Set(
+    [...plans]
+      .filter(
+        plan =>
+          approvedBy(plan, date) &&
+          plan.stock_class_ids?.includes(stockClassId),
+      )
+      .map(plan => plan.id),
+  )
+}
+
+type FractionalBalances = Map<string, { label: string; shares: Decimal }>
+
+const splitBalances = [
+  'quantity',
+  'outstanding',
+  'transferred',
+  'cancelled',
+  'repurchased',
+  'exercised',
+  'converted',
+  'returnable',
+] as const
 
 const authorizedOf = (
   value: Numeric | 'UNLIMITED' | 'NOT APPLICABLE',
@@ -218,17 +274,13 @@ const expectedKind = (objectType: string): SecurityKind | undefined => {
   return undefined
 }
 
-/** Issuances first within a day so same-day transfers and balances resolve. */
+/** Issuances resolve first within each day; ties preserve the ledger's order. */
 const inLedgerOrder = (transactions: Transaction[]): Transaction[] =>
-  transactions
-    .map((tx, index) => ({ tx, index }))
-    .sort(
-      (a, b) =>
-        a.tx.date.localeCompare(b.tx.date) ||
-        Number(isIssuance(b.tx)) - Number(isIssuance(a.tx)) ||
-        a.index - b.index,
-    )
-    .map(({ tx }) => tx)
+  [...transactions].sort(
+    (a, b) =>
+      a.date.localeCompare(b.date) ||
+      Number(isIssuance(b)) - Number(isIssuance(a)),
+  )
 
 type PlanRemoval = Pick<
   StockPlanReturnToPool,
@@ -247,7 +299,11 @@ export function ledgerEnd(pkg: Package, asOf: IsoDate): IsoDate {
   )
 }
 
-function replay(pkg: Package, asOf: IsoDate) {
+function* replayDays(
+  pkg: Package,
+  asOf: IsoDate,
+  checkpoints: readonly IsoDate[] = [],
+) {
   const uniqueMap = <T extends { id: string }>(
     values: T[],
     label: string,
@@ -287,16 +343,60 @@ function replay(pkg: Package, asOf: IsoDate) {
     }
   }
   uniqueMap(pkg.transactions, 'transaction')
-  const allSecurityIds = new Set<string>()
+  const orderById = new Map(pkg.transactions.map((tx, order) => [tx.id, order]))
+  const issuances = new Map<string, SecurityIssuance>()
   for (const tx of pkg.transactions) {
     if (!isIssuance(tx)) continue
-    if (allSecurityIds.has(tx.security_id)) {
+    if (issuances.has(tx.security_id)) {
       throw new EngineError(`duplicate security ${tx.security_id}`)
     }
-    allSecurityIds.add(tx.security_id)
+    issuances.set(tx.security_id, tx)
+  }
+  // A linked certificate exists at its first same-day ledger use.
+  const splitDates = new Set(
+    pkg.transactions.flatMap(tx =>
+      tx.object_type === 'TX_STOCK_CLASS_SPLIT' ? [tx.date] : [],
+    ),
+  )
+  for (const tx of pkg.transactions) {
+    if (
+      !splitDates.has(tx.date) ||
+      !isSecurityTransaction(tx) ||
+      isIssuance(tx)
+    )
+      continue
+    const ids = relatedSecurityIds(tx)
+    if (
+      !isVestingTransaction(tx) ||
+      tx.object_type === 'TX_VESTING_ACCELERATION'
+    ) {
+      ids.push(tx.security_id)
+    }
+    for (const id of ids) {
+      const issuance = issuances.get(id)
+      if (issuance?.date !== tx.date) continue
+      orderById.set(
+        issuance.id,
+        Math.min(orderById.get(issuance.id)!, orderById.get(tx.id)!),
+      )
+    }
   }
   const securities = new Map<string, Security>()
   const poolMovements = new Map<string, PoolMovement>()
+  const capacities = new Map<string, EffectiveCapacity>()
+  const splitFractions = new Map<string, FractionalBalances>()
+
+  function scaleCapacity(key: string, amount: Decimal, ratio: Ratio) {
+    const capacity = capacities.get(key)
+    if (capacity) {
+      const { units } = capacity
+      capacity.units = {
+        numerator: dec(units.numerator).mul(ratio.numerator).toFixed(),
+        denominator: dec(units.denominator).mul(ratio.denominator).toFixed(),
+      }
+    }
+    return scaleByRatio(amount, ratio)
+  }
 
   let issuerAuthorized =
     pkg.issuer.initial_shares_authorized === undefined
@@ -307,7 +407,7 @@ function replay(pkg: Package, asOf: IsoDate) {
         )
   const stockClasses = new Map<string, ClassState>(
     pkg.stockClasses
-      .filter(c => !c.board_approval_date || c.board_approval_date <= asOf)
+      .filter(c => approvedBy(c, asOf))
       .map(c => [
         c.id,
         {
@@ -327,7 +427,7 @@ function replay(pkg: Package, asOf: IsoDate) {
   )
   const stockPlans = new Map<string, PlanState>(
     pkg.stockPlans
-      .filter(p => !p.board_approval_date || p.board_approval_date <= asOf)
+      .filter(p => approvedBy(p, asOf))
       .map(p => [
         p.id,
         {
@@ -444,7 +544,13 @@ function replay(pkg: Package, asOf: IsoDate) {
     tx: { id: string },
     quantity: Decimal,
     status: SecurityStatus,
-    counter: 'transferred' | 'cancelled' | 'repurchased' | 'exercised' | null,
+    counter:
+      | 'transferred'
+      | 'cancelled'
+      | 'repurchased'
+      | 'exercised'
+      | 'converted'
+      | null,
     balanceId: string | undefined,
   ) => {
     positive(quantity, `${tx.id}: quantity`)
@@ -516,6 +622,7 @@ function replay(pkg: Package, asOf: IsoDate) {
       cancelled: ZERO,
       repurchased: ZERO,
       exercised: ZERO,
+      converted: ZERO,
       returnable: ZERO,
       splits: [],
       schedule: [],
@@ -525,12 +632,12 @@ function replay(pkg: Package, asOf: IsoDate) {
     })
   }
 
-  const apply = (tx: Transaction) => {
+  const apply = (tx: Transaction, order: number) => {
     if (isIssuance(tx)) return issue(tx)
     if ('security_id' in tx) {
       const sec = securities.get(tx.security_id)
       if (!sec && isVestingTransaction(tx)) {
-        if (!allSecurityIds.has(tx.security_id)) {
+        if (!issuances.has(tx.security_id)) {
           throw new EngineError(`${tx.id}: no security ${tx.security_id}`)
         }
       } else {
@@ -686,7 +793,7 @@ function replay(pkg: Package, asOf: IsoDate) {
           tx,
           dec(tx.quantity_converted),
           'converted',
-          null,
+          'converted',
           tx.balance_security_id,
         )
       case 'TX_CONVERTIBLE_CONVERSION': {
@@ -744,19 +851,33 @@ function replay(pkg: Package, asOf: IsoDate) {
         return
       }
       case 'TX_STOCK_PLAN_POOL_ADJUSTMENT':
+        if (!approvedBy(plans.get(tx.stock_plan_id) ?? {}, tx.date)) {
+          throw new EngineError(`${tx.id}: plan not approved on ${tx.date}`)
+        }
         stockPlan(tx.stock_plan_id, tx.id).reserved = nonNegative(
           dec(tx.shares_reserved),
           `${tx.id}: reserved shares`,
         )
+        capacities.set(capacitySubject(tx), {
+          adjustment: tx,
+          units: unitRatio,
+        })
         return
       case 'TX_STOCK_CLASS_AUTHORIZED_SHARES_ADJUSTMENT':
+        if (!approvedBy(classes.get(tx.stock_class_id) ?? {}, tx.date)) {
+          throw new EngineError(`${tx.id}: class not approved on ${tx.date}`)
+        }
         stockClass(tx.stock_class_id, tx.id).authorized = nonNegative(
           dec(tx.new_shares_authorized),
           `${tx.id}: authorized shares`,
         )
+        capacities.set(capacitySubject(tx), {
+          adjustment: tx,
+          units: unitRatio,
+        })
         return
       case 'TX_STOCK_CLASS_CONVERSION_RATIO_ADJUSTMENT':
-        stockClass(tx.stock_class_id, tx.id).conversionRatio = ratioOf(
+        stockClass(tx.stock_class_id, tx.id).conversionRatio = checkedRatio(
           tx.new_ratio_conversion_mechanism.ratio,
           `${tx.id}: conversion ratio`,
         )
@@ -772,38 +893,54 @@ function replay(pkg: Package, asOf: IsoDate) {
         return
       case 'TX_STOCK_CLASS_SPLIT': {
         const cls = stockClass(tx.stock_class_id, tx.id)
-        const ratio = ratioOf(tx.split_ratio, `${tx.id}: split ratio`)
+        const ratio = checkedRatio(tx.split_ratio, `${tx.id}: split ratio`)
+        const fractions: FractionalBalances = new Map()
+        const balance = (key: string, label: string, shares: Decimal) => {
+          if (!shares.isInteger()) fractions.set(key, { label, shares })
+          return shares
+        }
+        const affectedPlans = splitPlanIds(
+          plans.values(),
+          tx.stock_class_id,
+          tx.date,
+        )
         if (cls.authorized instanceof Decimal) {
-          cls.authorized = cls.authorized.mul(ratio)
+          const key = capacityKey('class', tx.stock_class_id)
+          cls.authorized = balance(
+            key,
+            `${classes.get(tx.stock_class_id)!.name} authorization`,
+            scaleCapacity(key, cls.authorized, ratio),
+          )
         }
         for (const sec of securities.values()) {
           const affected =
             sec.stockClassId === tx.stock_class_id ||
             (sec.kind === 'equity_compensation' &&
               !sec.stockClassId &&
-              plans
-                .get(sec.stockPlanId ?? '')
-                ?.stock_class_ids?.includes(tx.stock_class_id))
+              affectedPlans.has(sec.stockPlanId ?? ''))
           if (!affected || sec.kind === 'convertible') continue
-          for (const key of [
-            'quantity',
-            'outstanding',
-            'transferred',
-            'cancelled',
-            'repurchased',
-            'exercised',
-            'returnable',
-          ] as const) {
-            sec[key] = sec[key].mul(ratio)
+          if (sec.date === tx.date && orderById.get(sec.issuance.id)! > order) {
+            continue
           }
-          sec.splits.push({ date: tx.date, ratio })
-        }
-        for (const [id, plan] of plans) {
-          if (plan.stock_class_ids?.includes(tx.stock_class_id)) {
-            const state = stockPlans.get(id)!
-            state.reserved = state.reserved.mul(ratio)
+          for (const key of splitBalances) {
+            sec[key] = balance(
+              `security:${sec.id}:${key}`,
+              sec.customId,
+              scaleByRatio(sec[key], ratio),
+            )
           }
+          sec.splits.push({ date: tx.date, order, ratio })
         }
+        for (const id of affectedPlans) {
+          const state = stockPlans.get(id)!
+          const key = capacityKey('plan', id)
+          state.reserved = balance(
+            key,
+            plans.get(id)!.plan_name,
+            scaleCapacity(key, state.reserved, ratio),
+          )
+        }
+        if (fractions.size) splitFractions.set(tx.id, fractions)
         return
       }
       default:
@@ -816,24 +953,56 @@ function replay(pkg: Package, asOf: IsoDate) {
   const transactions = inLedgerOrder(
     pkg.transactions.filter(tx => tx.date <= asOf),
   )
-  for (const tx of transactions) {
-    apply(tx)
-    if ('security_id' in tx && !isIssuance(tx) && !isVestingTransaction(tx)) {
-      securities.get(tx.security_id)?.transactions.push(tx)
-    }
+  const balances = {
+    securities,
+    stockClasses,
+    stockPlans,
+    capacities,
+    splitFractions,
   }
-  // A balance security's vesting start is dated at the original grant's, before its own issuance.
+  const dates = new Set([...checkpoints, ...transactions.map(tx => tx.date)])
+  let cursor = 0
+  for (const date of [...dates].sort()) {
+    const start = cursor
+    while (transactions[cursor]?.date === date) {
+      const tx = transactions[cursor++]!
+      apply(tx, orderById.get(tx.id)!)
+      if (
+        isSecurityTransaction(tx) &&
+        !isIssuance(tx) &&
+        !isVestingTransaction(tx)
+      ) {
+        securities.get(tx.security_id)?.transactions.push(tx)
+      }
+    }
+    yield { ...balances, date, transactions: transactions.slice(start, cursor) }
+  }
+  // Vesting starts can predate their issuances.
   for (const tx of transactions) {
     if (isVestingTransaction(tx))
       securities.get(tx.security_id)?.transactions.push(tx)
   }
-  return {
-    issuerAuthorized,
-    securities,
-    stockClasses,
-    stockPlans,
-    terms,
-    poolMovements,
+  return { ...balances, issuerAuthorized, terms, poolMovements, orderById }
+}
+
+function replay(pkg: Package, asOf: IsoDate) {
+  const days = replayDays(pkg, asOf)
+  let step = days.next()
+  while (!step.done) step = days.next()
+  return step.value
+}
+
+function ledgerDayReader(
+  pkg: Package,
+  through: IsoDate,
+  checkpoints: readonly IsoDate[],
+) {
+  const days = replayDays(pkg, through, checkpoints)
+  let day: ReturnType<typeof days.next> | undefined
+  return (date: IsoDate) => {
+    day ??= days.next()
+    while (!day.done && day.value.date < date) day = days.next()
+    return !day.done && day.value.date === date ? day.value : undefined
   }
 }
 
@@ -844,15 +1013,14 @@ export const returnsToPoolByDefault = (plan: StockPlan): boolean =>
 const POOL_RETURN_PREFIX = 'start-equity:pool-return:'
 const poolReturnId = (removalId: string) => `${POOL_RETURN_PREFIX}${removalId}`
 
-/** A full return with a linked ID by default. */
-export function poolReturnFor(
-  { id, date, quantity, security_id }: PlanRemoval,
+export function poolReturnTransaction(
+  { date, quantity, security_id }: Omit<PlanRemoval, 'id'>,
   stock_plan_id: string,
-  reason_text: string,
-  returnId = poolReturnId(id),
+  id: string,
+  reason_text = 'Returned to the pool',
 ): StockPlanReturnToPool {
   return {
-    id: returnId,
+    id,
     object_type: 'TX_STOCK_PLAN_RETURN_TO_POOL',
     date,
     quantity,
@@ -861,6 +1029,9 @@ export function poolReturnFor(
     reason_text,
   }
 }
+
+export const poolReturnFor = (removal: PlanRemoval, planId: string) =>
+  poolReturnTransaction(removal, planId, poolReturnId(removal.id))
 
 /** Attributed pool returns; refuses ambiguous imported returns. */
 export function returnsFromRemoval(
@@ -940,11 +1111,11 @@ export function returnToPool(pkg: Package, asOf: IsoDate): Package {
     ids.add(id)
     return [
       tx,
-      poolReturnFor(
+      poolReturnTransaction(
         removal.tx,
         removal.plan,
-        'Returned to the pool under the plan',
         id,
+        'Returned to the pool under the plan',
       ),
     ]
   })
@@ -958,17 +1129,30 @@ export function validateLedger(pkg: Package, asOf: IsoDate): void {
   if (end !== asOf) snapshot(pkg, end)
 }
 
-function scheduleFor(sec: Security, terms: ReadonlyMap<string, VestingTerms>) {
+function scheduleFor(
+  sec: Security,
+  terms: ReadonlyMap<string, VestingTerms>,
+  orderById: ReadonlyMap<string, number>,
+) {
   const { issuance } = sec
   const termsId = effectiveVestingTermsId(issuance)
   const vestingTerms = termsId ? terms.get(termsId) : undefined
   if (termsId && !vestingTerms) {
     throw new EngineError(`${issuance.id}: no vesting terms ${termsId}`)
   }
-  const scaleAfter = (date: IsoDate) =>
-    sec.splits
-      .filter(split => split.date > date)
-      .reduce((factor, split) => factor.mul(split.ratio), dec(1))
+  const scaled = (amount: Numeric, tx: { date: IsoDate; id: string }) =>
+    numeric(
+      sec.splits
+        .filter(
+          split =>
+            split.date > tx.date ||
+            (split.date === tx.date && split.order > orderById.get(tx.id)!),
+        )
+        .reduce(
+          (quantity, split) => scaleByRatio(quantity, split.ratio),
+          dec(amount),
+        ),
+    )
   return vestingSchedule({
     quantity: sec.quantity,
     issuanceDate: sec.date,
@@ -977,7 +1161,7 @@ function scheduleFor(sec: Security, terms: ReadonlyMap<string, VestingTerms>) {
       'vestings' in issuance
         ? issuance.vestings?.map(v => ({
             ...v,
-            amount: numeric(dec(v.amount).mul(scaleAfter(sec.date))),
+            amount: scaled(v.amount, issuance),
           }))
         : undefined,
     transactions: sec.transactions
@@ -986,7 +1170,7 @@ function scheduleFor(sec: Security, terms: ReadonlyMap<string, VestingTerms>) {
         tx.object_type === 'TX_VESTING_ACCELERATION'
           ? {
               ...tx,
-              quantity: numeric(dec(tx.quantity).mul(scaleAfter(tx.date))),
+              quantity: scaled(tx.quantity, tx),
             }
           : tx,
       ),
@@ -999,32 +1183,39 @@ export function validateSecurityVesting(
   securityId: string,
   asOf: IsoDate,
 ): void {
-  const { securities, terms } = replay(pkg, asOf)
+  const { securities, terms, orderById } = replay(pkg, asOf)
   const sec = securities.get(securityId)
   if (sec && sec.kind !== 'convertible' && sec.status !== 'retracted') {
-    scheduleFor(sec, terms)
+    scheduleFor(sec, terms, orderById)
   }
 }
 
 const vestedThrough = (sec: Security, schedule: Tranche[], asOf: IsoDate) =>
   vestedAsOf(schedule, earliest(asOf, sec.vestingStopped ?? asOf))
 
-function transferShortfall(pkg: Package, securityId: string, date: IsoDate) {
-  const { securities, terms } = replay(pkg, date)
+const vestedSpent = (sec: Security) =>
+  sec.transferred.plus(sec.exercised).plus(sec.converted)
+
+function vestedShortfall(pkg: Package, securityId: string, date: IsoDate) {
+  const { securities, terms, orderById } = replay(pkg, date)
   const sec = securities.get(securityId)
-  if (!sec || sec.transferred.isZero()) return ZERO
-  return Decimal.max(
-    ZERO,
-    sec.transferred.minus(vestedThrough(sec, scheduleFor(sec, terms), date)),
-  )
+  if (sec?.kind !== 'stock') return ZERO
+  const spent = vestedSpent(sec)
+  if (spent.isZero()) return ZERO
+  const vested = vestedThrough(sec, scheduleFor(sec, terms, orderById), date)
+  return Decimal.max(ZERO, spent.minus(vested))
 }
 
-const isTransferVestingEvent = (tx: Transaction) =>
+const spendsVestedStock = (tx: Transaction) =>
   tx.object_type === 'TX_STOCK_TRANSFER' ||
+  tx.object_type === 'TX_STOCK_CONVERSION'
+
+const isStockVestingEvent = (tx: Transaction) =>
+  spendsVestedStock(tx) ||
   tx.object_type === 'TX_VESTING_START' ||
   tx.object_type === 'TX_VESTING_EVENT'
 
-/** Appends must not worsen the vested-share shortfall for stock transfers. */
+/** Appends must not increase a vested-share shortfall for transfers or conversions. */
 export function validateAppendedVesting(
   previous: Package,
   candidate: Package,
@@ -1033,7 +1224,7 @@ export function validateAppendedVesting(
   const fromBySecurity = new Map<string, IsoDate>()
   for (const tx of added) {
     if (
-      isTransferVestingEvent(tx) &&
+      isStockVestingEvent(tx) &&
       !(tx.object_type === 'TX_STOCK_TRANSFER' && tx.balance_security_id)
     ) {
       const from = fromBySecurity.get(tx.security_id)
@@ -1045,35 +1236,199 @@ export function validateAppendedVesting(
   }
   for (const [securityId, from] of fromBySecurity) {
     const events = candidate.transactions.filter(
-      tx => isTransferVestingEvent(tx) && tx.security_id === securityId,
+      tx => isStockVestingEvent(tx) && tx.security_id === securityId,
     )
-    if (!events.some(tx => tx.object_type === 'TX_STOCK_TRANSFER')) continue
+    if (!events.some(spendsVestedStock)) continue
     const dates = new Set(events.map(tx => (tx.date < from ? from : tx.date)))
     for (const date of [...dates].sort()) {
-      const shortfall = transferShortfall(candidate, securityId, date)
+      const shortfall = vestedShortfall(candidate, securityId, date)
       if (
         shortfall.gt(0) &&
-        shortfall.gt(transferShortfall(previous, securityId, date))
+        shortfall.gt(vestedShortfall(previous, securityId, date))
       ) {
-        throw new EngineError(`Stock transfers exceed vested shares on ${date}`)
+        throw new EngineError(
+          `Stock transactions exceed vested shares on ${date}`,
+        )
       }
+    }
+  }
+}
+
+type PlanUsage = Pick<PlanState, 'awards' | 'issued' | 'retired'>
+const unusedPlan: PlanUsage = { awards: ZERO, issued: ZERO, retired: ZERO }
+const usedShares = ({ awards, issued, retired }: PlanUsage) =>
+  awards.plus(issued).plus(retired)
+
+function shareUsage(securities: Iterable<Security>) {
+  const outstanding = new Map<string, Decimal>()
+  const pools = new Map<string, PlanUsage>()
+  for (const sec of securities) {
+    if (sec.kind === 'stock') {
+      const id = sec.stockClassId!
+      outstanding.set(id, (outstanding.get(id) ?? ZERO).plus(sec.outstanding))
+    }
+    if (!sec.stockPlanId) continue
+    const usage = pools.get(sec.stockPlanId) ?? { ...unusedPlan }
+    usage.retired = usage.retired.plus(sec.returnable)
+    if (sec.kind === 'stock') usage.issued = usage.issued.plus(sec.outstanding)
+    if (sec.kind === 'equity_compensation')
+      usage.awards = usage.awards.plus(sec.outstanding)
+    pools.set(sec.stockPlanId, usage)
+  }
+  return { outstanding, pools }
+}
+
+type CapacityAdjustment =
+  StockClassAuthorizedSharesAdjustment | StockPlanPoolAdjustment
+
+type EffectiveCapacity = { adjustment: CapacityAdjustment; units: Ratio }
+
+const isCapacityAdjustment = (tx: Transaction): tx is CapacityAdjustment =>
+  tx.object_type === 'TX_STOCK_CLASS_AUTHORIZED_SHARES_ADJUSTMENT' ||
+  tx.object_type === 'TX_STOCK_PLAN_POOL_ADJUSTMENT'
+
+const capacityKey = (kind: 'class' | 'plan', id: string) => `${kind}:${id}`
+const capacitySubject = (tx: CapacityAdjustment) =>
+  tx.object_type === 'TX_STOCK_CLASS_AUTHORIZED_SHARES_ADJUSTMENT'
+    ? capacityKey('class', tx.stock_class_id)
+    : capacityKey('plan', tx.stock_plan_id)
+
+function capacityOf(
+  tx: CapacityAdjustment,
+  {
+    stockClasses,
+    stockPlans,
+    capacities,
+  }: Pick<Snapshot, 'stockClasses' | 'stockPlans'> & {
+    capacities: ReadonlyMap<string, EffectiveCapacity>
+  },
+  { outstanding, pools }: ReturnType<typeof shareUsage>,
+) {
+  const units = capacities.get(capacitySubject(tx))?.units ?? unitRatio
+  if (tx.object_type === 'TX_STOCK_CLASS_AUTHORIZED_SHARES_ADJUSTMENT') {
+    const authorized = stockClasses.get(tx.stock_class_id)?.authorized
+    return {
+      used: outstanding.get(tx.stock_class_id) ?? ZERO,
+      limit: authorized instanceof Decimal ? authorized : undefined,
+      description: 'outstanding',
+      units,
+    }
+  }
+  return {
+    used: usedShares(pools.get(tx.stock_plan_id) ?? unusedPlan),
+    limit: stockPlans.get(tx.stock_plan_id)?.reserved,
+    description: 'granted, issued or retired',
+    units,
+  }
+}
+
+function firstChangedDate(
+  before: Package,
+  after: Package,
+): IsoDate | undefined {
+  const remaining = new Map(before.transactions.map(tx => [tx.id, tx]))
+  const dates: IsoDate[] = []
+  for (const tx of after.transactions) {
+    const old = remaining.get(tx.id)
+    remaining.delete(tx.id)
+    if (old !== tx) dates.push(old ? earliest(old.date, tx.date) : tx.date)
+  }
+  for (const tx of remaining.values()) dates.push(tx.date)
+  return dates.sort()[0]
+}
+
+// Cross-multiply in adjustment units without rounding a division.
+const inCommonUnits = (amount: Decimal, units: Ratio, other: Ratio) =>
+  amount.mul(units.denominator).mul(other.numerator)
+
+/** Ledger edits cannot introduce fractional split balances or worsen an adjusted capacity shortfall. */
+export function validateShareChange(before: Package, after: Package): void {
+  if (
+    !after.transactions.some(
+      tx =>
+        isCapacityAdjustment(tx) || tx.object_type === 'TX_STOCK_CLASS_SPLIT',
+    )
+  )
+    return
+  const from = firstChangedDate(before, after)
+  if (!from) return
+  const original = new Set(before.transactions.map(tx => tx.id))
+  const checkpoints = before.transactions
+    .filter(tx => tx.date >= from)
+    .map(tx => tx.date)
+  const end = ledgerEnd(after, ledgerEnd(before, from))
+  const priorDay = ledgerDayReader(
+    before,
+    end,
+    after.transactions.map(tx => tx.date),
+  )
+  for (const day of replayDays(after, end, checkpoints)) {
+    if (day.date < from) continue
+    for (const tx of day.transactions) {
+      const fractions = day.splitFractions.get(tx.id)
+      if (!fractions) continue
+      const old = original.has(tx.id)
+        ? priorDay(day.date)?.splitFractions.get(tx.id)
+        : undefined
+      const changed = new Set<string>()
+      for (const [key, { label, shares }] of fractions) {
+        const prior = old?.get(key)?.shares
+        if (!prior || !shares.eq(prior)) changed.add(label)
+      }
+      if (changed.size) {
+        throw new EngineError(
+          `The split on ${day.date} leaves a fraction of a share on ${[...changed].join(', ')}`,
+        )
+      }
+    }
+    if (!day.capacities.size) continue
+    const usage = shareUsage(day.securities.values())
+    let priorUsage: typeof usage | undefined
+    for (const { adjustment } of day.capacities.values()) {
+      const { used, limit, description, units } = capacityOf(
+        adjustment,
+        day,
+        usage,
+      )
+      if (!limit || used.lte(limit)) continue
+      if (original.has(adjustment.id)) {
+        const past = priorDay(day.date)!
+        const old = capacityOf(
+          adjustment,
+          past,
+          (priorUsage ??= shareUsage(past.securities.values())),
+        )
+        if (
+          old.limit &&
+          inCommonUnits(used.minus(limit), units, old.units).lte(
+            inCommonUnits(old.used.minus(old.limit), old.units, units),
+          )
+        )
+          continue
+      }
+      throw new EngineError(
+        `${used.toFixed()} are ${description} on ${day.date}`,
+      )
     }
   }
 }
 
 /** The cap table as of a date: a fold over every transaction dated on or before it. */
 export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
-  const { issuerAuthorized, securities, stockClasses, stockPlans, terms } =
-    replay(pkg, asOf)
+  const {
+    issuerAuthorized,
+    securities,
+    stockClasses,
+    stockPlans,
+    terms,
+    orderById,
+  } = replay(pkg, asOf)
 
   for (const sec of securities.values()) {
     if (sec.kind === 'convertible' || sec.status === 'retracted') continue
-    sec.schedule = scheduleFor(sec, terms)
+    sec.schedule = scheduleFor(sec, terms, orderById)
     const vestedRaw = vestedThrough(sec, sec.schedule, asOf)
-    const spent =
-      sec.kind === 'stock'
-        ? sec.transferred
-        : sec.transferred.plus(sec.exercised)
+    const spent = vestedSpent(sec)
     sec.vested = Decimal.max(
       ZERO,
       Decimal.min(vestedRaw.minus(spent), sec.outstanding),
@@ -1101,25 +1456,21 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
   )
 
   for (const sec of securities.values()) {
-    const plan = sec.stockPlanId ? stockPlans.get(sec.stockPlanId)! : undefined
-    if (plan) plan.retired = plan.retired.plus(sec.returnable)
     if (sec.outstanding.isZero()) continue
     const holding = holdings.get(sec.stakeholderId)!
     switch (sec.kind) {
       case 'stock': {
         const cls = stockClasses.get(sec.stockClassId!)!
-        cls.outstanding = cls.outstanding.plus(sec.outstanding)
         holding.stock.set(
           sec.stockClassId!,
           (holding.stock.get(sec.stockClassId!) ?? ZERO).plus(sec.outstanding),
         )
         holding.asConverted = holding.asConverted.plus(
-          sec.outstanding.mul(cls.conversionRatio),
+          scaleByRatio(sec.outstanding, cls.conversionRatio),
         )
         holding.votes = holding.votes.plus(
           sec.outstanding.mul(cls.votesPerShare),
         )
-        if (plan) plan.issued = plan.issued.plus(sec.outstanding)
         break
       }
       case 'equity_compensation':
@@ -1128,7 +1479,6 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
         )
         holding.equityCompensationVested =
           holding.equityCompensationVested.plus(sec.vested)
-        if (plan) plan.awards = plan.awards.plus(sec.outstanding)
         break
       case 'warrant':
         holding.warrants = holding.warrants.plus(sec.outstanding)
@@ -1144,14 +1494,16 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
     }
   }
 
-  for (const cls of stockClasses.values()) {
-    cls.asConverted = cls.outstanding.mul(cls.conversionRatio)
+  const usage = shareUsage(securities.values())
+  for (const [id, cls] of stockClasses) {
+    cls.outstanding = usage.outstanding.get(id) ?? ZERO
+    cls.asConverted = scaleByRatio(cls.outstanding, cls.conversionRatio)
   }
-  for (const plan of stockPlans.values()) {
-    plan.available = plan.reserved
-      .minus(plan.awards)
-      .minus(plan.issued)
-      .minus(plan.retired)
+  for (const [id, plan] of stockPlans) {
+    const used = usage.pools.get(id) ?? unusedPlan
+    Object.assign(plan, used, {
+      available: plan.reserved.minus(usedShares(used)),
+    })
   }
 
   const all = [...securities.values()].filter(s => !s.outstanding.isZero())

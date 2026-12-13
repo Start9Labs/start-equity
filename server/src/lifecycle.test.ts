@@ -4,6 +4,7 @@ import { after, before, describe, test } from 'node:test'
 import {
   acceptance,
   addDays,
+  classAuthorization,
   emptyDraft,
   retraction,
   type DraftValue,
@@ -377,5 +378,57 @@ describe('security lifecycle', () => {
       204,
     )
     assert.deepEqual(await listDrafts(admin), [])
+  })
+
+  test('draft readiness and issuance both respect an earlier authorized-share adjustment', async () => {
+    const admin = await signIn('admin')
+    const imported = await call(
+      'PUT',
+      '/package',
+      { package: referenceCompany, note: 'Imported' },
+      admin,
+    )
+    assert.equal(imported.status, 200)
+    const authorization = classAuthorization(
+      referenceCompany,
+      'cls-seed',
+      {
+        date: '2025-07-01',
+        shares: '1500000',
+        boardApproval: '',
+        stockholderApproval: '',
+      },
+      () => 'seed-authorization',
+    )
+    const saved = await call(
+      'POST',
+      '/transactions',
+      {
+        basedOn: await latestSeq(admin),
+        transactions: [authorization],
+        note: 'Set the Seed limit',
+      },
+      admin,
+    )
+    assert.equal(saved.status, 200)
+    const { seq: basedOn } = await saved.json()
+    const draft = { ...fields, date: '2025-07-02', stock_class_id: 'cls-seed' }
+    const edited = await call(
+      'PUT',
+      '/drafts/over-limit',
+      { fields: draft, basedOn, revision: null },
+      admin,
+    )
+    assert.equal(edited.status, 204)
+    const [pending] = await listDrafts(admin)
+    assert.match(pending.problem ?? '', /1501000 are outstanding on 2025-07-02/)
+    const issued = await call(
+      'POST',
+      '/drafts/over-limit/issue',
+      { basedOn, fields: draft, revision: pending.revision },
+      admin,
+    )
+    assert.equal(issued.status, 422)
+    assert.equal(await latestSeq(admin), basedOn)
   })
 })

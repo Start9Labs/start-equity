@@ -22,7 +22,6 @@ import {
   OCF_COLLECTIONS,
   reverseRemoval,
   snapshot,
-  withTransactions,
   type DraftValue,
   type Package,
   type SecurityIssuance,
@@ -50,7 +49,12 @@ import { auditLog, userSubject } from './audit.ts'
 import { draftStore, isDraftRevision } from './drafts.ts'
 import { fileStore } from './files.ts'
 import type { Mailer } from './mail.ts'
-import { packageProblem, prepareAppend, prepareDocuments } from './ocf.ts'
+import {
+  ledgerChangeProblem,
+  packageProblem,
+  prepareAppend,
+  prepareDocuments,
+} from './ocf.ts'
 
 // Services sharing a hostname share cookies across ports, so the name is the app's own.
 const COOKIE = 'start_equity_session'
@@ -83,18 +87,43 @@ const sessionUser = ({ username, role, stakeholderId }: User) => ({
 
 const utcToday = () => new Date().toISOString().slice(0, 10)
 
-/** What a ledger write did, for the change log. */
+const auditActions: Partial<Record<Transaction['object_type'], string>> = {
+  TX_STOCK_REPURCHASE: 'security.repurchased',
+  TX_STOCK_PLAN_RETURN_TO_POOL: 'security.returned_to_pool',
+  TX_STOCK_CONVERSION: 'security.converted',
+  TX_CONVERTIBLE_CONVERSION: 'security.converted',
+  TX_STOCK_CLASS_SPLIT: 'stock_class.split',
+  TX_STOCK_CLASS_AUTHORIZED_SHARES_ADJUSTMENT: 'stock_class.authorized',
+  TX_STOCK_CLASS_CONVERSION_RATIO_ADJUSTMENT: 'stock_class.ratio',
+  TX_STOCK_PLAN_POOL_ADJUSTMENT: 'stock_plan.reserved',
+}
+
 const auditAction = (tx: Transaction) => {
   if (isIssuance(tx)) return 'security.issued'
   if (isAcceptance(tx)) return 'security.accepted'
   if (isRetraction(tx)) return 'security.retracted'
-  if (tx.object_type === 'TX_STOCK_REPURCHASE') return 'security.repurchased'
+  const action = auditActions[tx.object_type]
+  if (action) return action
   if (isReversible(tx)) return 'security.cancelled'
   if (tx.object_type.endsWith('_TRANSFER')) return 'security.transferred'
   if (tx.object_type.startsWith('TX_VESTING_')) return 'security.vesting'
-  if (tx.object_type === 'TX_STOCK_PLAN_RETURN_TO_POOL')
-    return 'security.returned_to_pool'
   return 'ledger.appended'
+}
+
+function auditSubject(pkg: Package, tx: Transaction) {
+  if ('security_id' in tx) {
+    const issued = issuanceOf(pkg, tx.security_id)
+    return { subject: tx.security_id, label: issued?.custom_id }
+  }
+  if ('stock_class_id' in tx) {
+    const cls = pkg.stockClasses.find(c => c.id === tx.stock_class_id)
+    return { subject: tx.stock_class_id, label: cls?.name }
+  }
+  if ('stock_plan_id' in tx) {
+    const plan = pkg.stockPlans.find(p => p.id === tx.stock_plan_id)
+    return { subject: tx.stock_plan_id, label: plan?.plan_name }
+  }
+  return {}
 }
 
 const capTableConflict = (res: Response) =>
@@ -132,9 +161,8 @@ const prepareDraft = (
 ): { problem: string } | { issuance: SecurityIssuance; pkg: Package } => {
   try {
     const issuance = draftIssuance(pkg, id, fields)
-    const next = withTransactions(pkg, [issuance])
-    const problem = packageProblem(next, today)
-    return problem === undefined ? { issuance, pkg: next } : { problem }
+    const appended = prepareAppend(pkg, [issuance], today)
+    return 'problem' in appended ? appended : { issuance, pkg: appended.pkg }
   } catch (error) {
     if (error instanceof EngineError) return { problem: error.message }
     throw error
@@ -322,20 +350,13 @@ export function createApp(
     }
     const { pkg: next } = prepared
     const { user } = req as Authed
-    const customIds = new Map(
-      next.transactions.flatMap(tx =>
-        isIssuance(tx) ? [[tx.security_id, tx.custom_id] as const] : [],
-      ),
-    )
     res.json({
       seq: audit.write(record => {
         const seq = saveVersion(next, note, user.id, false)
         for (const tx of transactions) {
-          const subject = 'security_id' in tx ? tx.security_id : undefined
           record(user, {
             action: auditAction(tx),
-            subject,
-            label: subject && customIds.get(subject),
+            ...auditSubject(next, tx),
             note:
               'reason_text' in tx && typeof tx.reason_text === 'string'
                 ? tx.reason_text
@@ -601,7 +622,11 @@ export function createApp(
         res.status(422).json({ error: error.message })
         return
       }
-      const problem = packageProblem(modified.package, utcToday())
+      const problem = ledgerChangeProblem(
+        row.package,
+        modified.package,
+        utcToday(),
+      )
       if (problem !== undefined) {
         res.status(422).json({ error: problem })
         return
@@ -654,7 +679,11 @@ export function createApp(
         res.status(422).json({ error: error.message })
         return
       }
-      const problem = packageProblem(reversed.package, utcToday())
+      const problem = ledgerChangeProblem(
+        row.package,
+        reversed.package,
+        utcToday(),
+      )
       if (problem !== undefined) {
         res.status(422).json({ error: problem })
         return

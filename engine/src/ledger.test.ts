@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { returnToPool, snapshot } from './ledger.ts'
+import { returnToPool, snapshot, validateShareChange } from './ledger.ts'
 import type { StockIssuance, Transaction } from './ocf/index.ts'
-import { emptyPackage, EngineError, type Package } from './package.ts'
+import {
+  emptyPackage,
+  EngineError,
+  withTransactions,
+  type Package,
+} from './package.ts'
 
 const stock = (
   security_id: string,
@@ -154,6 +159,60 @@ describe('snapshot', () => {
       n(s.stockClasses.get('common')?.authorized as { toNumber(): number }),
       3000,
     )
+  })
+
+  test('same-day stock issued after a split is already in the new units', () => {
+    const date = '2024-02-01'
+    const pkg = company(
+      stock('before', date, '100', { vestings: [{ date, amount: '100' }] }),
+      {
+        id: 'split',
+        object_type: 'TX_STOCK_CLASS_SPLIT',
+        stock_class_id: 'common',
+        date,
+        split_ratio: { numerator: '2', denominator: '1' },
+      },
+      stock('after', date, '50', { vestings: [{ date, amount: '50' }] }),
+    )
+    const state = snapshot(pkg, date)
+    const before = state.securities.get('before')!
+    const after = state.securities.get('after')!
+    assert.equal(before.outstanding.toFixed(), '200')
+    assert.equal(before.vested.toFixed(), '200')
+    assert.equal(after.outstanding.toFixed(), '50')
+    assert.equal(after.vested.toFixed(), '50')
+  })
+
+  test('a pre-split transfer and its same-day certificates use the same units', () => {
+    const date = '2024-02-01'
+    const pkg = company(
+      stock('original', '2024-01-01', '100'),
+      {
+        id: 'transfer',
+        object_type: 'TX_STOCK_TRANSFER',
+        security_id: 'original',
+        date,
+        quantity: '40',
+        resulting_security_ids: ['transferred'],
+        balance_security_id: 'balance',
+      },
+      {
+        id: 'split',
+        object_type: 'TX_STOCK_CLASS_SPLIT',
+        stock_class_id: 'common',
+        date,
+        split_ratio: { numerator: '2', denominator: '1' },
+      },
+      stock('transferred', date, '40', {
+        stakeholder_id: 'sh-2',
+        vestings: [{ date, amount: '40' }],
+      }),
+      stock('balance', date, '60'),
+    )
+    const state = snapshot(pkg, date)
+    assert.equal(state.securities.get('transferred')!.vested.toFixed(), '80')
+    assert.equal(state.securities.get('balance')!.outstanding.toFixed(), '120')
+    assert.equal(state.totals.outstanding.toFixed(), '200')
   })
 
   test('a split rescales tranches and accelerations recorded before it', () => {
@@ -451,6 +510,107 @@ describe('snapshot', () => {
           '2024-12-31',
         ),
       new EngineError('w1: warrant quantity is required'),
+    )
+  })
+})
+
+describe('recorded share limits', () => {
+  const adjustedClass = {
+    id: 'authorized',
+    object_type: 'TX_STOCK_CLASS_AUTHORIZED_SHARES_ADJUSTMENT',
+    stock_class_id: 'common',
+    date: '2024-01-01',
+    new_shares_authorized: '80',
+  } satisfies Transaction
+  const zeroReserve = {
+    id: 'reserved',
+    object_type: 'TX_STOCK_PLAN_POOL_ADJUSTMENT',
+    stock_plan_id: 'plan',
+    date: '2024-01-01',
+    shares_reserved: '0',
+  } satisfies Transaction
+  const split = (numerator: string, denominator: string): Transaction => ({
+    id: 'split',
+    object_type: 'TX_STOCK_CLASS_SPLIT',
+    date: '2024-02-01',
+    stock_class_id: 'common',
+    split_ratio: { numerator, denominator },
+  })
+
+  for (const adjustment of [adjustedClass, zeroReserve]) {
+    test(`a split alone does not worsen an imported shortfall under ${adjustment.id}`, () => {
+      const lot = stock('original', '2024-01-01', '100', {
+        stock_plan_id: 'plan',
+      })
+      const before = company(lot, adjustment)
+      before.stockPlans.push({
+        id: 'plan',
+        object_type: 'STOCK_PLAN',
+        plan_name: 'Plan',
+        stock_class_ids: ['common'],
+        initial_shares_reserved: '1000',
+      })
+      assert.doesNotThrow(() =>
+        validateShareChange(
+          before,
+          withTransactions(before, [split('2', '1')]),
+        ),
+      )
+
+      const smaller = withTransactions(before, [split('1', '2')])
+      assert.doesNotThrow(() => validateShareChange(before, smaller))
+      const added = stock('additional', '2024-02-01', '10', {
+        stock_plan_id: 'plan',
+      })
+      assert.throws(
+        () => validateShareChange(before, withTransactions(smaller, [added])),
+        /60 are (outstanding|granted, issued or retired) on 2024-02-01/,
+      )
+    })
+  }
+
+  test('a backdated issuance cannot turn a whole-share split into a fractional one', () => {
+    const before = company(
+      stock('original', '2024-01-01', '300'),
+      { ...adjustedClass, new_shares_authorized: '900' },
+      split('1', '3'),
+    )
+    const fractional = withTransactions(before, [
+      stock('odd', '2024-01-15', '1'),
+    ])
+    assert.throws(
+      () => validateShareChange(before, fractional),
+      /The split on 2024-02-01 leaves a fraction of a share on odd/,
+    )
+    assert.doesNotThrow(() =>
+      validateShareChange(
+        fractional,
+        withTransactions(fractional, [stock('whole', '2024-01-15', '3')]),
+      ),
+    )
+  })
+
+  test('a later ledger edit cannot bring back an imported shortfall', () => {
+    const before = company(stock('s1', '2024-01-01', '100'), adjustedClass, {
+      id: 'removal',
+      object_type: 'TX_STOCK_CANCELLATION',
+      security_id: 's1',
+      date: '2024-02-01',
+      quantity: '20',
+      reason_text: 'test',
+    })
+    const unchanged = {
+      ...before,
+      transactions: [...before.transactions],
+    }
+    assert.doesNotThrow(() => validateShareChange(before, unchanged))
+    const reversed = {
+      ...before,
+      transactions: before.transactions.filter(tx => tx.id !== 'removal'),
+    }
+    assert.throws(
+      () => validateShareChange(before, reversed),
+      new EngineError('100 are outstanding on 2024-02-01'),
     )
   })
 })

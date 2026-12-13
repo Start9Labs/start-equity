@@ -1,0 +1,312 @@
+import { Component, computed, inject, signal } from '@angular/core'
+import { toSignal } from '@angular/core/rxjs-interop'
+import {
+  NonNullableFormBuilder,
+  ReactiveFormsModule,
+  Validators,
+} from '@angular/forms'
+import {
+  classAuthorization,
+  classConversionRatio,
+  classSplit,
+  poolAdjustment,
+  poolReturn,
+  retiredShares,
+  snapshot,
+  type Transaction,
+} from '@start-equity/engine'
+import { TuiDay, tuiMarkControlAsTouchedAndValidate } from '@taiga-ui/cdk'
+import {
+  TuiButton,
+  type TuiDialogContext,
+  TuiError,
+  TuiInput,
+  TuiNotification,
+  TuiTextfield,
+  TuiTitle,
+  tuiValidationErrorsProvider,
+} from '@taiga-ui/core'
+import {
+  TuiButtonLoading,
+  TuiChevron,
+  TuiDataListWrapper,
+  TuiInputDate,
+  TuiSelect,
+} from '@taiga-ui/kit'
+import { TuiForm, TuiHeader } from '@taiga-ui/layout'
+import { injectContext, PolymorpheusComponent } from '@taiga-ui/polymorpheus'
+import { formatQuantity } from '../pipes/format'
+import { CapTableService } from '../services/cap-table.service'
+import { newEntityId } from '../services/entity-id'
+
+export type EventKind = 'split' | 'ratio' | 'authorized' | 'reserved' | 'return'
+
+export interface EventData {
+  kind: EventKind
+  /** The stock class, or for `reserved` and `return` the plan. */
+  id: string
+  name: string
+  /** The figure the event replaces, as of the date on screen. */
+  current?: string
+}
+
+const TITLES: Record<EventKind, string> = {
+  split: 'Split',
+  ratio: 'Change the conversion ratio of',
+  authorized: 'Change the authorized shares of',
+  reserved: 'Change the reserve of',
+  return: 'Return retired shares to',
+}
+
+const EXPLANATIONS: Record<EventKind, string> = {
+  split:
+    'A 2-for-1 split is 2 shares after for every 1 before, across the class and the plans that issue it. A split comes after every transaction in the class.',
+  ratio:
+    'How many shares of the class it converts into a share becomes, from this date.',
+  authorized:
+    'The most shares of the class the company may issue, from this date.',
+  reserved:
+    "The plan's whole reserve from this date, including what it has already granted or issued.",
+  return:
+    'Shares a cancellation or repurchase took out of the plan go back into its pool.',
+}
+
+/** Records a split, conversion ratio or authorization change on a class, or a reserve change or pool return on a plan. */
+@Component({
+  template: `
+    <header tuiHeader>
+      <h2 tuiTitle [id]="context.id">
+        {{ titles[data.kind] }} {{ data.name }}
+      </h2>
+    </header>
+    <form tuiForm="m" [formGroup]="form" (submit.prevent)="submit()">
+      <p>{{ explanations[data.kind] }}</p>
+      <tui-textfield>
+        <label tuiLabel>Date</label>
+        <input tuiInputDate formControlName="date" />
+        <tui-calendar *tuiDropdown />
+      </tui-textfield>
+      <tui-error formControlName="date" />
+      @if (ratio) {
+        <fieldset>
+          <tui-textfield>
+            <label tuiLabel>
+              {{ data.kind === 'split' ? 'Shares after' : 'Converts into' }}
+            </label>
+            <input tuiInput inputmode="decimal" formControlName="numerator" />
+          </tui-textfield>
+          <tui-textfield>
+            <label tuiLabel>
+              {{
+                data.kind === 'split'
+                  ? 'For every … before'
+                  : 'For every … of the class'
+              }}
+            </label>
+            <input tuiInput inputmode="decimal" formControlName="denominator" />
+          </tui-textfield>
+        </fieldset>
+        <tui-error formControlName="numerator" />
+        <tui-error formControlName="denominator" />
+      } @else {
+        @if (data.kind === 'return') {
+          <tui-textfield
+            tuiChevron
+            [stringify]="retiredName"
+            [tuiTextfieldCleaner]="false"
+          >
+            <label tuiLabel>From</label>
+            <input tuiSelect formControlName="security_id" />
+            <tui-data-list-wrapper *tuiDropdown [items]="retiredIds()" />
+          </tui-textfield>
+          <tui-error formControlName="security_id" />
+        }
+        <tui-textfield>
+          <label tuiLabel>{{ sharesLabel }}</label>
+          <input
+            tuiInput
+            [attr.inputmode]="data.kind === 'return' ? 'decimal' : 'numeric'"
+            formControlName="shares"
+          />
+        </tui-textfield>
+        <tui-error formControlName="shares" />
+        @if (data.kind !== 'return') {
+          <fieldset>
+            <tui-textfield>
+              <label tuiLabel>Board approval (optional)</label>
+              <input tuiInputDate formControlName="board_approval" />
+              <tui-calendar *tuiDropdown />
+            </tui-textfield>
+            <tui-textfield>
+              <label tuiLabel>Stockholder approval (optional)</label>
+              <input tuiInputDate formControlName="stockholder_approval" />
+              <tui-calendar *tuiDropdown />
+            </tui-textfield>
+          </fieldset>
+        }
+      }
+      @if (error(); as error) {
+        <div tuiNotification appearance="negative">{{ error }}</div>
+      }
+      <footer>
+        <button
+          tuiButton
+          appearance="flat"
+          type="button"
+          (click)="context.$implicit.complete()"
+        >
+          Cancel
+        </button>
+        <button tuiButton [loading]="saving()">Record</button>
+      </footer>
+    </form>
+  `,
+  providers: [tuiValidationErrorsProvider({ required: 'Required' })],
+  imports: [
+    ReactiveFormsModule,
+    TuiButton,
+    TuiButtonLoading,
+    TuiChevron,
+    TuiDataListWrapper,
+    TuiError,
+    TuiForm,
+    TuiHeader,
+    TuiInput,
+    TuiInputDate,
+    TuiNotification,
+    TuiSelect,
+    TuiTextfield,
+    TuiTitle,
+  ],
+})
+class CapTableEvent {
+  private readonly capTable = inject(CapTableService)
+  private readonly pkg = this.capTable.package()!
+
+  protected readonly context =
+    injectContext<TuiDialogContext<void, EventData>>()
+  protected readonly data = this.context.data
+  protected readonly titles = TITLES
+  protected readonly explanations = EXPLANATIONS
+  protected readonly sharesLabel =
+    this.data.kind === 'reserved'
+      ? 'Reserved shares'
+      : this.data.kind === 'authorized'
+        ? 'Authorized shares'
+        : 'Shares'
+  private readonly initiallyRetired =
+    this.data.kind === 'return'
+      ? retiredShares(this.capTable.snapshot()!, this.data.id)
+      : []
+
+  protected readonly saving = signal(false)
+  protected readonly error = signal('')
+  protected readonly ratio =
+    this.data.kind === 'split' || this.data.kind === 'ratio'
+  protected readonly form = inject(NonNullableFormBuilder).group({
+    date: [
+      TuiDay.jsonParse(this.capTable.asOf()) as TuiDay | null,
+      Validators.required,
+    ],
+    numerator: ['', this.ratio ? Validators.required : []],
+    denominator: ['', this.ratio ? Validators.required : []],
+    shares: [
+      this.data.kind === 'return'
+        ? (this.initiallyRetired[0]?.shares ?? '')
+        : (this.data.current ?? ''),
+      this.ratio ? [] : Validators.required,
+    ],
+    security_id: [
+      this.initiallyRetired[0]?.securityId ?? '',
+      this.data.kind === 'return' ? Validators.required : [],
+    ],
+    board_approval: [null as TuiDay | null],
+    stockholder_approval: [null as TuiDay | null],
+  })
+
+  private readonly date = toSignal(this.form.controls.date.valueChanges, {
+    initialValue: this.form.controls.date.value,
+  })
+  private readonly retired = computed(() => {
+    const date = this.date()?.toJSON()
+    if (this.data.kind !== 'return' || !date) return []
+    return date === this.capTable.asOf()
+      ? this.initiallyRetired
+      : retiredShares(snapshot(this.pkg, date), this.data.id)
+  })
+  protected readonly retiredIds = computed(() =>
+    this.retired().map(r => r.securityId),
+  )
+  protected readonly retiredName = (id: string) => {
+    const found = this.retired().find(r => r.securityId === id)
+    return found ? `${found.customId} (${formatQuantity(found.shares)})` : id
+  }
+
+  protected async submit() {
+    tuiMarkControlAsTouchedAndValidate(this.form)
+    if (this.form.invalid) return
+    this.saving.set(true)
+    this.error.set('')
+    try {
+      const [transaction, note] = this.build()
+      await this.capTable.append([transaction], note)
+      this.context.$implicit.complete()
+    } catch (error) {
+      this.error.set((error as Error).message)
+    } finally {
+      this.saving.set(false)
+    }
+  }
+
+  private build(): [Transaction, string] {
+    const value = this.form.getRawValue()
+    const date = value.date?.toJSON() ?? ''
+    const { id, name } = this.data
+    const ratio = {
+      date,
+      numerator: value.numerator,
+      denominator: value.denominator,
+    }
+    const shares = {
+      date,
+      shares: value.shares,
+      boardApproval: value.board_approval?.toJSON() ?? '',
+      stockholderApproval: value.stockholder_approval?.toJSON() ?? '',
+    }
+    const count = () => formatQuantity(value.shares)
+    switch (this.data.kind) {
+      case 'split':
+        return [
+          classSplit(this.pkg, id, ratio, newEntityId),
+          `Split ${name} ${value.numerator} for ${value.denominator}`,
+        ]
+      case 'ratio':
+        return [
+          classConversionRatio(this.pkg, id, ratio, newEntityId),
+          `Set the conversion ratio of ${name} to ${value.numerator} for ${value.denominator}`,
+        ]
+      case 'authorized':
+        return [
+          classAuthorization(this.pkg, id, shares, newEntityId),
+          `Set the authorized shares of ${name} to ${count()}`,
+        ]
+      case 'reserved':
+        return [
+          poolAdjustment(this.pkg, id, shares, newEntityId),
+          `Set the reserve of ${name} to ${count()}`,
+        ]
+      case 'return':
+        return [
+          poolReturn(
+            this.pkg,
+            id,
+            { date, securityId: value.security_id, quantity: value.shares },
+            newEntityId,
+          ),
+          `Returned ${count()} retired shares of ${this.retired().find(r => r.securityId === value.security_id)?.customId} to ${name}`,
+        ]
+    }
+  }
+}
+
+export const EVENT = new PolymorpheusComponent(CapTableEvent)
