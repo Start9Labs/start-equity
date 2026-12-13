@@ -5,6 +5,7 @@ import type {
   ExerciseRequest,
   FieldChange,
   HolderEquity,
+  IsoView,
   IsoDate,
   ModificationReason,
   ObjectKind,
@@ -224,6 +225,13 @@ export abstract class ApiService {
     approval: ExerciseApproval,
   ): Promise<{ seq: number; transactions: Transaction[] }>
   abstract rejectExercise(id: number, reason: string): Promise<void>
+  /** A stakeholder's ISO grants as of the equity view's date; a holder's own only. */
+  abstract iso(
+    stakeholderId: string,
+    asOf: IsoDate,
+    signal: AbortSignal,
+    basedOn?: number,
+  ): Promise<IsoView>
   /** Terminates a stakeholder at version `basedOn`; refused when another save came first. */
   abstract terminate(
     stakeholderId: string,
@@ -429,6 +437,22 @@ export class LiveApiService implements ApiService {
       'POST',
       `/_api/stakeholders/${encodeURIComponent(stakeholderId)}/termination`,
       { basedOn, ...input },
+    )
+  }
+
+  iso(
+    stakeholderId: string,
+    asOf: IsoDate,
+    signal: AbortSignal,
+    basedOn?: number,
+  ): Promise<IsoView> {
+    const query = new URLSearchParams({ asOf })
+    if (basedOn !== undefined) query.set('basedOn', String(basedOn))
+    return this.call(
+      'GET',
+      `/_api/stakeholders/${encodeURIComponent(stakeholderId)}/iso?${query}`,
+      undefined,
+      signal,
     )
   }
 

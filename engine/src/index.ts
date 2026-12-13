@@ -81,6 +81,17 @@ export {
   warrantExerciseTriggers,
 } from './issue.ts'
 export {
+  ISO_ANNUAL_LIMIT,
+  isoLimit,
+  isoView,
+  type IsoGrant,
+  type IsoHistory,
+  type IsoReport,
+  type IsoTermination,
+  type IsoView,
+  type IsoYear,
+} from './iso.ts'
+export {
   expiredOptions,
   expireOptions,
   formerRelationship,

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -9,13 +9,15 @@ import { referenceCompany } from '@start-equity/engine/fixture/reference-company
 import { signIn, userForToken } from './auth.ts'
 import { openDatabase } from './db.ts'
 
-/** A database in `dir` migrated only through `version`. */
+/** An empty database with the schema at the given version. */
 const migratedThrough = (dir: string, version: number) => {
   const db = new DatabaseSync(join(dir, 'start-equity.db'))
-  for (const file of ['001-initial.sql', '002-import.sql'].slice(0, version)) {
-    db.exec(
-      readFileSync(new URL(`../migrations/${file}`, import.meta.url), 'utf8'),
-    )
+  db.exec('PRAGMA foreign_keys = OFF')
+  const migrations = new URL('../migrations/', import.meta.url)
+  for (const file of readdirSync(migrations).sort()) {
+    if (/^\d{3}-.+\.sql$/.test(file) && Number(file.slice(0, 3)) <= version) {
+      db.exec(readFileSync(new URL(file, migrations), 'utf8'))
+    }
   }
   db.exec(`PRAGMA user_version = ${version}`)
   return db
@@ -99,4 +101,36 @@ test('users, their sessions and what they saved survive the accounts migration',
   )
   db.exec('DELETE FROM user')
   assert.equal(db.prepare('SELECT count(*) AS n FROM session').get()?.['n'], 0)
+})
+
+test('a recorded termination keeps its effective date and original lineage on upgrade', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'start-equity-'))
+  const before = migratedThrough(dir, 7)
+  before.exec(`
+    INSERT INTO package_version (seq, package, note, replaces) VALUES
+      (1, '{}', 'imported', 1), (2, '{}', 'terminated', 0), (3, '{}', 'replaced', 1);
+    INSERT INTO audit_log (action, subject, note, package_seq) VALUES
+      ('stakeholder.terminated', 'stakeholder:sh-dev',
+       'Terminated Dev on 2025-07-01 (voluntary, for good reason)', 2);
+  `)
+  before.close()
+
+  const db = openDatabase(dir)
+  assert.deepEqual(
+    {
+      ...db
+        .prepare(
+          'SELECT stakeholder_id, lineage, date, type, package_seq FROM termination',
+        )
+        .get(),
+    },
+    {
+      stakeholder_id: 'sh-dev',
+      lineage: 1,
+      date: '2025-07-01',
+      type: 'VOLUNTARY_GOOD_CAUSE',
+      package_seq: 2,
+    },
+  )
+  db.close()
 })

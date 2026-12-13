@@ -1,0 +1,118 @@
+import { Component, computed, inject, input, resource } from '@angular/core'
+import { TuiTable } from '@taiga-ui/addon-table'
+import { TuiIcon, TuiLoader, TuiNotification, TuiTitle } from '@taiga-ui/core'
+import {
+  TuiCardLarge,
+  tuiCardOptionsProvider,
+  TuiHeader,
+} from '@taiga-ui/layout'
+import { MoneyPipe, QuantityPipe } from '../pipes/format'
+import { ApiService } from '../services/api.service'
+import { CapTableService } from '../services/cap-table.service'
+
+@Component({
+  selector: 'article[appIso]',
+  template: `
+    <header tuiHeader="body-l">
+      <tui-icon icon="@tui.landmark" />
+      <hgroup tuiTitle>
+        <h3>ISO and NSO</h3>
+        @if (grant(); as grant) {
+          <p tuiSubtitle>
+            {{ grant.iso | quantity }} ISO, {{ grant.nso | quantity }} NSO under
+            the $100,000 annual limit, at {{ grant.fmv | money }} per original
+            share. Counts are in the grant's original share units.
+          </p>
+        }
+      </hgroup>
+    </header>
+    @if (grant()?.isoUntil ?? skipped()?.isoUntil; as until) {
+      <div tuiNotification appearance="info">
+        Exercises after {{ until }} do not meet the ISO employment rule. The
+        grant's exercise deadline may be earlier.
+      </div>
+    }
+    @if (report.error()) {
+      <div tuiNotification appearance="negative">
+        The ISO split couldn't be loaded.
+      </div>
+    } @else if (report.isLoading()) {
+      <tui-loader size="s" />
+    } @else if (grant(); as grant) {
+      <table tuiTable class="g-table">
+        <thead>
+          <tr>
+            <th tuiTh>Year</th>
+            <th tuiTh class="g-num">Shares counted</th>
+            <th tuiTh class="g-num">Value at grant</th>
+            <th tuiTh class="g-num">ISO</th>
+            <th tuiTh class="g-num">NSO</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (year of grant.years; track year.year) {
+            <tr>
+              <td tuiTd>{{ year.year }}</td>
+              <td tuiTd class="g-num" data-label="Shares counted">
+                {{ year.shares | quantity }}
+              </td>
+              <td tuiTd class="g-num" data-label="Value at grant">
+                {{ { amount: year.value, currency: 'USD' } | money }}
+              </td>
+              <td tuiTd class="g-num" data-label="ISO">
+                {{ year.iso | quantity }}
+              </td>
+              <td tuiTd class="g-num" data-label="NSO">
+                {{ year.nso | quantity }}
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    } @else if (skipped(); as skipped) {
+      <p>The $100,000 limit can't be applied: {{ skipped.reason }}.</p>
+    } @else {
+      <p>No ISO split for this grant on the selected date.</p>
+    }
+  `,
+  providers: [
+    tuiCardOptionsProvider({ space: 'compact', appearance: 'floating' }),
+  ],
+  hostDirectives: [TuiCardLarge],
+  imports: [
+    MoneyPipe,
+    QuantityPipe,
+    TuiHeader,
+    TuiIcon,
+    TuiLoader,
+    TuiNotification,
+    TuiTable,
+    TuiTitle,
+  ],
+})
+export class Iso {
+  private readonly api = inject(ApiService)
+  private readonly capTable = inject(CapTableService)
+  private readonly view = computed(() =>
+    this.report.hasValue() ? this.report.value() : undefined,
+  )
+
+  protected readonly report = resource({
+    params: () => ({
+      id: this.stakeholderId(),
+      asOf: this.capTable.asOf(),
+      seq: this.capTable.packageSeq() ?? undefined,
+    }),
+    loader: ({ params, abortSignal }) =>
+      this.api.iso(params.id, params.asOf, abortSignal, params.seq),
+  })
+  protected readonly grant = computed(() =>
+    this.view()?.grants.find(g => g.securityId === this.securityId()),
+  )
+  protected readonly skipped = computed(() =>
+    this.view()?.skipped.find(s => s.securityId === this.securityId()),
+  )
+
+  public readonly securityId = input.required<string>()
+  public readonly stakeholderId = input.required<string>()
+}

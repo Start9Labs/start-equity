@@ -9,6 +9,7 @@ import {
 } from './ledger.ts'
 import {
   exercisePriceKey,
+  isIsoOption,
   relatedSecurityIds,
   type IsoDate,
   type Monetary,
@@ -89,6 +90,7 @@ export function securityView(
     accepted: security.accepted ?? null,
     currency,
     instrumentType: instrumentType(issuance),
+    isIso: isIsoOption(issuance),
     stockClassId: security.stockClassId,
     stockPlanId: security.stockPlanId,
     price: price && money(price),

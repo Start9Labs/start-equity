@@ -16,7 +16,6 @@ import type {
   VestingTransaction,
 } from './ocf/index.ts'
 import {
-  effectiveVestingTermsId,
   isEquityCompensationExercise,
   isIssuance,
   isSecurityTransaction,
@@ -24,7 +23,12 @@ import {
   relatedSecurityIds,
 } from './ocf/index.ts'
 import { EngineError, type Package } from './package.ts'
-import { vestedAsOf, vestingSchedule, type Tranche } from './vesting.ts'
+import {
+  issuanceVesting,
+  vestedAsOf,
+  vestingSchedule,
+  type Tranche,
+} from './vesting.ts'
 
 export type SecurityKind =
   'stock' | 'equity_compensation' | 'convertible' | 'warrant'
@@ -1172,11 +1176,7 @@ function scheduleFor(
   orderById: ReadonlyMap<string, number>,
 ) {
   const { issuance } = sec
-  const termsId = effectiveVestingTermsId(issuance)
-  const vestingTerms = termsId ? terms.get(termsId) : undefined
-  if (termsId && !vestingTerms) {
-    throw new EngineError(`${issuance.id}: no vesting terms ${termsId}`)
-  }
+  const inputs = issuanceVesting(issuance, terms)
   const scaled = (amount: Numeric, tx: { date: IsoDate; id: string }) =>
     numeric(
       sec.splits
@@ -1191,16 +1191,12 @@ function scheduleFor(
         ),
     )
   return vestingSchedule({
+    ...inputs,
     quantity: sec.quantity,
-    issuanceDate: sec.date,
-    terms: vestingTerms,
-    vestings:
-      'vestings' in issuance
-        ? issuance.vestings?.map(v => ({
-            ...v,
-            amount: scaled(v.amount, issuance),
-          }))
-        : undefined,
+    vestings: inputs.vestings?.map(v => ({
+      ...v,
+      amount: scaled(v.amount, issuance),
+    })),
     transactions: sec.transactions
       .filter((tx): tx is VestingTransaction => isVestingTransaction(tx))
       .map(tx =>

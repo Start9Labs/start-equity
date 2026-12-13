@@ -428,6 +428,8 @@ describe('recording against a security', () => {
     const { seq: basedOn } = await latest(admin)
     const terminate = (body: object) =>
       call('POST', '/stakeholders/sh-dev/termination', body, admin)
+    const report = (date: string) =>
+      call('GET', `/stakeholders/sh-dev/iso?asOf=${date}`, undefined, admin)
     const input = {
       basedOn,
       date: '2025-07-01',
@@ -479,5 +481,33 @@ describe('recording against a security', () => {
         after: '2025-09-29',
       },
     ])
+    const before = await (await report('2025-06-30')).json()
+    assert.equal(before.grants[0].isoUntil, undefined)
+    assert.equal((await report('not-a-date')).status, 400)
+    const iso = await (await report('2025-07-01')).json()
+    assert.equal(iso.grants[0].isoUntil, '2025-10-01')
+    assert.equal(iso.grants[0].iso, '72500')
+    assert.equal(iso.grants[0].nso, '0')
+
+    const cancellation = now.package.transactions.find(
+      tx =>
+        tx.object_type === 'TX_EQUITY_COMPENSATION_CANCELLATION' &&
+        tx.security_id === 'sec-opt-1' &&
+        tx.date === input.date,
+    )!
+    const reversed = await call(
+      'POST',
+      '/reversals',
+      {
+        basedOn: now.seq,
+        transactionId: cancellation.id,
+        reason: 'Restore the cancelled shares',
+      },
+      admin,
+    )
+    assert.equal(reversed.status, 200)
+    const restored = await (await report('2025-07-01')).json()
+    assert.equal(restored.grants[0].isoUntil, '2025-10-01')
+    assert.equal(restored.grants[0].iso, '65000')
   })
 })

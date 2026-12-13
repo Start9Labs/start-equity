@@ -2,7 +2,7 @@ import { mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
-import { returnToPool, type Package } from '@start-equity/engine'
+import { isIsoDate, returnToPool, type Package } from '@start-equity/engine'
 
 const migrations = fileURLToPath(new URL('../migrations/', import.meta.url))
 
@@ -34,6 +34,51 @@ const steps: Record<string, (db: DatabaseSync) => void> = {
       JSON.stringify(returned),
       "Recorded each return to a plan's pool that its default behaviour implied",
     )
+  },
+  '009-backfill-terminations': db => {
+    const types = new Map([
+      ['voluntary', 'VOLUNTARY_OTHER'],
+      ['voluntary, for good reason', 'VOLUNTARY_GOOD_CAUSE'],
+      ['retirement', 'VOLUNTARY_RETIREMENT'],
+      ['involuntary', 'INVOLUNTARY_OTHER'],
+      ['death', 'INVOLUNTARY_DEATH'],
+      ['disability', 'INVOLUNTARY_DISABILITY'],
+      ['for cause', 'INVOLUNTARY_WITH_CAUSE'],
+    ])
+    const legacy = db
+      .prepare(
+        `SELECT id, subject, note, package_seq, user_id, at FROM audit_log
+         WHERE action = 'stakeholder.terminated' ORDER BY id`,
+      )
+      .all()
+    const insert = db.prepare(
+      `INSERT INTO termination (stakeholder_id, lineage, date, type, package_seq, recorded_by, recorded_at)
+       SELECT ?, MAX(seq), ?, ?, ?, ?, ? FROM package_version WHERE replaces = 1 AND seq <= ?`,
+    )
+    for (const row of legacy) {
+      const subject = String(row['subject'])
+      const [, date, label] =
+        / on (\d{4}-\d{2}-\d{2}) \(([^()]+)\)$/.exec(String(row['note'])) ?? []
+      const type = label && types.get(label)
+      const seq = row['package_seq']
+      if (
+        !subject.startsWith('stakeholder:') ||
+        !isIsoDate(date) ||
+        !type ||
+        typeof seq !== 'number'
+      ) {
+        throw new Error(`Unrecognized termination audit entry ${row['id']}`)
+      }
+      insert.run(
+        subject.slice('stakeholder:'.length),
+        date,
+        type,
+        seq,
+        row['user_id'] ?? null,
+        row['at']!,
+        seq,
+      )
+    }
   },
 }
 

@@ -215,6 +215,19 @@ export const isOption = (
     issuance?.object_type === 'TX_PLAN_SECURITY_ISSUANCE') &&
   isOptionType(issuance.compensation_type)
 
+/** Whether an option was designated an ISO, including OCF's legacy tag. */
+export const isIsoOption = (
+  issuance: SecurityIssuance,
+): issuance is EquityCompensationIssuance &
+  (
+    | { compensation_type: 'OPTION_ISO' }
+    | { compensation_type: 'OPTION'; option_grant_type: 'ISO' }
+  ) =>
+  isOption(issuance) &&
+  (issuance.compensation_type === 'OPTION_ISO' ||
+    (issuance.compensation_type === 'OPTION' &&
+      issuance.option_grant_type === 'ISO'))
+
 export const isEquityCompensationExercise = (
   tx: Transaction,
 ): tx is EquityCompensationExercise =>

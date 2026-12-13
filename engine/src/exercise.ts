@@ -2,6 +2,7 @@ import {
   dec,
   numeric,
   NUMERIC_DECIMAL_PLACES,
+  productOfRatios,
   type Decimal,
 } from './decimal.ts'
 import {
@@ -81,6 +82,17 @@ export const exerciseTermsKey = ({
 export type Exercisable =
   { quantity: Decimal; terms: ExerciseTerms } | { reason: string }
 
+/** The option's explicit class, or the sole class named by its plan. */
+export function optionStockClass(
+  stockPlans: readonly StockPlan[],
+  { stockClassId, stockPlanId }: Pick<Security, 'stockClassId' | 'stockPlanId'>,
+): string | undefined {
+  if (stockClassId) return stockClassId
+  const plan = stockPlans.find(p => p.id === stockPlanId)
+  const classes = plan ? planStockClassIds(plan) : []
+  return classes.length === 1 ? classes[0] : undefined
+}
+
 /** An option's vested, unexercised shares, in the snapshot's share units. */
 export function exercisableAt(
   stockPlans: readonly StockPlan[],
@@ -98,11 +110,7 @@ export function exercisableAt(
   if (security.vested.isZero()) {
     return { reason: `None of it is vested on ${date}` }
   }
-  const plan = stockPlans.find(p => p.id === stockPlanId)
-  const planClasses = plan ? planStockClassIds(plan) : []
-  const stockClassId =
-    security.stockClassId ??
-    (planClasses.length === 1 ? planClasses[0] : undefined)
+  const stockClassId = optionStockClass(stockPlans, security)
   if (!stockClassId) return { reason: 'It names no stock class to issue' }
   if (!state.stockClasses.has(stockClassId)) {
     return { reason: `Its stock class cannot issue shares on ${date}` }
@@ -111,13 +119,7 @@ export function exercisableAt(
   if (!price) return { reason: 'It has no exercise price' }
   const strike = dec(price.amount)
   if (strike.lt(0)) return { reason: 'Its exercise price is negative' }
-  const units = security.splits.reduce(
-    (units, { ratio }) => ({
-      numerator: units.numerator.mul(ratio.numerator),
-      denominator: units.denominator.mul(ratio.denominator),
-    }),
-    { numerator: dec(1), denominator: dec(1) },
-  )
+  const units = productOfRatios(security.splits.map(({ ratio }) => ratio))
   const originalCost = strike.mul(units.denominator)
   const amount = numeric(originalCost.div(units.numerator))
   if (!dec(amount).mul(units.numerator).eq(originalCost)) {
@@ -131,10 +133,7 @@ export function exercisableAt(
       stockClassId,
       ...(stockPlanId && { stockPlanId }),
       price: { amount, currency: price.currency },
-      units: {
-        numerator: units.numerator.toFixed(),
-        denominator: units.denominator.toFixed(),
-      },
+      units,
     },
   }
 }
