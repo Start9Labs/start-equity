@@ -19,7 +19,7 @@ import {
 import { TuiButtonLoading, TuiInputDate } from '@taiga-ui/kit'
 import { TuiForm, TuiHeader } from '@taiga-ui/layout'
 import { injectContext, PolymorpheusComponent } from '@taiga-ui/polymorpheus'
-import { CapTableService } from '../../services/cap-table.service'
+import { CapTableService, ledgerToday } from '../../services/cap-table.service'
 import { newEntityId } from '../../services/entity-id'
 
 type Action = 'accept' | 'retract'
@@ -97,6 +97,7 @@ type Action = 'accept' | 'retract'
 })
 class Lifecycle {
   private readonly capTable = inject(CapTableService)
+  private readonly basedOn = this.capTable.loadedLedger().seq
 
   protected readonly context =
     injectContext<
@@ -108,7 +109,7 @@ class Lifecycle {
   protected readonly form = inject(NonNullableFormBuilder).group({
     date: [
       this.retracting
-        ? TuiDay.currentLocal()
+        ? TuiDay.jsonParse(ledgerToday())
         : TuiDay.jsonParse(this.context.data.security.date),
       Validators.required,
     ],
@@ -126,6 +127,7 @@ class Lifecycle {
     try {
       const id = newEntityId()
       await this.capTable.append(
+        this.basedOn,
         [
           this.retracting
             ? retraction(security, id, iso, reason)

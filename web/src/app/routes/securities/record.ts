@@ -8,6 +8,7 @@ import {
 import {
   cancellation,
   conversionTarget,
+  exercise,
   convertibleClasses,
   convertibleConversion,
   recordedConditions,
@@ -56,6 +57,7 @@ export type RecordAction =
   | 'cancel'
   | 'repurchase'
   | 'convert'
+  | 'exercise'
   | 'accelerate'
   | 'vesting'
   | 'reverse'
@@ -93,6 +95,7 @@ const FIELDS: Record<RecordAction, Field[]> = {
   cancel: ['date', 'quantity', 'reason', 'return_to_pool'],
   repurchase: ['date', 'quantity', 'price', 'consideration', 'return_to_pool'],
   convert: ['date', 'quantity', 'price', 'custom_id'],
+  exercise: ['date', 'quantity', 'custom_id', 'consideration'],
   accelerate: ['date', 'quantity', 'reason'],
   vesting: ['condition', 'date'],
   reverse: ['reason'],
@@ -274,7 +277,8 @@ class RecordTransaction {
   private readonly security = this.context.data.security
   private readonly action = this.context.data.action
   private readonly removal = this.context.data.removal
-  private readonly pkg = this.capTable.package()!
+  private readonly ledger = this.capTable.loadedLedger()
+  private readonly pkg = this.ledger.package
   private readonly stockPlan = this.capTable
     .stockPlans()
     .get(this.security.stockPlanId ?? '')
@@ -324,6 +328,7 @@ class RecordTransaction {
     cancel: `Cancel ${this.security.customId}`,
     repurchase: `Repurchase shares of ${this.security.customId}`,
     convert: `Convert ${this.security.customId}`,
+    exercise: `Exercise options of ${this.security.customId}`,
     accelerate: `Accelerate vesting of ${this.security.customId}`,
     vesting: `Record vesting of ${this.security.customId}`,
     reverse: `Reverse the ${removalName(this.removal?.objectType ?? '')} of ${this.security.customId}`,
@@ -338,6 +343,8 @@ class RecordTransaction {
         repurchase:
           'The security stops vesting on this date, so the repurchase must include every unvested share.',
         convert: this.conversionExplanation(),
+        exercise:
+          'Vested options become shares of their class, held in a new certificate, at the exercise price.',
         accelerate:
           'The shares vest on this date instead of on their schedule.',
         vesting:
@@ -350,6 +357,7 @@ class RecordTransaction {
     cancel: 'Cancel security',
     repurchase: 'Repurchase',
     convert: 'Convert',
+    exercise: 'Exercise',
     accelerate: 'Accelerate',
     vesting: 'Record',
     reverse: 'Reverse',
@@ -366,7 +374,9 @@ class RecordTransaction {
     ],
     stakeholder_id: ['', this.required('stakeholder_id')],
     quantity: [
-      this.action === 'transfer' || this.initialTarget
+      this.action === 'transfer' ||
+      this.action === 'exercise' ||
+      this.initialTarget
         ? this.security.vested
         : this.action === 'accelerate'
           ? this.security.unvested
@@ -375,11 +385,14 @@ class RecordTransaction {
     ],
     price: [this.security.price?.amount ?? '', this.required('price')],
     custom_id: [
-      this.action === 'transfer' || this.initialTarget
+      this.action === 'transfer' ||
+      this.action === 'exercise' ||
+      this.initialTarget
         ? suggestedCustomId(
             this.pkg,
             'stock',
             this.initialTarget?.stockClassId ??
+              this.security.exerciseTerms?.stockClassId ??
               this.security.stockClassId ??
               '',
           )
@@ -444,12 +457,13 @@ class RecordTransaction {
     try {
       if (this.action === 'reverse') {
         await this.capTable.reverse(
+          this.ledger.seq,
           this.removal!.id,
           this.form.getRawValue().reason,
         )
       } else {
         const [transactions, note] = this.build()
-        await this.capTable.append(transactions, note)
+        await this.capTable.append(this.ledger.seq, transactions, note)
       }
       this.context.$implicit.complete()
     } catch (error) {
@@ -496,6 +510,16 @@ class RecordTransaction {
         return [
           repurchase(this.pkg, id, input, newEntityId),
           `Repurchased ${shares} shares of ${customId}`,
+        ]
+      case 'exercise':
+        return [
+          exercise(
+            this.pkg,
+            id,
+            { ...input, customId: value.custom_id },
+            newEntityId,
+          ).transactions,
+          `Exercised ${shares} options of ${customId}`,
         ]
       case 'convert': {
         if (this.security.kind === 'stock') {

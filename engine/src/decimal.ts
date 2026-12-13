@@ -24,6 +24,8 @@ export const sum = (values: Iterable<Decimal>): Decimal => {
   return total
 }
 
+export const NUMERIC_DECIMAL_PLACES = 10
+
 /** OCF `Numeric`: a decimal string with at most ten fractional digits. */
 export const numeric = (value: Decimal): Numeric =>
-  value.toFixed(10).replace(/\.?0+$/, '')
+  value.toFixed(NUMERIC_DECIMAL_PLACES).replace(/\.?0+$/, '')

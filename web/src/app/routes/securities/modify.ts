@@ -45,7 +45,7 @@ import {
   TuiHeader,
 } from '@taiga-ui/layout'
 import { map, startWith } from 'rxjs'
-import { CapTableService } from '../../services/cap-table.service'
+import { CapTableService, ledgerToday } from '../../services/cap-table.service'
 import { COMPENSATION_TYPES, ISSUANCE_TYPES } from '../drafts/labels'
 
 const day = (date: string) => (date ? TuiDay.jsonParse(date) : null)
@@ -250,7 +250,7 @@ class ModifyForm {
       this.package,
       this.issuance.security_id,
       changes,
-      TuiDay.currentLocal().toJSON(),
+      ledgerToday(),
     )
   })
 

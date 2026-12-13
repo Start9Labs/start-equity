@@ -65,6 +65,10 @@ export const routes: Routes = [
             loadComponent: () => import('./routes/documents'),
           },
           {
+            path: 'exercises',
+            loadComponent: () => import('./routes/exercises'),
+          },
+          {
             path: '',
             canMatch: [only('admin')],
             children: [

@@ -38,9 +38,11 @@ import {
   TransactionTypePipe,
 } from '../../pipes/labels'
 import { ApiService } from '../../services/api.service'
-import { CapTableService } from '../../services/cap-table.service'
+import { CapTableService, ledgerToday } from '../../services/cap-table.service'
 import { SessionService } from '../../services/session.service'
+import { ExercisesService } from '../../services/exercises.service'
 import { LIFECYCLE } from './lifecycle'
+import { REQUEST_EXERCISE } from './request-exercise'
 import { RECORD, type RecordAction } from './record'
 
 type MenuAction = RecordAction | 'accept' | 'retract'
@@ -51,6 +53,7 @@ const MENU: [MenuAction, string][] = [
   ['repurchase', 'Repurchase'],
   ['cancel', 'Cancellation'],
   ['convert', 'Conversion'],
+  ['exercise', 'Exercise'],
   ['accelerate', 'Vesting acceleration'],
   ['vesting', 'Vesting start or event'],
   ['retract', 'Retraction'],
@@ -82,7 +85,12 @@ const MENU: [MenuAction, string][] = [
         </hgroup>
         @let pending = security.status === 'outstanding' && !security.accepted;
         @let admin = session.user()?.role === 'admin';
-        @if (admin || (pending && session.user()?.role === 'holder')) {
+        @let mine = session.user()?.role === 'holder';
+        @let canExercise =
+          mine &&
+          exercises.latest(security.id)?.status !== 'pending' &&
+          security.exerciseTerms;
+        @if (admin || (mine && (pending || canExercise))) {
           <aside tuiAccessories>
             @if (admin) {
               <a
@@ -112,11 +120,7 @@ const MENU: [MenuAction, string][] = [
                   </tui-data-list>
                 </button>
               }
-            } @else if (service.asOf() === today) {
-              <button tuiButton size="s" (click)="accept(security)">
-                Accept
-              </button>
-            } @else {
+            } @else if (service.asOf() !== today) {
               <a
                 tuiButton
                 size="s"
@@ -125,10 +129,51 @@ const MENU: [MenuAction, string][] = [
               >
                 View today
               </a>
+            } @else {
+              @if (canExercise) {
+                <button
+                  tuiButton
+                  appearance="secondary"
+                  size="s"
+                  (click)="requestExercise(security, canExercise)"
+                >
+                  Exercise
+                </button>
+              }
+              @if (pending) {
+                <button tuiButton size="s" (click)="accept(security)">
+                  Accept
+                </button>
+              }
             }
           </aside>
         }
       </header>
+      @if (exercises.latest(security.id); as request) {
+        @if (request.status === 'pending') {
+          <div tuiNotification appearance="info">
+            {{ mine ? 'You' : request.requestedBy }} asked on
+            {{ request.requestedAt.slice(0, 10) }} to exercise
+            {{ request.quantity | quantity }} options, paying by
+            {{ request.payment }}.
+            @if (admin) {
+              <a tuiLink routerLink="/exercises">Review it</a>
+            } @else if (mine) {
+              The company will review it.
+            }
+          </div>
+        } @else if (mine && request.status === 'approved') {
+          <div tuiNotification appearance="positive">
+            The company approved your request of
+            {{ request.requestedAt.slice(0, 10) }}.
+          </div>
+        } @else if (mine && request.status === 'rejected') {
+          <div tuiNotification appearance="negative">
+            The company rejected your request of
+            {{ request.requestedAt.slice(0, 10) }}: {{ request.reason }}
+          </div>
+        }
+      }
       <section [appTiles]="tiles()"></section>
 
       <app-documents [target]="documentTarget()" />
@@ -332,7 +377,8 @@ export default class SecurityDetail {
 
   protected readonly service = inject(CapTableService)
   protected readonly session = inject(SessionService)
-  protected readonly today = new Date().toISOString().slice(0, 10)
+  protected readonly exercises = inject(ExercisesService)
+  protected readonly today = ledgerToday()
 
   public readonly id = input.required<string>()
 
@@ -378,7 +424,8 @@ export default class SecurityDetail {
   protected readonly tiles = computed((): Tile[] => {
     const security = this.security()
     if (!security) return []
-    const { currency, price, stockClassId, stockPlanId } = security
+    const { currency, exerciseTerms, stockClassId, stockPlanId } = security
+    const price = exerciseTerms?.price ?? security.price
     const amount = (value: string) =>
       `${formatQuantity(value)}${currency ? ` ${currency}` : ''}`
     const counters = (
@@ -410,7 +457,9 @@ export default class SecurityDetail {
                   ? 'Share price'
                   : isSar(security.instrumentType)
                     ? 'Base price'
-                    : 'Exercise price',
+                    : security.kind === 'equity_compensation' && !exerciseTerms
+                      ? 'Grant exercise price'
+                      : 'Exercise price',
               value: formatMoney(price),
             },
           ]
@@ -479,6 +528,7 @@ export default class SecurityDetail {
       transfer: outstanding && security.kind === 'stock',
       repurchase: outstanding && security.kind === 'stock',
       cancel: outstanding,
+      exercise: !!security.exerciseTerms,
       convert:
         outstanding &&
         (security.kind === 'convertible' ||
@@ -491,6 +541,15 @@ export default class SecurityDetail {
     }
     return MENU.filter(([action]) => available[action])
   })
+
+  protected requestExercise(
+    security: SecurityView,
+    terms: NonNullable<SecurityView['exerciseTerms']>,
+  ) {
+    this.dialogs
+      .open(REQUEST_EXERCISE, { data: { security, terms } })
+      .subscribe()
+  }
 
   protected record(security: SecurityView, action: MenuAction) {
     this.dialogs

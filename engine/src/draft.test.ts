@@ -120,11 +120,16 @@ test('a SAR stores and displays its base price as valid OCF', () => {
     assertValidOcf(pkg)
     assert.ok('base_price' in issuance)
     assert.equal('exercise_price' in issuance, false)
-    const { securities } = snapshot(pkg, '2026-02-01')
-    assert.deepEqual(securityView(securities.get('sar')!, securities).price, {
-      amount: '0.35',
-      currency: 'USD',
-    })
+    const state = snapshot(pkg, '2026-02-01')
+    const { securities } = state
+    const view = securityView(
+      securities.get('sar')!,
+      securities,
+      pkg.stockPlans,
+      state,
+    )
+    assert.deepEqual(view.price, { amount: '0.35', currency: 'USD' })
+    assert.equal(view.exerciseTerms, undefined)
   }
 })
 

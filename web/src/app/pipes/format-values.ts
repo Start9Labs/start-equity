@@ -1,11 +1,14 @@
 import {
   dec,
+  NUMERIC_DECIMAL_PLACES,
   type Decimal,
   type Monetary,
   type Numeric,
 } from '@start-equity/engine'
 
-const grouped = new Intl.NumberFormat('en-US', { maximumFractionDigits: 10 })
+const grouped = new Intl.NumberFormat('en-US', {
+  maximumFractionDigits: NUMERIC_DECIMAL_PLACES,
+})
 
 // TypeScript's signature omits ECMA-402's exact decimal-string overload.
 const formatExact = (formatter: Intl.NumberFormat, value: string): string =>
@@ -18,21 +21,39 @@ export const formatQuantity = (
 ): string => {
   if (value === undefined) return ''
   const exact = dec(value)
-  return exact.isZero() ? zero : formatExact(grouped, exact.toFixed(10))
+  return exact.isZero()
+    ? zero
+    : formatExact(grouped, exact.toFixed(NUMERIC_DECIMAL_PLACES))
 }
 
 /** A fraction as a percentage with two decimals. */
 export const formatOwnership = (value: Decimal | undefined): string =>
   value ? `${value.mul(100).toFixed(2)}%` : ''
 
-export const formatMoney = (value: Monetary | undefined): string =>
+export const formatMoney = (
+  value: Monetary | undefined,
+  maximumFractionDigits = NUMERIC_DECIMAL_PLACES,
+): string =>
   value
     ? formatExact(
         new Intl.NumberFormat('en-US', {
           style: 'currency',
           currency: value.currency,
-          maximumFractionDigits: 10,
+          maximumFractionDigits,
         }),
         value.amount,
       )
     : ''
+
+/** The product can have twice the precision of either OCF field. */
+export const formatExerciseCost = (
+  quantity: Numeric,
+  price: Monetary,
+): string =>
+  formatMoney(
+    {
+      amount: dec(quantity).mul(price.amount).toFixed(),
+      currency: price.currency,
+    },
+    NUMERIC_DECIMAL_PLACES * 2,
+  )

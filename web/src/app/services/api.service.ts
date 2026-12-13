@@ -2,6 +2,7 @@ import { Service } from '@angular/core'
 import type {
   Document,
   DraftValue,
+  ExerciseRequest,
   FieldChange,
   HolderEquity,
   IsoDate,
@@ -78,6 +79,12 @@ export interface ActivityLog {
   /** First package version of the current cap table, or zero before import. */
   lineage: number
   entries: ChangeEntry[]
+}
+
+export interface ExerciseApproval {
+  date: IsoDate
+  customId: string
+  consideration: string
 }
 
 export interface Invitation {
@@ -196,6 +203,23 @@ export abstract class ApiService {
   abstract documentFile(id: string, basedOn: number): Promise<ArrayBuffer>
   /** Records the signed-in holder's acceptance of one of their securities, dated today. */
   abstract acceptMine(securityId: string): Promise<{ seq: number }>
+  /** Every request in the current cap table; admins and viewers. */
+  abstract exercises(): Promise<ExerciseRequest[]>
+  /** The signed-in holder's own requests. */
+  abstract myExercises(): Promise<ExerciseRequest[]>
+  abstract requestExercise(
+    securityId: string,
+    quantity: string,
+    payment: string,
+    termsKey: string,
+  ): Promise<{ id: number }>
+  /** Records the exercise at version `basedOn`; refused when another save came first. */
+  abstract approveExercise(
+    id: number,
+    basedOn: number,
+    approval: ExerciseApproval,
+  ): Promise<{ seq: number; transactions: Transaction[] }>
+  abstract rejectExercise(id: number, reason: string): Promise<void>
   abstract drafts(): Promise<Draft[]>
   abstract saveDraft(edit: DraftEdit, basedOn: number): Promise<void>
   abstract deleteDraft(id: string, revision: number): Promise<void>
@@ -351,6 +375,43 @@ export class LiveApiService implements ApiService {
       ...edit,
       basedOn,
     })
+  }
+
+  exercises(): Promise<ExerciseRequest[]> {
+    return this.call('GET', '/_api/exercises')
+  }
+
+  myExercises(): Promise<ExerciseRequest[]> {
+    return this.call('GET', '/_api/my-equity/exercises')
+  }
+
+  requestExercise(
+    securityId: string,
+    quantity: string,
+    payment: string,
+    termsKey: string,
+  ): Promise<{ id: number }> {
+    return this.call('POST', '/_api/my-equity/exercises', {
+      securityId,
+      quantity,
+      payment,
+      termsKey,
+    })
+  }
+
+  approveExercise(
+    id: number,
+    basedOn: number,
+    approval: ExerciseApproval,
+  ): Promise<{ seq: number; transactions: Transaction[] }> {
+    return this.call('POST', `/_api/exercises/${id}/approve`, {
+      basedOn,
+      ...approval,
+    })
+  }
+
+  rejectExercise(id: number, reason: string): Promise<void> {
+    return this.call('POST', `/_api/exercises/${id}/reject`, { reason })
   }
 
   deleteDraft(id: string, revision: number): Promise<void> {

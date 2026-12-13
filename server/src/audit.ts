@@ -32,6 +32,12 @@ const json = (value: unknown) =>
 
 export const userSubject = (id: number) => `user:${id}`
 
+/** Records one change in the change log, inside the write that makes it. */
+export type AuditRecord = (
+  user: { id: number; username: string },
+  entry: AuditEntry,
+) => void
+
 export function auditLog(db: DatabaseSync) {
   const record = (
     user: { id: number; username: string },

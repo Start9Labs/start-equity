@@ -7,6 +7,10 @@ import {
   documentsForHolder,
   draftIssuance,
   EngineError,
+  exercisable,
+  exercise,
+  exerciseQuantity,
+  exerciseTermsKey,
   holderEquity,
   isAcceptance,
   isDraftValue,
@@ -48,8 +52,9 @@ import {
   userForToken,
   type User,
 } from './auth.ts'
-import { auditLog, userSubject } from './audit.ts'
+import { auditLog, userSubject, type AuditRecord } from './audit.ts'
 import { draftStore, isDraftRevision } from './drafts.ts'
+import { exerciseStore } from './exercises.ts'
 import { fileStore } from './files.ts'
 import type { Mailer } from './mail.ts'
 import {
@@ -88,9 +93,13 @@ const sessionUser = ({ username, role, stakeholderId }: User) => ({
   stakeholderId,
 })
 
+const EXERCISE_ALREADY_DECIDED = Symbol('exercise already decided')
+
 const utcToday = () => new Date().toISOString().slice(0, 10)
 
 const auditActions: Partial<Record<Transaction['object_type'], string>> = {
+  TX_EQUITY_COMPENSATION_EXERCISE: 'security.exercised',
+  TX_PLAN_SECURITY_EXERCISE: 'security.exercised',
   TX_STOCK_REPURCHASE: 'security.repurchased',
   TX_STOCK_PLAN_RETURN_TO_POOL: 'security.returned_to_pool',
   TX_STOCK_CONVERSION: 'security.converted',
@@ -193,6 +202,7 @@ export function createApp(
   const files = documentsDir === undefined ? undefined : fileStore(documentsDir)
   const attempts = new Map<string, { count: number; reset: number }>()
   const drafts = draftStore(db)
+  const exercises = exerciseStore(db)
   const audit = auditLog(db)
 
   const latest = () => {
@@ -253,6 +263,22 @@ export function createApp(
         invited: !!invited,
         current: user['role'] !== 'holder' || !!current,
       }))
+
+  /** An undeliverable notification does not undo a recorded request. */
+  const notifyAdmins = async (subject: string, text: string) => {
+    if (!mailer) return
+    const admins = db
+      .prepare(
+        "SELECT username FROM user WHERE role = 'admin' AND password_hash IS NOT NULL",
+      )
+      .all() as { username: string }[]
+    for (const { username } of admins) {
+      if (!username.includes('@')) continue
+      try {
+        await mailer(username, subject, text)
+      } catch {}
+    }
+  }
 
   /** Delivery failure does not invalidate the invitation. */
   const sendInvitation = async (
@@ -348,6 +374,29 @@ export function createApp(
         .run(JSON.stringify(pkg), note, user, Number(replaces)).lastInsertRowid,
     )
 
+  /** Writes a validated ledger version and its transaction entries inside the caller's audit transaction. */
+  const saveAppend = (
+    next: Package,
+    transactions: readonly Transaction[],
+    note: string,
+    user: User,
+    record: AuditRecord,
+  ) => {
+    const seq = saveVersion(next, note, user.id, false)
+    for (const tx of transactions) {
+      record(user, {
+        action: auditAction(tx),
+        ...auditSubject(next, tx),
+        note:
+          'reason_text' in tx && typeof tx.reason_text === 'string'
+            ? tx.reason_text
+            : note,
+        packageSeq: seq,
+      })
+    }
+    return seq
+  }
+
   const append = (
     req: Request,
     res: Response,
@@ -360,25 +409,11 @@ export function createApp(
       res.status(422).json({ error: prepared.problem })
       return
     }
-    const { pkg: next } = prepared
     const { user } = req as Authed
-    res.json({
-      seq: audit.write(record => {
-        const seq = saveVersion(next, note, user.id, false)
-        for (const tx of transactions) {
-          record(user, {
-            action: auditAction(tx),
-            ...auditSubject(next, tx),
-            note:
-              'reason_text' in tx && typeof tx.reason_text === 'string'
-                ? tx.reason_text
-                : note,
-            packageSeq: seq,
-          })
-        }
-        return seq
-      }),
-    })
+    const seq = audit.write(record =>
+      saveAppend(prepared.pkg, transactions, note, user, record),
+    )
+    res.json({ seq })
   }
 
   const setSession = (req: Request, res: Response, token: string) =>
@@ -607,6 +642,235 @@ export function createApp(
         [acceptance(security, randomUUID(), today)],
         `${security.customId} accepted by ${user.username}`,
       )
+    })
+    .get('/_api/my-equity/exercises', authenticate, (req, res) => {
+      const { user } = req as Authed
+      const row = latest()
+      res.set('Cache-Control', 'no-store')
+      if (
+        user.role !== 'holder' ||
+        !row ||
+        !inCurrentLineage(row, user.holderPackageSeq)
+      ) {
+        res.json([])
+        return
+      }
+      res.json(exercises.list(row.lineage, user.stakeholderId ?? ''))
+    })
+    .post('/_api/my-equity/exercises', authenticate, (req, res) => {
+      const { user } = req as Authed
+      const { securityId, quantity, payment, termsKey } = req.body ?? {}
+      const row = latest()
+      if (
+        user.role !== 'holder' ||
+        !row ||
+        !inCurrentLineage(row, user.holderPackageSeq)
+      ) {
+        res.status(403).json({ error: 'Only a holder can request an exercise' })
+        return
+      }
+      const paymentMethod = typeof payment === 'string' ? payment.trim() : ''
+      if (
+        typeof securityId !== 'string' ||
+        typeof quantity !== 'string' ||
+        typeof termsKey !== 'string' ||
+        !paymentMethod
+      ) {
+        res.status(400).json({
+          error:
+            'Expected a security, exercise terms, how many options and how you will pay',
+        })
+        return
+      }
+      const today = utcToday()
+      const issuance = issuanceOf(row.package, securityId)
+      if (
+        !issuance ||
+        issuance.stakeholder_id !== user.stakeholderId ||
+        issuance.date > today
+      ) {
+        res.status(404).json({ error: 'No such security of yours' })
+        return
+      }
+      const available = exercisable(row.package, securityId, today)
+      if ('reason' in available) {
+        res.status(422).json({ error: available.reason })
+        return
+      }
+      if (termsKey !== exerciseTermsKey(available.terms)) {
+        res.status(409).json({
+          error: 'The exercise terms have changed. Reload and try again.',
+        })
+        return
+      }
+      let shares: string
+      try {
+        shares = exerciseQuantity(available.quantity, quantity, today)
+      } catch (error) {
+        if (!(error instanceof EngineError)) throw error
+        res.status(422).json({ error: error.message })
+        return
+      }
+      const id = audit.write(record => {
+        const id = exercises.create({
+          securityId,
+          stakeholderId: issuance.stakeholder_id,
+          lineage: row.lineage,
+          quantity: shares,
+          terms: available.terms,
+          payment: paymentMethod,
+          userId: user.id,
+        })
+        if (id !== undefined) {
+          record(user, {
+            action: 'exercise.requested',
+            subject: securityId,
+            label: issuance.custom_id,
+            note: `${shares} options; ${paymentMethod}`,
+          })
+        }
+        return id
+      })
+      if (id === undefined) {
+        res
+          .status(409)
+          .json({ error: 'This security already has a request waiting' })
+        return
+      }
+      res.json({ id })
+      void notifyAdmins(
+        `Exercise request for ${issuance.custom_id}`,
+        `${user.username} asks to exercise ${shares} options of ${issuance.custom_id}.\n\nOpen StartEquity and go to Exercises to review the request.\n`,
+      )
+    })
+    .get('/_api/exercises', authenticate, (req, res) => {
+      const { user } = req as Authed
+      const row = latest()
+      if (user.role === 'holder') {
+        res.status(403).json({ error: 'Only an admin or viewer can see these' })
+        return
+      }
+      res
+        .set('Cache-Control', 'no-store')
+        .json(row ? exercises.list(row.lineage) : [])
+    })
+    .post('/_api/exercises/:id/approve', authenticate, admin, (req, res) => {
+      const { basedOn, date, customId, consideration = '' } = req.body ?? {}
+      if (
+        typeof date !== 'string' ||
+        typeof customId !== 'string' ||
+        typeof consideration !== 'string'
+      ) {
+        res.status(400).json({
+          error: 'Expected a date, a certificate ID and the consideration',
+        })
+        return
+      }
+      const row = observedVersion(basedOn, res)
+      if (!row) return
+      const request = exercises.get(Number(req.params['id']), row.lineage)
+      if (!request) {
+        res.status(404).json({ error: 'No such request' })
+        return
+      }
+      if (request.status !== 'pending') {
+        res.status(409).json({ error: `It was already ${request.status}` })
+        return
+      }
+      let result: ReturnType<typeof exercise>
+      try {
+        result = exercise(
+          row.package,
+          request.securityId,
+          { date, quantity: request.quantity, customId, consideration },
+          randomUUID,
+        )
+      } catch (error) {
+        if (!(error instanceof EngineError)) throw error
+        res.status(422).json({ error: error.message })
+        return
+      }
+      const { transactions, terms, stakeholderId, label } = result
+      if (
+        stakeholderId !== request.stakeholderId ||
+        exerciseTermsKey(terms) !== exerciseTermsKey(request.terms)
+      ) {
+        res.status(409).json({
+          error:
+            'The holder or exercise terms do not match the request. Reject it and ask the holder to send a new request.',
+        })
+        return
+      }
+      const prepared = prepareAppend(row.package, transactions, utcToday())
+      if ('problem' in prepared) {
+        res.status(422).json({ error: prepared.problem })
+        return
+      }
+      const { user } = req as Authed
+      const note = `Exercised ${request.quantity} options of ${label} at ${request.requestedBy ?? 'the holder'}'s request`
+      try {
+        const seq = audit.write(record => {
+          const seq = saveAppend(prepared.pkg, transactions, note, user, record)
+          if (
+            !exercises.decide(request.id, {
+              status: 'approved',
+              userId: user.id,
+              packageSeq: seq,
+            })
+          )
+            throw EXERCISE_ALREADY_DECIDED
+          record(user, {
+            action: 'exercise.approved',
+            subject: request.securityId,
+            label,
+            note: `${request.quantity} options`,
+            packageSeq: seq,
+          })
+          return seq
+        })
+        res.json({ seq, transactions })
+      } catch (error) {
+        if (error !== EXERCISE_ALREADY_DECIDED) throw error
+        res
+          .status(409)
+          .json({ error: 'This request has already been decided.' })
+      }
+    })
+    .post('/_api/exercises/:id/reject', authenticate, admin, (req, res) => {
+      const { reason } = req.body ?? {}
+      const row = latest()
+      if (typeof reason !== 'string' || !reason.trim() || !row) {
+        res.status(400).json({ error: 'Expected a reason' })
+        return
+      }
+      const request = exercises.get(Number(req.params['id']), row.lineage)
+      if (!request) {
+        res.status(404).json({ error: 'No such request' })
+        return
+      }
+      const { user } = req as Authed
+      const decided = audit.write(record => {
+        if (
+          !exercises.decide(request.id, {
+            status: 'rejected',
+            userId: user.id,
+            reason: reason.trim(),
+          })
+        )
+          return false
+        record(user, {
+          action: 'exercise.rejected',
+          subject: request.securityId,
+          label: issuanceOf(row.package, request.securityId)?.custom_id,
+          note: reason.trim(),
+        })
+        return true
+      })
+      if (!decided) {
+        res.status(409).json({ error: `It was already ${request.status}` })
+        return
+      }
+      res.status(204).end()
     })
     .put('/_api/securities/:id', authenticate, admin, (req, res) => {
       const { basedOn, changes, reason, note: inputNote = '' } = req.body ?? {}

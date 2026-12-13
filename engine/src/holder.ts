@@ -1,6 +1,12 @@
 import type { Decimal } from './decimal.ts'
 import { documentName, documentsForHolder } from './documents.ts'
-import { snapshot, type Holding, type Security } from './ledger.ts'
+import { exercisableAt } from './exercise.ts'
+import {
+  snapshot,
+  type Holding,
+  type Security,
+  type Snapshot,
+} from './ledger.ts'
 import {
   exercisePriceKey,
   relatedSecurityIds,
@@ -9,6 +15,7 @@ import {
   type Numeric,
   type SecurityIssuance,
   type SecurityTransaction,
+  type StockPlan,
 } from './ocf/index.ts'
 import type { Package } from './package.ts'
 
@@ -50,6 +57,8 @@ const historyAmount = (
 export function securityView(
   security: Security,
   visible: ReadonlyMap<string, Security>,
+  stockPlans: readonly StockPlan[],
+  state: Pick<Snapshot, 'asOf' | 'stockClasses'>,
 ) {
   const {
     id,
@@ -69,6 +78,7 @@ export function securityView(
         : 'exercise_price' in issuance
           ? issuance.exercise_price
           : undefined
+  const available = exercisableAt(stockPlans, state, security)
   return {
     id,
     kind,
@@ -82,6 +92,7 @@ export function securityView(
     stockClassId: security.stockClassId,
     stockPlanId: security.stockPlanId,
     price: price && money(price),
+    exerciseTerms: 'terms' in available ? available.terms : undefined,
     quantity: security.quantity.toFixed(),
     outstanding: security.outstanding.toFixed(),
     transferred: security.transferred.toFixed(),
@@ -138,7 +149,7 @@ export function holderEquity(
     ),
   )
   const securities = [...own.values()].map(security =>
-    securityView(security, own),
+    securityView(security, own, pkg.stockPlans, state),
   )
   const classes = new Set(securities.map(security => security.stockClassId))
   const plans = new Set(securities.map(security => security.stockPlanId))
