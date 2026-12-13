@@ -153,7 +153,7 @@ describe('a priced round pro forma', () => {
     assert.equal(fixed(result.price), '1.8')
     const [conversion] = result.conversions
     assert.equal(conversion!.basis, 'CAP')
-    assert.equal(fixed(conversion!.price), '1.125')
+    assert.equal(fixed(conversion!.price), '1.1250001125')
     assert.equal(fixed(conversion!.shares), '888888')
     assert.equal(conversion!.triggerId, 'safe-1-financing')
     assert.equal(fixed(result.newMoneyShares), '2222222')
@@ -275,6 +275,81 @@ describe('a priced round pro forma', () => {
     assert.equal(fixed(run('second-plan').poolIncrease), '0')
   })
 
+  test('a cap divides the capitalization of the shares the rounded price allocates', () => {
+    const base = company([
+      safe('safe-1', 'sh-fern', '50000', {
+        conversion_valuation_cap: usd('800000'),
+        capitalization_definition_rules: {
+          include_outstanding_shares: false,
+          include_outstanding_options: false,
+          include_outstanding_unissued_options: false,
+          include_this_security: false,
+          include_other_converting_securities: false,
+          include_option_pool_topup_for_promised_options: false,
+          include_additional_option_pool_topup: false,
+          include_new_money: true,
+        },
+      }),
+    ])
+    const pkg = {
+      ...base,
+      transactions: base.transactions.map(tx =>
+        tx.object_type === 'TX_STOCK_ISSUANCE'
+          ? { ...tx, quantity: '4000000000' }
+          : tx,
+      ),
+    }
+    const result = proForma(
+      pkg,
+      model({
+        preMoneyValuation: '1520000',
+        newMoney: '1000000',
+        convertiblesIn: 'POST_MONEY',
+      }),
+    )
+    // 1,520,000 / 8,000,000,000 = 0.00019, rounded down to 0.0001.
+    assert.equal(fixed(result.price), '0.0001')
+    assert.equal(fixed(result.newMoneyShares), '10000000000')
+    const [conversion] = result.conversions
+    assert.equal(fixed(conversion!.capitalization!), '10000000000')
+    assert.equal(fixed(conversion!.price), '0.00008')
+    assert.equal(conversion!.basis, 'CAP')
+    assert.equal(fixed(conversion!.shares), '625000000')
+  })
+
+  test('rejects a cap whose price rounds to zero rather than allocating infinite shares', () => {
+    const pkg = company(
+      [
+        safe('safe-1', 'sh-fern', '1', {
+          conversion_valuation_cap: usd('0.0001'),
+          capitalization_definition_rules: {
+            include_outstanding_shares: true,
+            include_outstanding_options: false,
+            include_outstanding_unissued_options: false,
+            include_this_security: false,
+            include_other_converting_securities: false,
+            include_option_pool_topup_for_promised_options: false,
+            include_additional_option_pool_topup: false,
+            include_new_money: false,
+          },
+        }),
+      ],
+      '1000000',
+    )
+    refuses(
+      () =>
+        proForma(
+          pkg,
+          model({
+            newMoney: '0',
+            convertiblesIn: 'POST_MONEY',
+            pool: { planId: 'plan-2023', target: '10', promised: '' },
+          }),
+        ),
+      /SAFE-1's conversion price rounds to nothing/,
+    )
+  })
+
   test('does not top up an adequate pool even when a dilutive settlement also exists', () => {
     const pkg = company(
       [
@@ -306,6 +381,73 @@ describe('a priced round pro forma', () => {
     assert.equal(fixed(result.poolIncrease), '0')
     assert.equal(fixed(result.conversionShares), '16000000')
     assert.equal(fixed(result.poolShare), '0.4')
+  })
+
+  test('rounds the total pool increase up when the promised shortfall is fractional', () => {
+    const result = proForma(
+      company([], '1000000.5'),
+      model({
+        newMoney: '0',
+        pool: { planId: 'plan-2023', target: '0', promised: '1000001' },
+      }),
+    )
+    assert.equal(fixed(result.poolIncrease), '1')
+    assert.equal(fixed(result.poolAfter), '1000001.5')
+  })
+
+  test('does not round away a need for one more available pool share', () => {
+    const result = proForma(
+      company([], '8000000'),
+      model({
+        newMoney: '0',
+        pool: {
+          planId: 'plan-2023',
+          target: '50.0000000000000000000000000001',
+          promised: '',
+        },
+      }),
+    )
+    assert.equal(fixed(result.poolIncrease), '1')
+    assert.ok(result.poolShare.gt('0.5'))
+  })
+
+  test('assesses capitalization after a top-up repairs an imported pool shortfall', () => {
+    const pkg = company(
+      [
+        safe('safe-1', 'sh-fern', '100000', {
+          conversion_valuation_cap: usd('8000000'),
+          capitalization_definition_rules: {
+            include_outstanding_shares: false,
+            include_outstanding_options: false,
+            include_outstanding_unissued_options: true,
+            include_this_security: false,
+            include_other_converting_securities: false,
+            include_option_pool_topup_for_promised_options: true,
+            include_additional_option_pool_topup: true,
+            include_new_money: false,
+          },
+        }),
+      ],
+      '0',
+    )
+    pkg.transactions.push(
+      ...referenceCompany.transactions.filter(
+        tx => 'security_id' in tx && tx.security_id === 'sec-opt-1',
+      ),
+    )
+    const result = proForma(
+      pkg,
+      model({
+        newMoney: '0',
+        pool: { planId: 'plan-2023', target: '10', promised: '' },
+      }),
+    )
+    assert.equal(fixed(result.poolBefore), '-120000')
+    assert.ok(result.poolShare.gte('0.1'))
+    assert.equal(
+      fixed(result.conversions[0]!.capitalization!),
+      fixed(result.poolAfter),
+    )
   })
 
   test('promised options are not available for the target', () => {

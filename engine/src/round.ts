@@ -78,7 +78,7 @@ export interface RoundConversion {
   amount: Decimal
   cap?: Decimal
   discount: Decimal
-  /** The capitalization its cap divides before settlement is rounded. */
+  /** The capitalization its cap divides, using the modeled share allocations. */
   capitalization?: Decimal
   /** Position in the model's convertibles for an instrument added off-ledger. */
   modelIndex?: number
@@ -395,8 +395,7 @@ interface PoolTarget {
   before: Decimal
   promised: Decimal
   forPromises: Decimal
-  sharesFactor: Decimal
-  offset: Decimal
+  target?: Decimal
 }
 
 function poolTarget(input: RoundModel['pool'], state: Snapshot): PoolTarget {
@@ -405,8 +404,6 @@ function poolTarget(input: RoundModel['pool'], state: Snapshot): PoolTarget {
       before: state.totals.poolAvailable,
       promised: ZERO,
       forPromises: ZERO,
-      sharesFactor: ZERO,
-      offset: ZERO,
     }
   }
   const plan = state.stockPlans.get(input.planId)
@@ -418,27 +415,72 @@ function poolTarget(input: RoundModel['pool'], state: Snapshot): PoolTarget {
     : ZERO
   if (!promised.isInteger())
     throw new EngineError('Promised options must be whole')
-  const target = percent(input.target, 'The pool target')
-  const rest = dec(1).minus(target)
-  const forPromises = Decimal.max(
-    ZERO,
-    promised.minus(Decimal.max(ZERO, before)),
-  )
   return {
     before,
     promised,
-    forPromises,
-    sharesFactor: target.div(rest),
-    offset: promised.minus(before).minus(forPromises).div(rest),
+    forPromises: Decimal.max(ZERO, promised.minus(Decimal.max(ZERO, before))),
+    target: percent(input.target, 'The pool target'),
   }
 }
 
-const discretionaryFor = (pool: PoolTarget, sharesBeforeGrowth: Decimal) =>
-  sharesBeforeGrowth.mul(pool.sharesFactor).plus(pool.offset)
+const poolDeficit = (pool: PoolTarget, sharesBeforeTopUp: Decimal) =>
+  pool.target === undefined
+    ? ZERO
+    : pool.target.mul(sharesBeforeTopUp).plus(pool.promised).minus(pool.before)
+
+const poolGainPerShare = (pool: PoolTarget) => dec(1).minus(pool.target ?? ZERO)
+
+function wholePoolIncrease(pool: PoolTarget, sharesBeforeTopUp: Decimal) {
+  const gain = poolGainPerShare(pool)
+  const deficit = Decimal.max(
+    poolDeficit(pool, sharesBeforeTopUp),
+    pool.forPromises.mul(gain),
+  )
+  const whole = deficit.divToInt(gain)
+  return deficit.gt(whole.mul(gain)) ? whole.plus(1) : whole
+}
 
 interface Affine {
   constant: Decimal
   coefficients: Decimal[]
+}
+
+interface CapBasis extends Affine {
+  coefficients: [
+    newMoney: Decimal,
+    discretionary: Decimal,
+    own: Decimal,
+    other: Decimal,
+  ]
+}
+
+interface SettlementConvertible {
+  terms: Omit<Converting, 'rules'>
+  capBasis: CapBasis
+}
+
+function capBasis(
+  rules: Rules,
+  totals: Snapshot['totals'],
+  forPromises: Decimal,
+): CapBasis {
+  const one = dec(1)
+  return {
+    constant: sum([
+      rules.include_outstanding_shares ? totals.asConverted : ZERO,
+      rules.include_outstanding_options
+        ? totals.equityCompensation.plus(totals.warrants)
+        : ZERO,
+      rules.include_outstanding_unissued_options ? totals.poolAvailable : ZERO,
+      rules.include_option_pool_topup_for_promised_options ? forPromises : ZERO,
+    ]),
+    coefficients: [
+      rules.include_new_money ? one : ZERO,
+      rules.include_additional_option_pool_topup ? one : ZERO,
+      rules.include_this_security ? one : ZERO,
+      rules.include_other_converting_securities ? one : ZERO,
+    ],
+  }
 }
 
 const at = (rule: Affine, x: Decimal[]) =>
@@ -492,7 +534,7 @@ function settleRound(
   newMoney: Decimal,
   inPreMoney: boolean,
   pool: PoolTarget,
-  convertibles: Converting[],
+  convertibles: SettlementConvertible[],
 ) {
   const one = dec(1)
   const coefficients = (
@@ -512,40 +554,16 @@ function settleRound(
     constant: ZERO,
     coefficients: coefficients(ZERO, ZERO, () => ZERO),
   }
+  const gain = poolGainPerShare(pool)
+  const fraction = (pool.target ?? ZERO).div(gain)
   const topUp: Affine = {
-    constant: discretionaryFor(pool, initial),
-    coefficients: coefficients(
-      newMoney.mul(pool.sharesFactor),
-      ZERO,
-      () => pool.sharesFactor,
-    ),
+    constant: poolDeficit(pool, totals.fullyDiluted)
+      .div(gain)
+      .minus(pool.forPromises),
+    coefficients: coefficients(newMoney.mul(fraction), ZERO, () => fraction),
   }
-  const capitalization = convertibles.map(({ rules }, i): Affine => ({
-    constant: sum([
-      rules.include_outstanding_shares ? totals.asConverted : ZERO,
-      rules.include_outstanding_options
-        ? totals.equityCompensation.plus(totals.warrants)
-        : ZERO,
-      rules.include_outstanding_unissued_options ? totals.poolAvailable : ZERO,
-      rules.include_option_pool_topup_for_promised_options
-        ? pool.forPromises
-        : ZERO,
-    ]),
-    coefficients: coefficients(
-      rules.include_new_money ? newMoney : ZERO,
-      rules.include_additional_option_pool_topup ? one : ZERO,
-      j =>
-        (
-          i === j
-            ? rules.include_this_security
-            : rules.include_other_converting_securities
-        )
-          ? one
-          : ZERO,
-    ),
-  }))
   const conversions = convertibles.map(
-    ({ cap, amount, discount }, i): [Affine, Affine?] => {
+    ({ terms: { cap, amount, discount }, capBasis }, i): [Affine, Affine?] => {
       const byRound: Affine = {
         constant: ZERO,
         coefficients: coefficients(
@@ -556,12 +574,14 @@ function settleRound(
       }
       if (!cap) return [byRound]
       const k = amount.div(cap)
-      const basis = capitalization[i]!
+      const [funding, discretionary, own, other] = capBasis.coefficients
       return [
         byRound,
         {
-          constant: basis.constant.mul(k),
-          coefficients: basis.coefficients.map(term => term.mul(k)),
+          constant: capBasis.constant.mul(k),
+          coefficients: coefficients(funding.mul(newMoney), discretionary, j =>
+            j === i ? own : other,
+          ).map(term => term.mul(k)),
         },
       ]
     },
@@ -572,20 +592,83 @@ function settleRound(
     [noTopUp, topUp],
     ...conversions,
   ])
-  return {
-    price: one.div(solution[0]!),
-    capitalizations: capitalization.map(rule => at(rule, solution)),
-  }
+  return one.div(solution[0]!)
 }
 
-// Settle the solve's last-digit error before rounding down.
-const roundDown = (value: Decimal, places: number) =>
-  value.toDecimalPlaces(20).toDecimalPlaces(places, Decimal.ROUND_DOWN)
+// Suppresses the solver's last-digit error at a price tick boundary.
+const roundPrice = (value: Decimal) =>
+  value.toDecimalPlaces(20).toDecimalPlaces(PRICE_PLACES, Decimal.ROUND_DOWN)
 
-const roundPrice = (value: Decimal) => roundDown(value, PRICE_PLACES)
+const conversionTicks = dec(10).pow(NUMERIC_DECIMAL_PLACES)
 
-const conversionPriceOf = (value: Decimal) =>
-  roundDown(value, NUMERIC_DECIMAL_PLACES)
+function conversionPriceOf(
+  label: string,
+  amount: Decimal,
+  capitalization = dec(1),
+) {
+  const ticks = amount.mul(conversionTicks).divToInt(capitalization)
+  if (ticks.isZero())
+    throw new EngineError(`${label}'s conversion price rounds to nothing`)
+  return ticks.div(conversionTicks)
+}
+
+/** The least whole-share allocation at the rounded round price. */
+function allocate(
+  fullyDilutedBefore: Decimal,
+  price: Decimal,
+  newMoneyShares: Decimal,
+  pool: PoolTarget,
+  convertibles: SettlementConvertible[],
+) {
+  const discounted = convertibles.map(({ terms: c }) =>
+    conversionPriceOf(c.name, price.mul(dec(1).minus(c.discount))),
+  )
+  const beforeConversionAndTopUp = fullyDilutedBefore.plus(newMoneyShares)
+  let shares = convertibles.map(({ terms: c }, i) =>
+    c.amount.divToInt(discounted[i]!),
+  )
+  let poolIncrease = pool.forPromises.ceil()
+  for (let pass = 0; pass < 10_000; pass++) {
+    const totalConversion = sum(shares)
+    const nextIncrease = wholePoolIncrease(
+      pool,
+      beforeConversionAndTopUp.plus(totalConversion),
+    )
+    const discretionary = poolIncrease.minus(pool.forPromises)
+    const terms = convertibles.map(({ terms: c, capBasis }, i) => {
+      const own = shares[i]!
+      const capitalization =
+        c.cap &&
+        at(capBasis, [
+          newMoneyShares,
+          discretionary,
+          own,
+          totalConversion.minus(own),
+        ])
+      const capPrice =
+        c.cap && capitalization?.gt(0)
+          ? conversionPriceOf(c.name, c.cap, capitalization)
+          : undefined
+      const byCap = capPrice !== undefined && capPrice.lt(discounted[i]!)
+      const price = byCap ? capPrice : discounted[i]!
+      return { capitalization, price, byCap, shares: c.amount.divToInt(price) }
+    })
+    if (
+      nextIncrease.eq(poolIncrease) &&
+      terms.every((t, i) => t.shares.eq(shares[i]!))
+    ) {
+      const invalid = terms.findIndex(t => t.capitalization?.lt(0))
+      if (invalid >= 0)
+        throw new EngineError(
+          `${convertibles[invalid]!.terms.name}'s capitalization is negative`,
+        )
+      return { terms, poolIncrease }
+    }
+    shares = terms.map(t => t.shares)
+    poolIncrease = nextIncrease
+  }
+  throw new EngineError('The whole-share allocations do not settle')
+}
 
 function investments(
   investors: RoundInvestor[],
@@ -678,54 +761,42 @@ export function proForma(pkg: Package, model: RoundModel): ProForma {
   const { totals } = state
   const stakeholders = new Set(pkg.stakeholders.map(person => person.id))
   const investors = investments(model.investors, stakeholders, newMoney)
-  const converting = roundConvertibles(pkg, state, model, stakeholders)
   const pool = poolTarget(model.pool, state)
+  const converting = roundConvertibles(pkg, state, model, stakeholders).map(
+    ({ rules, ...terms }): SettlementConvertible => ({
+      terms,
+      capBasis: capBasis(rules, totals, pool.forPromises),
+    }),
+  )
   const preMoney = model.convertiblesIn === 'PRE_MONEY'
-  const settled = settleRound(
-    totals,
-    valuation,
-    newMoney,
-    preMoney,
+  const price = roundPrice(
+    settleRound(totals, valuation, newMoney, preMoney, pool, converting),
+  )
+  if (price.isZero()) throw new EngineError('The price rounds to nothing')
+  const purchases: RoundPurchase[] = investors.map(i => ({
+    ...i,
+    shares: i.amount.divToInt(price),
+  }))
+  const newMoneyShares = sum(purchases.map(p => p.shares))
+  const settled = allocate(
+    totals.fullyDiluted,
+    price,
+    newMoneyShares,
     pool,
     converting,
   )
-  const price = roundPrice(settled.price)
-  if (price.isZero()) throw new EngineError('The price rounds to nothing')
-  const conversions: RoundConversion[] = converting.map((c, i) => {
-    const discounted = conversionPriceOf(price.mul(dec(1).minus(c.discount)))
-    const cc = c.cap && settled.capitalizations[i]!
-    if (cc?.lt(0))
-      throw new EngineError(`${c.name}'s capitalization is negative`)
-    const capPrice = cc?.gt(0) ? conversionPriceOf(c.cap!.div(cc)) : undefined
-    const byCap = capPrice !== undefined && capPrice.lt(discounted)
-    const conversionPrice = byCap ? capPrice : discounted
-    if (conversionPrice.isZero()) {
-      throw new EngineError(`${c.name}'s conversion price rounds to nothing`)
-    }
-    const { rules: _, ...rest } = c
+  const conversions: RoundConversion[] = converting.map(({ terms: c }, i) => {
+    const { capitalization, price, byCap, shares } = settled.terms[i]!
     return {
-      ...rest,
-      capitalization: cc,
-      price: conversionPrice,
+      ...c,
+      capitalization,
+      price,
       basis: byCap ? 'CAP' : c.discount.isZero() ? 'ROUND' : 'DISCOUNT',
-      shares: c.amount.div(conversionPrice).floor(),
+      shares,
     }
   })
-  const purchases: RoundPurchase[] = investors.map(i => ({
-    ...i,
-    shares: i.amount.div(price).floor(),
-  }))
-  const newMoneyShares = sum(purchases.map(p => p.shares))
   const conversionShares = sum(conversions.map(c => c.shares))
-  const withoutDiscretionary = totals.fullyDiluted
-    .plus(pool.forPromises)
-    .plus(conversionShares)
-    .plus(newMoneyShares)
-  const discretionary = discretionaryFor(pool, withoutDiscretionary)
-  const poolIncrease = pool.forPromises
-    .plus(Decimal.max(ZERO, discretionary))
-    .toDecimalPlaces(20)
-    .ceil()
+  const { poolIncrease } = settled
   const postMoneyShares = totals.fullyDiluted
     .plus(poolIncrease)
     .plus(conversionShares)
