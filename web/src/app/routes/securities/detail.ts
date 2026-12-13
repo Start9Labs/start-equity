@@ -30,6 +30,7 @@ import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
 import { filter } from 'rxjs'
 import { changeLines } from '../../components/changes'
 import { Documents } from '../../components/documents'
+import { Iso } from '../../components/iso'
 import { Tiles, type Tile } from '../../components/tiles'
 import { formatMoney, formatQuantity, QuantityPipe } from '../../pipes/format'
 import {
@@ -177,6 +178,13 @@ const MENU: [MenuAction, string][] = [
       <section [appTiles]="tiles()"></section>
 
       <app-documents [target]="documentTarget()" />
+      @if (security.isIso && security.status !== 'retracted') {
+        <article
+          appIso
+          [securityId]="security.id"
+          [stakeholderId]="security.stakeholderId"
+        ></article>
+      }
 
       @if (log.error()) {
         <div tuiNotification appearance="negative">
@@ -348,6 +356,7 @@ const MENU: [MenuAction, string][] = [
   `,
   imports: [
     Documents,
+    Iso,
     TuiButton,
     TuiDataList,
     TuiDropdown,

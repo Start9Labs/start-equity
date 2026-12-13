@@ -18,6 +18,8 @@ import {
   isIssuance,
   isModificationReason,
   isObjectKind,
+  isoLimit,
+  isoView,
   isRetraction,
   isReversible,
   isTerminationType,
@@ -33,6 +35,7 @@ import {
   terminate,
   TERMINATION_TYPES,
   type DraftValue,
+  type IsoTermination,
   type Package,
   type SecurityIssuance,
   type Transaction,
@@ -1091,6 +1094,10 @@ export function createApp(
             user,
             record,
           )
+          db.prepare(
+            `INSERT INTO termination (stakeholder_id, lineage, date, type, package_seq, recorded_by)
+             VALUES (?, ?, ?, ?, ?, ?)`,
+          ).run(id, row.lineage, date, type, seq, user.id)
           record(user, {
             action: 'stakeholder.terminated',
             subject: `stakeholder:${id}`,
@@ -1117,6 +1124,54 @@ export function createApp(
         res.json({ seq, package: done.package })
       },
     )
+    .get('/_api/stakeholders/:id/iso', authenticate, (req, res) => {
+      const { user } = req as Authed
+      const id = String(req.params['id'])
+      const { asOf = utcToday(), basedOn } = req.query
+      if (!isIsoDate(asOf)) {
+        res.status(400).json({ error: 'Expected an asOf date (YYYY-MM-DD)' })
+        return
+      }
+      const row = latest()
+      if (
+        !row ||
+        (user.role === 'holder' &&
+          (user.stakeholderId !== id ||
+            !inCurrentLineage(row, user.holderPackageSeq)))
+      ) {
+        res.status(404).json({ error: 'No such stakeholder of yours' })
+        return
+      }
+      if (
+        user.role !== 'holder' &&
+        basedOn !== undefined &&
+        (typeof basedOn !== 'string' || Number(basedOn) !== row.seq)
+      ) {
+        capTableConflict(res)
+        return
+      }
+      const terminations = db
+        .prepare(
+          `SELECT date, type FROM termination WHERE lineage = ? AND stakeholder_id = ?
+           ORDER BY id DESC`,
+        )
+        .all(row.lineage, id) as unknown as IsoTermination[]
+      try {
+        const report = isoLimit(row.package, id, asOf, {
+          terminations,
+          preTerminationExpirations: audit.preTerminationExpirations(
+            row.lineage,
+            id,
+          ),
+        })
+        res.set('Cache-Control', 'no-store').json(isoView(report))
+      } catch (error) {
+        if (!(error instanceof EngineError)) throw error
+        res
+          .status(422)
+          .json({ error: 'The ISO split cannot be computed for this history' })
+      }
+    })
     .get('/_api/securities/:id/changes', authenticate, (req, res) => {
       const { user } = req as Authed
       const id = String(req.params['id'])

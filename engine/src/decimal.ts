@@ -18,6 +18,16 @@ export const scaleByRatio = (
   { numerator, denominator }: Ratio,
 ) => value.mul(numerator).div(denominator)
 
+export function productOfRatios(ratios: Iterable<Ratio>): Ratio {
+  let numerator = dec(1)
+  let denominator = dec(1)
+  for (const ratio of ratios) {
+    numerator = numerator.mul(ratio.numerator)
+    denominator = denominator.mul(ratio.denominator)
+  }
+  return { numerator: numerator.toFixed(), denominator: denominator.toFixed() }
+}
+
 export const sum = (values: Iterable<Decimal>): Decimal => {
   let total = ZERO
   for (const value of values) total = total.plus(value)

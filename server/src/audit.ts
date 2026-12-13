@@ -1,5 +1,9 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
-import type { FieldChange, ModificationReason } from '@start-equity/engine'
+import type {
+  FieldChange,
+  IsoHistory,
+  ModificationReason,
+} from '@start-equity/engine'
 import { transact } from './db.ts'
 
 interface AuditEntry {
@@ -83,6 +87,18 @@ export function auditLog(db: DatabaseSync) {
       return transact(db, () => operation(record))
     },
     activity: () => list('', [], 500),
+    preTerminationExpirations(lineage: number, stakeholderId: string) {
+      return db
+        .prepare(
+          `SELECT a.subject AS securityId, t.date, json_extract(a."before", '$.expiration_date') AS expires
+           FROM termination t JOIN audit_log a ON a.package_seq = t.package_seq
+           WHERE t.lineage = ? AND t.stakeholder_id = ? AND a.action = 'security.modified'
+           ORDER BY a.id`,
+        )
+        .all(lineage, stakeholderId) as unknown as NonNullable<
+        IsoHistory['preTerminationExpirations']
+      >
+    },
     /** Holders see changes within their ownership, without free-text details. */
     securityChanges(id: string, lineage: number, holder?: string) {
       const stakeholder = holder ?? null

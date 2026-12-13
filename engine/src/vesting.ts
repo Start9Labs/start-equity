@@ -1,12 +1,14 @@
 import { addDays, addMonths } from './dates.ts'
 import { dec, Decimal, sum, ZERO } from './decimal.ts'
-import type {
-  AllocationType,
-  IsoDate,
-  Vesting,
-  VestingCondition,
-  VestingTerms,
-  VestingTransaction,
+import {
+  effectiveVestingTermsId,
+  type AllocationType,
+  type IsoDate,
+  type SecurityIssuance,
+  type Vesting,
+  type VestingCondition,
+  type VestingTerms,
+  type VestingTransaction,
 } from './ocf/index.ts'
 import { EngineError } from './package.ts'
 
@@ -25,7 +27,23 @@ export interface VestingInput {
   transactions?: VestingTransaction[]
 }
 
-/** Every tranche the security will ever vest, in date order, summing to its quantity. */
+export function issuanceVesting(
+  issuance: SecurityIssuance,
+  terms: ReadonlyMap<string, VestingTerms>,
+): Pick<VestingInput, 'issuanceDate' | 'terms' | 'vestings'> {
+  const termsId = effectiveVestingTermsId(issuance)
+  const vestingTerms = termsId ? terms.get(termsId) : undefined
+  if (termsId && !vestingTerms) {
+    throw new EngineError(`${issuance.id}: no vesting terms ${termsId}`)
+  }
+  return {
+    issuanceDate: issuance.date,
+    terms: vestingTerms,
+    vestings: 'vestings' in issuance ? issuance.vestings : undefined,
+  }
+}
+
+/** The security's dated vesting tranches; untriggered conditions have none. */
 export function vestingSchedule({
   quantity,
   issuanceDate,
