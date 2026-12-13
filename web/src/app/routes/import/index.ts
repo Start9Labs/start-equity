@@ -630,10 +630,9 @@ type StepState = 'normal' | 'pass' | 'error'
     }
   `,
   styles: `
-    :host {
-      display: flex;
-      flex-direction: column;
-      gap: 1rem;
+    :host > [tuiNotification],
+    tui-stepper {
+      margin-block-end: 1rem;
     }
 
     fieldset {
