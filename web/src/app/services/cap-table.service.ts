@@ -9,6 +9,7 @@ import {
 import { toSignal } from '@angular/core/rxjs-interop'
 import { ActivatedRoute, Router } from '@angular/router'
 import {
+  capTableReport,
   documentArchive,
   documentName,
   documentsFor,
@@ -16,6 +17,7 @@ import {
   isIsoDate,
   MAX_DOCUMENT_BYTES,
   modifyIssuance,
+  reportCsv,
   reverseRemoval,
   saveObject,
   securityView,
@@ -30,6 +32,7 @@ import {
   type ObjectKind,
   type ObjectReference,
   type Package,
+  type ReportTab,
   type SecurityIssuance,
   type TerminationInput,
   type Transaction,
@@ -44,8 +47,8 @@ import {
   type ImportState,
 } from './api.service'
 import { newEntityId } from './entity-id'
-import { zipOcf } from './ocf-zip'
 import { SessionService } from './session.service'
+import { zipFiles } from './zip'
 
 /** The ledger's today: the server dates and validates by the UTC day. */
 export const ledgerToday = (): IsoDate => new Date().toISOString().slice(0, 10)
@@ -393,7 +396,6 @@ export class CapTableService {
     const { package: pkg, seq } = this.loadedLedger()
     const archive = documentArchive(pkg.documents)
     if (!archive.size) return
-    const { zipSync } = await import('fflate')
     const files: Record<string, Uint8Array> = Object.create(null)
     for (const [path, doc] of archive) {
       try {
@@ -408,19 +410,49 @@ export class CapTableService {
       }
     }
     this.save(
-      zipSync(files),
+      await zipFiles(files),
       `${pkg.issuer.legal_name} documents ${ledgerToday()}.zip`,
     )
   }
 
-  private save(data: Uint8Array<ArrayBuffer>, name: string) {
+  private save(
+    data: Uint8Array<ArrayBuffer> | string,
+    name: string,
+    type = 'application/zip',
+  ) {
     const link = this.document.createElement('a')
-    link.href = URL.createObjectURL(
-      new Blob([data], { type: 'application/zip' }),
-    )
+    link.href = URL.createObjectURL(new Blob([data], { type }))
     link.download = name
     link.click()
     URL.revokeObjectURL(link.href)
+  }
+
+  /** Downloads the report as of a date: one Excel workbook, or a CSV file per sheet. */
+  async exportReport(
+    asOf: IsoDate,
+    tabs: readonly ReportTab[],
+    format: 'xlsx' | 'csv',
+  ): Promise<void> {
+    const { package: pkg } = this.loadedLedger()
+    const sheets = capTableReport(pkg, asOf, tabs, ledgerToday())
+    const base = `${pkg.issuer.legal_name} cap table ${asOf}`
+    if (format === 'xlsx') {
+      const { reportXlsx } = await import('./report-file')
+      this.save(
+        await reportXlsx(sheets),
+        `${base}.xlsx`,
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      )
+    } else if (sheets.length === 1) {
+      this.save(reportCsv(sheets[0]!), `${base}.csv`, 'text/csv')
+    } else {
+      this.save(
+        await zipFiles(
+          Object.fromEntries(sheets.map(s => [`${s.name}.csv`, reportCsv(s)])),
+        ),
+        `${base}.zip`,
+      )
+    }
   }
 
   /** Downloads the whole ledger as an OCF package, dated today. */
@@ -428,7 +460,7 @@ export class CapTableService {
     const pkg = this.package()
     if (!pkg) return
     const asOf = ledgerToday()
-    const zip = await zipOcf(
+    const zip = await zipFiles(
       writeOcf(pkg, { asOf, generatedAt: new Date().toISOString() }),
     )
     this.save(zip, `${pkg.issuer.legal_name} OCF ${asOf}.zip`)

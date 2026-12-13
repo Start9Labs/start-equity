@@ -320,6 +320,9 @@ export default class Shell {
     { name: 'Plans', icon: '@tui.briefcase-business', link: 'plans' },
     { name: 'Documents', icon: '@tui.files', link: 'documents' },
     ...(this.service.package()
+      ? [{ name: 'Reports', icon: '@tui.file-spreadsheet', link: 'reports' }]
+      : []),
+    ...(this.service.package()
       ? [{ name: 'Exercises', icon: '@tui.hand-coins', link: 'exercises' }]
       : []),
     ...(this.session.user()?.role === 'admin' &&

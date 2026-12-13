@@ -125,6 +125,21 @@ export {
 } from './objects.ts'
 export { monthlyVestingTerms, type MonthlySchedule } from './terms.ts'
 export {
+  CONVERTIBLE_TERM_LABELS,
+  relationshipLabel,
+  transactionTypeLabel,
+} from './labels.ts'
+export {
+  capTableReport,
+  REPORT_TAB_LABELS,
+  REPORT_TABS,
+  reportCsv,
+  reportText,
+  type ReportCell,
+  type ReportSheet,
+  type ReportTab,
+} from './report.ts'
+export {
   addClosing,
   closeRound,
   closingDraft,

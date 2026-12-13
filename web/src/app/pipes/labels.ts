@@ -1,5 +1,10 @@
 import { Pipe, type PipeTransform } from '@angular/core'
-import type { SecurityKind, SecurityStatus } from '@start-equity/engine'
+import {
+  relationshipLabel,
+  transactionTypeLabel,
+  type SecurityKind,
+  type SecurityStatus,
+} from '@start-equity/engine'
 
 const KINDS: Record<SecurityKind, string> = {
   stock: 'Stock',
@@ -34,23 +39,12 @@ export class StatusAppearancePipe implements PipeTransform {
   }
 }
 
-/** `TX_STOCK_CLASS_AUTHORIZED_SHARES_ADJUSTMENT` → "Stock class authorized shares adjustment". */
 @Pipe({ name: 'transactionType' })
 export class TransactionTypePipe implements PipeTransform {
-  transform(objectType: string): string {
-    const words = objectType.replace(/^TX_/, '').toLowerCase().split('_')
-    return words.join(' ').replace(/^./, c => c.toUpperCase())
-  }
+  transform = transactionTypeLabel
 }
 
-/** `EX_EMPLOYEE` → "Ex-employee", `BOARD_MEMBER` → "Board member". */
 @Pipe({ name: 'relationship' })
 export class RelationshipPipe implements PipeTransform {
-  transform(relationship: string | undefined): string {
-    if (!relationship) return ''
-    const words = relationship.toLowerCase().split('_')
-    const text =
-      words[0] === 'ex' ? `ex-${words.slice(1).join(' ')}` : words.join(' ')
-    return text.replace(/^./, c => c.toUpperCase())
-  }
+  transform = relationshipLabel
 }

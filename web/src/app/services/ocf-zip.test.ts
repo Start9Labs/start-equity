@@ -3,7 +3,8 @@ import { test } from 'node:test'
 import { MANIFEST, readOcf, writeOcf } from '@start-equity/engine'
 import { referenceCompany } from '@start-equity/engine/fixture/reference-company'
 import { strToU8, zipSync } from 'fflate'
-import { unzipOcf, zipOcf } from './ocf-zip.ts'
+import { unzipOcf } from './ocf-zip.ts'
+import { zipFiles } from './zip.ts'
 
 const files = writeOcf(referenceCompany, {
   asOf: '2025-12-31',
@@ -11,7 +12,7 @@ const files = writeOcf(referenceCompany, {
 })
 
 test('a zipped package unzips to the files it was made of', async () => {
-  assert.deepEqual(await unzipOcf(await zipOcf(files)), files)
+  assert.deepEqual(await unzipOcf(await zipFiles(files)), files)
 })
 
 test('a package zipped inside a folder reads from that folder', async () => {
