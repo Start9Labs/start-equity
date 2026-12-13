@@ -13,6 +13,7 @@ import {
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
 import { QuantityPipe } from '../../pipes/format'
 import { EVENT, type EventKind } from '../../components/event'
+import { OBJECT_FORM } from '../../components/object-form'
 import { CapTableService } from '../../services/cap-table.service'
 import { SessionService } from '../../services/session.service'
 
@@ -24,6 +25,19 @@ import { SessionService } from '../../services/session.service'
           <header tuiHeader="body-l">
             <tui-icon icon="@tui.briefcase-business" />
             <h3 tuiTitle>Equity plans</h3>
+            @if (admin()) {
+              <aside tuiAccessories>
+                <button
+                  tuiButton
+                  appearance="secondary"
+                  size="s"
+                  iconStart="@tui.plus"
+                  (click)="edit('stockPlan')"
+                >
+                  Add plan
+                </button>
+              </aside>
+            }
           </header>
           <table tuiTable class="g-table">
             <thead>
@@ -81,6 +95,12 @@ import { SessionService } from '../../services/session.service'
                         >
                           <button
                             tuiOption
+                            (click)="edit('stockPlan', plan.key)"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            tuiOption
                             (click)="
                               record(
                                 'reserved',
@@ -110,8 +130,77 @@ import { SessionService } from '../../services/session.service'
           </table>
         </div>
       } @else {
-        <tui-block-status>No equity plans yet.</tui-block-status>
+        <tui-block-status>
+          No equity plans yet.
+          @if (admin()) {
+            <button
+              tuiButton
+              appearance="secondary"
+              size="s"
+              iconStart="@tui.plus"
+              (click)="edit('stockPlan')"
+            >
+              Add plan
+            </button>
+          }
+        </tui-block-status>
       }
+      <div tuiCardLarge="compact" appearance="floating">
+        <header tuiHeader="body-l">
+          <tui-icon icon="@tui.calendar-clock" />
+          <h3 tuiTitle>Vesting terms</h3>
+          @if (admin()) {
+            <aside tuiAccessories>
+              <button
+                tuiButton
+                appearance="secondary"
+                size="s"
+                iconStart="@tui.plus"
+                (click)="edit('vestingTerms')"
+              >
+                Add terms
+              </button>
+            </aside>
+          }
+        </header>
+        <table tuiTable class="g-table">
+          <thead>
+            <tr>
+              <th tuiTh>Name</th>
+              <th tuiTh>Description</th>
+              @if (admin()) {
+                <th tuiTh></th>
+              }
+            </tr>
+          </thead>
+          <tbody>
+            @for (terms of service.package()?.vestingTerms; track terms.id) {
+              <tr>
+                <td tuiTd>{{ terms.name }}</td>
+                <td tuiTd data-label="Description">{{ terms.description }}</td>
+                @if (admin()) {
+                  <td tuiTd class="g-num">
+                    <button
+                      tuiButton
+                      appearance="flat"
+                      size="xs"
+                      (click)="edit('vestingTerms', terms.id)"
+                    >
+                      Edit
+                    </button>
+                  </td>
+                }
+              </tr>
+            } @empty {
+              <tr>
+                <td tuiTd colspan="3">
+                  <tui-block-status>No vesting terms yet.</tui-block-status>
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
     } @else if (service.error(); as error) {
       <tui-block-status size="l">
         <h2>The cap table couldn't be computed</h2>
@@ -144,6 +233,10 @@ export default class Plans {
     () => this.session.user()?.role === 'admin',
   )
   protected readonly asIs = () => 0
+
+  protected edit(kind: 'stockPlan' | 'vestingTerms', id?: string) {
+    this.dialogs.open(OBJECT_FORM, { data: { kind, id } }).subscribe()
+  }
 
   protected record(
     kind: EventKind,

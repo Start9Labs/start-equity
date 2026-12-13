@@ -73,6 +73,18 @@ export {
   warrantExerciseTriggers,
 } from './issue.ts'
 export {
+  findObject,
+  isObjectKind,
+  objectFields,
+  objectName,
+  packageCurrency,
+  saveObject,
+  type ObjectField,
+  type ObjectFieldType,
+  type ObjectKind,
+} from './objects.ts'
+export { monthlyVestingTerms, type MonthlySchedule } from './terms.ts'
+export {
   classAuthorization,
   classConversionRatio,
   classSplit,

@@ -18,7 +18,8 @@ import type {
 import { returnToPool } from '../../ledger.ts'
 import { EngineError, type Package } from '../../package.ts'
 import { reconcile, type Check } from './reconcile.ts'
-import { vestingTerms, type Schedule } from './schedules.ts'
+import { monthlyVestingTerms } from '../../terms.ts'
+import type { Schedule } from './schedules.ts'
 import { planSummary, readSummary } from './summary.ts'
 import {
   cellAt,
@@ -333,7 +334,7 @@ export function importPulley(
     }
     let found = terms.get(name)
     if (!found) {
-      found = vestingTerms(`vt-${slug(name)}`, name, schedule)
+      found = monthlyVestingTerms(`vt-${slug(name)}`, name, schedule)
       terms.set(name, found)
     }
     return {

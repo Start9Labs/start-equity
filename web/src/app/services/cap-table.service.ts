@@ -17,6 +17,7 @@ import {
   MAX_DOCUMENT_BYTES,
   modifyIssuance,
   reverseRemoval,
+  saveObject,
   securityView,
   snapshot,
   targetReference,
@@ -26,6 +27,7 @@ import {
   type DocumentTarget,
   type IsoDate,
   type ModificationReason,
+  type ObjectKind,
   type ObjectReference,
   type Package,
   type SecurityIssuance,
@@ -190,6 +192,22 @@ export class CapTableService {
     this.observeAppend(ledger.package, seq, transactions)
   }
 
+  /** Saves against the version that supplied the form's fields. */
+  async saveObject(
+    kind: ObjectKind,
+    id: string,
+    basedOn: number,
+    values: Record<string, string>,
+  ): Promise<void> {
+    const ledger = this.loadedLedger(basedOn)
+    const { seq } = await this.api.saveObject(kind, id, basedOn, values)
+    if (seq > (this.packageSeq() ?? 0))
+      this.acceptPackage(
+        saveObject(ledger.package, kind, id, values).package,
+        seq,
+      )
+  }
+
   /** Takes a cancellation or repurchase off the ledger; a 409 means someone else saved first. */
   async reverse(transactionId: string, reason: string): Promise<void> {
     const ledger = this.loadedLedger()
@@ -209,9 +227,7 @@ export class CapTableService {
     reason: ModificationReason,
     note: string,
   ): Promise<void> {
-    const ledger = this.loadedLedger()
-    if (ledger.seq !== basedOn)
-      throw new Error('The cap table has changed. Reload and try again.')
+    const ledger = this.loadedLedger(basedOn)
     const { seq } = await this.api.modifySecurity(
       id,
       basedOn,
@@ -284,10 +300,12 @@ export class CapTableService {
     return issuance
   }
 
-  private loadedLedger() {
+  private loadedLedger(basedOn?: number) {
     const ledger = this.ledger()
     if (!ledger?.package || ledger.seq === null)
       throw new Error('No cap table loaded')
+    if (basedOn !== undefined && ledger.seq !== basedOn)
+      throw new Error('The cap table has changed. Reload and try again.')
     return { package: ledger.package, seq: ledger.seq }
   }
 

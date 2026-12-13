@@ -1,0 +1,81 @@
+import { isIsoDate } from './dates.ts'
+import { isUnsignedDecimal } from './decimal.ts'
+import type { Monetary } from './ocf/index.ts'
+import { EngineError } from './package.ts'
+
+export type Loose = Record<string, unknown>
+
+export interface FieldChange {
+  key: string
+  label: string
+  before: string
+  after: string
+}
+
+export const text = (value: unknown) => (typeof value === 'string' ? value : '')
+
+export function setText(object: Loose, key: string, value: string): void {
+  if (value) object[key] = value
+  else delete object[key]
+}
+
+export const monetary = (object: Loose, key: string) =>
+  object[key] as Monetary | undefined
+
+export function setMonetaryAmount(
+  object: Loose,
+  key: string,
+  value: string,
+  defaultCurrency: () => string,
+): void {
+  if (value) {
+    object[key] = {
+      amount: value,
+      currency: monetary(object, key)?.currency ?? defaultCurrency(),
+    }
+  } else delete object[key]
+}
+
+export function checkField(
+  { label, optional, type }: { label: string; optional: boolean; type: string },
+  value: string,
+): void {
+  if (!value) {
+    if (!optional) throw new EngineError(`${label} is required`)
+    return
+  }
+  switch (type) {
+    case 'date':
+      if (!isIsoDate(value)) throw new EngineError(`${label} must be a date`)
+      break
+    case 'decimal':
+    case 'percent':
+      if (!isUnsignedDecimal(value))
+        throw new EngineError(`${label} must be a number`)
+      break
+    case 'whole':
+      if (!/^\d+$/.test(value))
+        throw new EngineError(`${label} must be a whole number`)
+      break
+    case 'email':
+      if (!/^[^\s@]+@[^\s@]+$/.test(value))
+        throw new EngineError(`${label} must be an email address`)
+      break
+  }
+}
+
+export function changedFields(
+  fields: readonly {
+    key: string
+    label: string
+    get(object: Loose): string
+  }[],
+  before: Loose | undefined,
+  after: Loose,
+): FieldChange[] {
+  return fields.flatMap(({ key, label, get }) => {
+    const old = before ? get(before) : ''
+    const value = get(after)
+    return old === value ? [] : [{ key, label, before: old, after: value }]
+  })
+}

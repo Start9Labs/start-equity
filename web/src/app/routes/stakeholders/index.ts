@@ -1,12 +1,21 @@
 import { TitleCasePipe } from '@angular/common'
-import { Component, inject } from '@angular/core'
+import { Component, computed, inject } from '@angular/core'
 import { RouterLink } from '@angular/router'
 import type { Stakeholder } from '@start-equity/engine'
 import { TuiComparator, TuiTable } from '@taiga-ui/addon-table'
-import { TuiIcon, TuiLink, TuiLoader, TuiTitle } from '@taiga-ui/core'
+import {
+  TuiButton,
+  TuiDialogService,
+  TuiIcon,
+  TuiLink,
+  TuiLoader,
+  TuiTitle,
+} from '@taiga-ui/core'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
+import { OBJECT_FORM } from '../../components/object-form'
 import { RelationshipPipe } from '../../pipes/labels'
 import { CapTableService } from '../../services/cap-table.service'
+import { SessionService } from '../../services/session.service'
 
 @Component({
   template: `
@@ -15,6 +24,19 @@ import { CapTableService } from '../../services/cap-table.service'
         <header tuiHeader="body-l">
           <tui-icon icon="@tui.users" />
           <h3 tuiTitle>Stakeholders</h3>
+          @if (admin()) {
+            <aside tuiAccessories>
+              <button
+                tuiButton
+                appearance="secondary"
+                size="s"
+                iconStart="@tui.plus"
+                (click)="edit('stakeholder')"
+              >
+                Add stakeholder
+              </button>
+            </aside>
+          }
         </header>
         <table tuiTable class="g-table">
           <thead>
@@ -70,6 +92,7 @@ import { CapTableService } from '../../services/cap-table.service'
     RouterLink,
     TitleCasePipe,
     TuiBlockStatus,
+    TuiButton,
     TuiCardLarge,
     TuiHeader,
     TuiIcon,
@@ -80,7 +103,16 @@ import { CapTableService } from '../../services/cap-table.service'
   ],
 })
 export default class Stakeholders {
+  private readonly dialogs = inject(TuiDialogService)
+  private readonly session = inject(SessionService)
   protected readonly service = inject(CapTableService)
+  protected readonly admin = computed(
+    () => this.session.user()?.role === 'admin',
+  )
+
+  protected edit(kind: 'stakeholder') {
+    this.dialogs.open(OBJECT_FORM, { data: { kind } }).subscribe()
+  }
 
   protected readonly byName: TuiComparator<Stakeholder> = (a, b) =>
     a.name.legal_name.localeCompare(b.name.legal_name)
