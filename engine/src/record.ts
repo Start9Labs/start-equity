@@ -116,7 +116,7 @@ function sharePrice(value: string, currency: string) {
   return { amount, currency }
 }
 
-const newCertificateId = (pkg: Package, value: string) => {
+export const newCertificateId = (pkg: Package, value: string) => {
   const customId = required(value, 'Certificate ID')
   if (customIdTaken(pkg, customId)) {
     throw new EngineError(`${customId} is already in use`)

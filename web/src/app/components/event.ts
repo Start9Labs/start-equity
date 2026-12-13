@@ -181,7 +181,8 @@ const EXPLANATIONS: Record<EventKind, string> = {
 })
 class CapTableEvent {
   private readonly capTable = inject(CapTableService)
-  private readonly pkg = this.capTable.package()!
+  private readonly ledger = this.capTable.loadedLedger()
+  private readonly pkg = this.ledger.package
 
   protected readonly context =
     injectContext<TuiDialogContext<void, EventData>>()
@@ -249,7 +250,7 @@ class CapTableEvent {
     this.error.set('')
     try {
       const [transaction, note] = this.build()
-      await this.capTable.append([transaction], note)
+      await this.capTable.append(this.ledger.seq, [transaction], note)
       this.context.$implicit.complete()
     } catch (error) {
       this.error.set((error as Error).message)

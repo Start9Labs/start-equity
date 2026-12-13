@@ -1235,23 +1235,29 @@ const vestedSpent = (sec: Security) =>
 function vestedShortfall(pkg: Package, securityId: string, date: IsoDate) {
   const { securities, terms, orderById } = replay(pkg, date)
   const sec = securities.get(securityId)
-  if (sec?.kind !== 'stock') return ZERO
+  if (sec?.kind !== 'stock' && sec?.kind !== 'equity_compensation') return ZERO
   const spent = vestedSpent(sec)
   if (spent.isZero()) return ZERO
   const vested = vestedThrough(sec, scheduleFor(sec, terms, orderById), date)
   return Decimal.max(ZERO, spent.minus(vested))
 }
 
-const spendsVestedStock = (tx: Transaction) =>
+const exercisesOptions = (tx: Transaction) =>
+  tx.object_type === 'TX_EQUITY_COMPENSATION_EXERCISE' ||
+  tx.object_type === 'TX_PLAN_SECURITY_EXERCISE'
+
+const spendsVestedShares = (tx: Transaction) =>
   tx.object_type === 'TX_STOCK_TRANSFER' ||
-  tx.object_type === 'TX_STOCK_CONVERSION'
+  tx.object_type === 'TX_STOCK_CONVERSION' ||
+  exercisesOptions(tx)
 
-const isStockVestingEvent = (tx: Transaction) =>
-  spendsVestedStock(tx) ||
-  tx.object_type === 'TX_VESTING_START' ||
-  tx.object_type === 'TX_VESTING_EVENT'
+const isVestingCheckpoint = (tx: Transaction): tx is SecurityTransaction =>
+  'security_id' in tx &&
+  (spendsVestedShares(tx) ||
+    tx.object_type === 'TX_VESTING_START' ||
+    tx.object_type === 'TX_VESTING_EVENT')
 
-/** Appends must not increase a vested-share shortfall for transfers or conversions. */
+/** Appends cannot increase a vested-share shortfall for transfers, conversions, or exercises. */
 export function validateAppendedVesting(
   previous: Package,
   candidate: Package,
@@ -1260,7 +1266,7 @@ export function validateAppendedVesting(
   const fromBySecurity = new Map<string, IsoDate>()
   for (const tx of added) {
     if (
-      isStockVestingEvent(tx) &&
+      isVestingCheckpoint(tx) &&
       !(tx.object_type === 'TX_STOCK_TRANSFER' && tx.balance_security_id)
     ) {
       const from = fromBySecurity.get(tx.security_id)
@@ -1272,9 +1278,12 @@ export function validateAppendedVesting(
   }
   for (const [securityId, from] of fromBySecurity) {
     const events = candidate.transactions.filter(
-      tx => isStockVestingEvent(tx) && tx.security_id === securityId,
+      tx => isVestingCheckpoint(tx) && tx.security_id === securityId,
     )
-    if (!events.some(spendsVestedStock)) continue
+    if (!events.some(spendsVestedShares)) continue
+    const label = events.some(exercisesOptions)
+      ? 'Option exercises'
+      : 'Stock transactions'
     const dates = new Set(events.map(tx => (tx.date < from ? from : tx.date)))
     for (const date of [...dates].sort()) {
       const shortfall = vestedShortfall(candidate, securityId, date)
@@ -1282,9 +1291,7 @@ export function validateAppendedVesting(
         shortfall.gt(0) &&
         shortfall.gt(vestedShortfall(previous, securityId, date))
       ) {
-        throw new EngineError(
-          `Stock transactions exceed vested shares on ${date}`,
-        )
+        throw new EngineError(`${label} exceed vested shares on ${date}`)
       }
     }
   }

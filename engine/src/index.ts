@@ -7,7 +7,15 @@ export {
   writeOcf,
   type OcfFiles,
 } from './ocf/files.ts'
-export { Decimal, dec, numeric, sum, ZERO } from './decimal.ts'
+export {
+  Decimal,
+  dec,
+  isUnsignedDecimal,
+  numeric,
+  NUMERIC_DECIMAL_PLACES,
+  sum,
+  ZERO,
+} from './decimal.ts'
 export {
   addDays,
   addMonths,
@@ -72,6 +80,16 @@ export {
   unaccepted,
   warrantExerciseTriggers,
 } from './issue.ts'
+export {
+  exercisable,
+  exercise,
+  exerciseQuantity,
+  exerciseTermsKey,
+  type Exercisable,
+  type ExerciseInput,
+  type ExerciseRequest,
+  type ExerciseTerms,
+} from './exercise.ts'
 export {
   findObject,
   isObjectKind,

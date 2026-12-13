@@ -33,18 +33,21 @@ import {
   type SecurityIssuance,
   type Transaction,
 } from '@start-equity/engine'
-import { TuiDay } from '@taiga-ui/cdk'
 import { map } from 'rxjs'
 import {
   ApiError,
   ApiService,
   type CapTable,
   type DraftEdit,
+  type ExerciseApproval,
   type ImportState,
 } from './api.service'
 import { newEntityId } from './entity-id'
 import { zipOcf } from './ocf-zip'
 import { SessionService } from './session.service'
+
+/** The ledger's today: the server dates and validates by the UTC day. */
+export const ledgerToday = (): IsoDate => new Date().toISOString().slice(0, 10)
 
 @Service()
 export class CapTableService {
@@ -71,10 +74,10 @@ export class CapTableService {
     inject(ActivatedRoute).queryParamMap.pipe(
       map(params => {
         const asOf = params.get('asOf')
-        return isIsoDate(asOf) ? asOf : TuiDay.currentLocal().toJSON()
+        return isIsoDate(asOf) ? asOf : ledgerToday()
       }),
     ),
-    { initialValue: TuiDay.currentLocal().toJSON() },
+    { initialValue: ledgerToday() },
   )
 
   private readonly holderResource = resource({
@@ -115,11 +118,17 @@ export class CapTableService {
     return new Map(visible?.map(s => [s.id, s]))
   })
   readonly securities = computed(() => {
-    const full = this.snapshot()?.securities
-    const visible =
-      this.equity()?.securities ??
-      (full && [...full.values()].map(s => securityView(s, full)))
-    return visible && new Map(visible.map(s => [s.id, s]))
+    const equity = this.equity()
+    if (equity) return new Map(equity.securities.map(s => [s.id, s]))
+    const state = this.snapshot()
+    const pkg = this.package()
+    if (!state || !pkg) return undefined
+    return new Map(
+      [...state.securities].map(([id, security]) => [
+        id,
+        securityView(security, state.securities, pkg.stockPlans, state),
+      ]),
+    )
   })
 
   readonly classNames = computed(
@@ -185,9 +194,13 @@ export class CapTableService {
       this.importState.set({ importRevision, importing })
   }
 
-  /** Saves transactions after the version on screen; a 409 means someone else saved first. */
-  async append(transactions: Transaction[], note: string): Promise<void> {
-    const ledger = this.loadedLedger()
+  /** Appends transactions only to the version that supplied them. */
+  async append(
+    basedOn: number,
+    transactions: Transaction[],
+    note: string,
+  ): Promise<void> {
+    const ledger = this.loadedLedger(basedOn)
     const { seq } = await this.api.append(ledger.seq, transactions, note)
     this.observeAppend(ledger.package, seq, transactions)
   }
@@ -208,9 +221,13 @@ export class CapTableService {
       )
   }
 
-  /** Takes a cancellation or repurchase off the ledger; a 409 means someone else saved first. */
-  async reverse(transactionId: string, reason: string): Promise<void> {
-    const ledger = this.loadedLedger()
+  /** Reverses a removal only on the version where the admin opened it. */
+  async reverse(
+    basedOn: number,
+    transactionId: string,
+    reason: string,
+  ): Promise<void> {
+    const ledger = this.loadedLedger(basedOn)
     const { seq } = await this.api.reverse(ledger.seq, transactionId, reason)
     if (seq > (this.packageSeq() ?? 0))
       this.acceptPackage(
@@ -300,7 +317,8 @@ export class CapTableService {
     return issuance
   }
 
-  private loadedLedger(basedOn?: number) {
+  /** Transactions built from this package must append at its version. */
+  loadedLedger(basedOn?: number) {
     const ledger = this.ledger()
     if (!ledger?.package || ledger.seq === null)
       throw new Error('No cap table loaded')
@@ -322,6 +340,21 @@ export class CapTableService {
   async acceptMine(securityId: string): Promise<void> {
     await this.api.acceptMine(securityId)
     this.holderResource.reload()
+  }
+
+  /** Approves against the ledger version shown when review began. */
+  async approveExercise(
+    id: number,
+    basedOn: number,
+    approval: ExerciseApproval,
+  ): Promise<void> {
+    const ledger = this.loadedLedger(basedOn)
+    const { seq, transactions } = await this.api.approveExercise(
+      id,
+      basedOn,
+      approval,
+    )
+    this.observeAppend(ledger.package, seq, transactions)
   }
 
   acceptPackage(pkg: Package, seq: number): void {
@@ -360,7 +393,7 @@ export class CapTableService {
     }
     this.save(
       zipSync(files),
-      `${pkg.issuer.legal_name} documents ${TuiDay.currentLocal().toJSON()}.zip`,
+      `${pkg.issuer.legal_name} documents ${ledgerToday()}.zip`,
     )
   }
 
@@ -378,7 +411,7 @@ export class CapTableService {
   async exportOcf(): Promise<void> {
     const pkg = this.package()
     if (!pkg) return
-    const asOf = TuiDay.currentLocal().toJSON()
+    const asOf = ledgerToday()
     const zip = await zipOcf(
       writeOcf(pkg, { asOf, generatedAt: new Date().toISOString() }),
     )
