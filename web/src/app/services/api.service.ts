@@ -1,5 +1,6 @@
 import { Service } from '@angular/core'
 import type {
+  ClosingInput,
   Document,
   DraftValue,
   ExerciseRequest,
@@ -7,6 +8,7 @@ import type {
   HolderEquity,
   IsoView,
   IsoDate,
+  LaterClosingInput,
   ModificationReason,
   ObjectKind,
   Package,
@@ -66,6 +68,9 @@ export interface Round {
   model: RoundModel
   revision: number
   current: boolean
+  /** The version that recorded its closing, when it has closed. */
+  closedSeq: number | null
+  financingId: string | null
   updatedBy: string | null
   updatedAt: string
 }
@@ -271,6 +276,17 @@ export abstract class ApiService {
     basedOn: number,
   ): Promise<{ revision: number }>
   abstract deleteRound(id: number, revision: number): Promise<void>
+  abstract closeRound(
+    id: number,
+    revision: number,
+    basedOn: number,
+    closing: ClosingInput,
+  ): Promise<CapTableVersion>
+  abstract addClosing(
+    financingId: string,
+    basedOn: number,
+    closing: LaterClosingInput,
+  ): Promise<CapTableVersion>
   abstract users(): Promise<User[]>
   /** Invites a holder against the cap table version the admin selected from. */
   abstract invite(request: InvitationRequest): Promise<Invitation>
@@ -532,6 +548,31 @@ export class LiveApiService implements ApiService {
       revision,
       basedOn,
     })
+  }
+
+  closeRound(
+    id: number,
+    revision: number,
+    basedOn: number,
+    closing: ClosingInput,
+  ): Promise<CapTableVersion> {
+    return this.call('POST', `/_api/rounds/${id}/close`, {
+      revision,
+      basedOn,
+      closing,
+    })
+  }
+
+  addClosing(
+    financingId: string,
+    basedOn: number,
+    closing: LaterClosingInput,
+  ): Promise<CapTableVersion> {
+    return this.call(
+      'POST',
+      `/_api/financings/${encodeURIComponent(financingId)}/closings`,
+      { basedOn, closing },
+    )
   }
 
   deleteRound(id: number, revision: number): Promise<void> {

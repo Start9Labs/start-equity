@@ -65,6 +65,7 @@ import { CapTableService, ledgerToday } from '../../services/cap-table.service'
 import { RoundsService } from '../../services/rounds.service'
 import { CONVERTIBLE_TERMS_DIALOG, type ConvertibleData } from './convertible'
 import { BASIS, CONVERTIBLES_IN, roundMoney, TERMS } from './labels'
+import { LATER_CLOSING, type LaterClosingData } from './later'
 import { purchaserRows } from './purchasers'
 
 const day = (date: string) => (isIsoDate(date) ? TuiDay.jsonParse(date) : null)
@@ -202,7 +203,11 @@ const day = (date: string) => (isIsoDate(date) ? TuiDay.jsonParse(date) : null)
       @if (error(); as error) {
         <div tuiNotification appearance="negative">{{ error }}</div>
       }
-      @if (historical) {
+      @if (closed) {
+        <div tuiNotification appearance="positive">
+          Closed on the cap table. Its inputs stay as they were saved.
+        </div>
+      } @else if (historical) {
         <div tuiNotification appearance="warning">
           This pro forma was made for a previous cap table.
         </div>
@@ -220,13 +225,36 @@ const day = (date: string) => (isIsoDate(date) ? TuiDay.jsonParse(date) : null)
             Delete
           </button>
         }
-        <button
-          tuiButton
-          [disabled]="!!pending() || historical"
-          [loading]="pending() === 'saving'"
-        >
-          Save
-        </button>
+        @if (closed && saved?.financingId && saved?.current) {
+          <button
+            tuiButton
+            appearance="secondary"
+            type="button"
+            (click)="addClosing(saved!.financingId!)"
+          >
+            Add a later closing
+          </button>
+        }
+        @if (!historical) {
+          <button
+            tuiButton
+            [appearance]="saved ? 'secondary' : 'primary'"
+            [disabled]="!!pending()"
+            [loading]="pending() === 'saving'"
+          >
+            Save
+          </button>
+        }
+        @if (saved && !historical) {
+          <button
+            tuiButton
+            type="button"
+            [disabled]="!!pending() || unsaved() || !outcome()?.result"
+            (click)="closeRound(saved.id)"
+          >
+            {{ unsaved() ? 'Save before closing' : 'Close the round' }}
+          </button>
+        }
       </footer>
     </form>
 
@@ -470,7 +498,10 @@ export class RoundForm {
     .byId()
     .get(Number(inject(ActivatedRoute).snapshot.paramMap.get('id')))
 
-  protected readonly historical = this.saved?.current === false
+  protected readonly closed = this.saved?.closedSeq != null
+  /** A replaced cap table's IDs name nothing in the current one. */
+  private readonly foreign = this.saved?.current === false
+  protected readonly historical = this.foreign || this.closed
   private readonly owningPackage = computed(() =>
     this.historical ? undefined : this.capTable.package(),
   )
@@ -503,12 +534,12 @@ export class RoundForm {
     return duplicates
   })
   protected readonly stakeholderName = (id: string) =>
-    this.historical
+    this.foreign
       ? id
       : (this.capTable.stakeholders().get(id)?.name.legal_name ?? id)
   protected readonly investorName = (id: string) => {
     if (!id) return 'New investor'
-    if (this.historical) return id
+    if (this.foreign) return id
     const name = this.stakeholderName(id)
     return this.duplicateNames().has(name) ? `${name} (${id})` : name
   }
@@ -525,7 +556,7 @@ export class RoundForm {
   protected readonly planName = (id: string) =>
     !id
       ? 'No target'
-      : this.historical
+      : this.foreign
         ? id
         : (this.capTable.planNames().get(id) ?? id)
 
@@ -569,6 +600,15 @@ export class RoundForm {
       convertibles: this.convertibles(),
     }
   })
+
+  private readonly edit = computed(() => ({
+    name: this.value().name,
+    model: this.model(),
+  }))
+  private readonly lastSaved = signal(JSON.stringify(this.edit()))
+  protected readonly unsaved = computed(
+    () => JSON.stringify(this.edit()) !== this.lastSaved(),
+  )
 
   private readonly closingDate = computed(() => this.value().date?.toJSON())
   private readonly datedLedger = computed(() => {
@@ -643,6 +683,19 @@ export class RoundForm {
     if (this.historical) this.form.disable()
   }
 
+  protected closeRound(id: number) {
+    return this.router.navigate(['/rounds', id, 'close'])
+  }
+
+  protected addClosing(financingId: string) {
+    this.dialogs
+      .open(LATER_CLOSING, {
+        data: { financingId } satisfies LaterClosingData,
+        size: 'l',
+      })
+      .subscribe()
+  }
+
   private investorGroup(investor?: RoundInvestor) {
     return this.fb.group({
       stakeholderId: [investor?.stakeholderId ?? ''],
@@ -698,11 +751,13 @@ export class RoundForm {
     tuiMarkControlAsTouchedAndValidate(this.form)
     if (this.form.invalid || this.historical) return
     return this.run('saving', async () => {
+      const submitted = this.edit()
       const { id, revision } = await this.rounds.save(
         this.basedOn,
-        { name: this.value().name, model: this.model() },
+        submitted,
         this.saved && { id: this.saved.id, revision: this.revision! },
       )
+      this.lastSaved.set(JSON.stringify(submitted))
       this.revision = revision
       if (!this.saved) await this.router.navigate(['/rounds', id])
     })

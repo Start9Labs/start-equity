@@ -116,9 +116,13 @@ function sharePrice(value: string, currency: string) {
   return { amount, currency }
 }
 
-export const newCertificateId = (pkg: Package, value: string) => {
+export const newCertificateId = (
+  pkg: Package,
+  value: string,
+  reserved?: ReadonlySet<string>,
+) => {
   const customId = required(value, 'Certificate ID')
-  if (customIdTaken(pkg, customId)) {
+  if (reserved?.has(customId) || customIdTaken(pkg, customId)) {
     throw new EngineError(`${customId} is already in use`)
   }
   return customId

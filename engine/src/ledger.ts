@@ -1314,6 +1314,36 @@ function shareUsage(securities: Iterable<Security>) {
   return { outstanding, pools }
 }
 
+/** Closing issuances require approved classes with enough authorization through the last ledger date. */
+export function validateFinancingShares(
+  pkg: Package,
+  date: IsoDate,
+  added: readonly Transaction[],
+): void {
+  const issuedClasses = new Set(
+    added.flatMap(tx =>
+      tx.object_type === 'TX_STOCK_ISSUANCE' ? [tx.stock_class_id] : [],
+    ),
+  )
+  const classes = pkg.stockClasses.filter(cls => issuedClasses.has(cls.id))
+  const unapproved = classes.find(cls => !approvedBy(cls, date))
+  if (unapproved) {
+    throw new EngineError(`${unapproved.name} is not approved on ${date}`)
+  }
+  for (const day of replayDays(pkg, ledgerEnd(pkg, date))) {
+    if (day.date < date) continue
+    const { outstanding } = shareUsage(day.securities.values())
+    for (const { id, name } of classes) {
+      const { authorized } = day.stockClasses.get(id)!
+      const used = outstanding.get(id) ?? ZERO
+      if (!(authorized instanceof Decimal) || used.lte(authorized)) continue
+      throw new EngineError(
+        `${name} would have ${used.toFixed()} outstanding on ${day.date}, above its ${authorized.toFixed()} authorized shares`,
+      )
+    }
+  }
+}
+
 type CapacityAdjustment =
   StockClassAuthorizedSharesAdjustment | StockPlanPoolAdjustment
 

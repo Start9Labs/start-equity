@@ -29,3 +29,8 @@ export const roundMoney = (
   amount: Decimal,
   digits?: number,
 ) => formatMoney(inCurrency(currency, amount), digits)
+
+export const STAKEHOLDER_TYPES: Record<'INDIVIDUAL' | 'INSTITUTION', string> = {
+  INDIVIDUAL: 'A person',
+  INSTITUTION: 'An institution',
+}

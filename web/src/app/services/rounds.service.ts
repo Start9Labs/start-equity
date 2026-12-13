@@ -1,4 +1,5 @@
 import { computed, inject, resource, Service, signal } from '@angular/core'
+import type { ClosingInput, LaterClosingInput } from '@start-equity/engine'
 import { ApiService, type Round, type RoundEdit } from './api.service'
 import { CapTableService } from './cap-table.service'
 
@@ -53,6 +54,37 @@ export class RoundsService {
       : await this.api.createRound(edit, basedOn)
     this.savedChanges.update(count => count + 1)
     return round
+  }
+
+  /** Records a pro forma's closing on the ledger it was checked against. */
+  async close(
+    round: Pick<Round, 'id' | 'revision'>,
+    basedOn: number,
+    closing: ClosingInput,
+  ): Promise<void> {
+    this.capTable.loadedLedger(basedOn)
+    const { package: pkg, seq } = await this.api.closeRound(
+      round.id,
+      round.revision,
+      basedOn,
+      closing,
+    )
+    this.capTable.acceptPackage(pkg, seq)
+    this.savedChanges.update(count => count + 1)
+  }
+
+  async addClosing(
+    financingId: string,
+    basedOn: number,
+    closing: LaterClosingInput,
+  ): Promise<void> {
+    this.capTable.loadedLedger(basedOn)
+    const { package: pkg, seq } = await this.api.addClosing(
+      financingId,
+      basedOn,
+      closing,
+    )
+    this.capTable.acceptPackage(pkg, seq)
   }
 
   async remove(id: number, revision: number): Promise<void> {
