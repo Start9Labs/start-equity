@@ -125,6 +125,26 @@ export {
 } from './objects.ts'
 export { monthlyVestingTerms, type MonthlySchedule } from './terms.ts'
 export {
+  CONVERTIBLE_TERMS,
+  emptyRoundModel,
+  isOutstandingConvertible,
+  isRoundModel,
+  noteInterest,
+  PRICE_PLACES,
+  proForma,
+  roundTerms,
+  type ConversionBasis,
+  type ConvertiblesIn,
+  type ConvertibleTerms,
+  type ProForma,
+  type RoundConversion,
+  type RoundConvertible,
+  type RoundInvestor,
+  type RoundModel,
+  type RoundPurchase,
+  type RoundRow,
+} from './round.ts'
+export {
   classAuthorization,
   classConversionRatio,
   classSplit,

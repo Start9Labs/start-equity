@@ -14,6 +14,7 @@ import {
   holderEquity,
   isAcceptance,
   isDraftValue,
+  isRoundModel,
   isIsoDate,
   isIssuance,
   isModificationReason,
@@ -61,6 +62,7 @@ import {
 import { auditLog, userSubject, type AuditRecord } from './audit.ts'
 import { draftStore, isDraftRevision } from './drafts.ts'
 import { exerciseStore } from './exercises.ts'
+import { roundStore } from './rounds.ts'
 import { fileStore } from './files.ts'
 import type { Mailer } from './mail.ts'
 import {
@@ -180,6 +182,20 @@ const draftEdit = (req: Request, res: Response) => {
   }
 }
 
+const roundConflict = (res: Response) =>
+  res
+    .status(409)
+    .json({ error: 'The pro forma has changed. Reload and try again.' })
+
+const roundEdit = (req: Request, res: Response) => {
+  const { name, model }: { name?: unknown; model?: unknown } = req.body ?? {}
+  if (typeof name !== 'string' || !name.trim() || !isRoundModel(model)) {
+    res.status(400).json({ error: 'Expected a named pro forma' })
+    return undefined
+  }
+  return { name: name.trim(), model }
+}
+
 const prepareDraft = (
   pkg: Package,
   id: string,
@@ -208,6 +224,7 @@ export function createApp(
   const files = documentsDir === undefined ? undefined : fileStore(documentsDir)
   const attempts = new Map<string, { count: number; reset: number }>()
   const drafts = draftStore(db)
+  const rounds = roundStore(db)
   const exercises = exerciseStore(db)
   const audit = auditLog(db)
 
@@ -1433,6 +1450,88 @@ export function createApp(
         return
       }
       res.json({ seq, issuance: prepared.issuance })
+    })
+    .get('/_api/rounds', authenticate, admin, (req, res) => {
+      const row = latest()
+      const basedOn = req.query['basedOn']
+      if (
+        !row ||
+        typeof basedOn !== 'string' ||
+        !inCurrentLineage(row, Number(basedOn))
+      ) {
+        capTableConflict(res)
+        return
+      }
+      res.set('Cache-Control', 'no-store').json(
+        rounds.list().map(({ lineage, ...round }) => ({
+          ...round,
+          current: lineage === row.lineage,
+        })),
+      )
+    })
+    .post('/_api/rounds', authenticate, admin, (req, res) => {
+      const edit = roundEdit(req, res)
+      if (!edit) return
+      const row = latest()
+      if (!row || !inCurrentLineage(row, req.body.basedOn)) {
+        capTableConflict(res)
+        return
+      }
+      const id = rounds.create(
+        edit.name,
+        edit.model,
+        row.lineage,
+        (req as Authed).user.id,
+      )
+      res.status(201).json({ id, revision: 1 })
+    })
+    .put('/_api/rounds/:id', authenticate, admin, (req, res) => {
+      const edit = roundEdit(req, res)
+      if (!edit) return
+      const { basedOn, revision } = req.body
+      const row = latest()
+      if (!row || !inCurrentLineage(row, basedOn)) {
+        capTableConflict(res)
+        return
+      }
+      if (
+        !isDraftRevision(revision) ||
+        !rounds.save(
+          Number(req.params['id']),
+          edit.name,
+          edit.model,
+          revision,
+          row.lineage,
+          (req as Authed).user.id,
+        )
+      ) {
+        roundConflict(res)
+        return
+      }
+      res.json({ revision: revision + 1 })
+    })
+    .delete('/_api/rounds/:id', authenticate, admin, (req, res) => {
+      const revision: unknown = req.body?.revision
+      if (!isDraftRevision(revision)) {
+        res.status(400).json({ error: 'Expected a revision' })
+        return
+      }
+      const id = Number(req.params['id'])
+      const name = rounds.list().find(r => r.id === id)?.name
+      const removed = audit.write(record => {
+        if (!rounds.discard(id, revision)) return false
+        record((req as Authed).user, {
+          action: 'round.deleted',
+          subject: `round:${id}`,
+          label: name,
+        })
+        return true
+      })
+      if (!removed) {
+        roundConflict(res)
+        return
+      }
+      res.sendStatus(204)
     })
     .get('/_api/import', authenticate, admin, (_req, res) => {
       const { draft } = db.prepare('SELECT draft FROM import_draft').get() as {
