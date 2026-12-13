@@ -51,7 +51,14 @@ import { roundMoney } from './labels'
               <td tuiTd data-label="Closing">{{ row.model.date }}</td>
               @if (row.problem) {
                 <td tuiTd colspan="2" data-label="Result">
-                  <span tuiBadge appearance="warning">{{ row.problem }}</span>
+                  <span
+                    tuiBadge
+                    [appearance]="
+                      row.closedSeq === null ? 'warning' : 'positive'
+                    "
+                  >
+                    {{ row.problem }}
+                  </span>
                 </td>
               } @else {
                 <td tuiTd class="g-num" data-label="Price per share">
@@ -104,6 +111,14 @@ export default class Rounds {
     const pkg = this.capTable.package()
     return pkg
       ? this.rounds.rounds()?.map(round => {
+          if (round.closedSeq !== null) {
+            return {
+              ...round,
+              problem: 'Closed',
+              price: '',
+              postMoney: '',
+            }
+          }
           if (!round.current) {
             return {
               ...round,

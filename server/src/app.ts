@@ -15,6 +15,12 @@ import {
   isAcceptance,
   isDraftValue,
   isRoundModel,
+  isClosingInput,
+  isLaterClosingInput,
+  closeRound,
+  closingDraft,
+  addClosing,
+  type Closing,
   isIsoDate,
   isIssuance,
   isModificationReason,
@@ -181,6 +187,9 @@ const draftEdit = (req: Request, res: Response) => {
     revision,
   }
 }
+
+/** Rolls back a closing whose pro forma changed under it. */
+class RoundConflict extends Error {}
 
 const roundConflict = (res: Response) =>
   res
@@ -414,6 +423,60 @@ export function createApp(
           'reason_text' in tx && typeof tx.reason_text === 'string'
             ? tx.reason_text
             : note,
+        packageSeq: seq,
+      })
+    }
+    return seq
+  }
+
+  /** A closing's package once it folds and validates, or a 422 naming why not. */
+  const prepareClosing = (
+    res: Response,
+    previous: Package,
+    build: () => Closing,
+  ): Closing | undefined => {
+    let done: Closing
+    try {
+      done = build()
+    } catch (error) {
+      if (!(error instanceof EngineError)) throw error
+      res.status(422).json({ error: error.message })
+      return undefined
+    }
+    const problem = ledgerChangeProblem(previous, done.package, utcToday())
+    if (problem !== undefined) {
+      res.status(422).json({ error: problem })
+      return undefined
+    }
+    return done
+  }
+
+  /** Saves a closing's version, logging its new classes and stakeholders beside its transactions. */
+  const saveClosing = (
+    done: Closing,
+    note: string,
+    user: User,
+    record: AuditRecord,
+  ) => {
+    const seq = saveAppend(done.package, done.transactions, note, user, record)
+    const added = [
+      ...done.stockClasses.map(c => ({
+        kind: 'stockClass',
+        object: c,
+        label: c.name,
+      })),
+      ...done.stakeholders.map(s => ({
+        kind: 'stakeholder',
+        object: s,
+        label: s.name.legal_name,
+      })),
+    ]
+    for (const { kind, object, label } of added) {
+      record(user, {
+        action: 'object.added',
+        subject: `${kind}:${object.id}`,
+        label,
+        after: object,
         packageSeq: seq,
       })
     }
@@ -1532,6 +1595,92 @@ export function createApp(
         return
       }
       res.sendStatus(204)
+    })
+    .post('/_api/rounds/:id/close', authenticate, admin, (req, res) => {
+      const { basedOn, revision, closing } = req.body ?? {}
+      if (!isDraftRevision(revision) || !isClosingInput(closing)) {
+        res.status(400).json({ error: 'Expected a closing and its revision' })
+        return
+      }
+      const row = observedVersion(basedOn, res)
+      if (!row) return
+      const id = Number(req.params['id'])
+      const round = rounds.list().find(r => r.id === id)
+      if (
+        !round ||
+        round.lineage !== row.lineage ||
+        round.revision !== revision ||
+        round.closedSeq !== null
+      ) {
+        roundConflict(res)
+        return
+      }
+      const done = prepareClosing(res, row.package, () => {
+        const draft = closingDraft(row.package, round.model, round.name)
+        return closeRound(row.package, draft, closing, randomUUID)
+      })
+      if (!done) return
+      const { user } = req as Authed
+      let seq: number
+      try {
+        seq = audit.write(record => {
+          const seq = saveClosing(
+            done,
+            `Closed the ${done.financing.name}`,
+            user,
+            record,
+          )
+          if (
+            !rounds.close(
+              id,
+              revision,
+              row.lineage,
+              seq,
+              done.financing.id,
+              user.id,
+            )
+          ) {
+            throw new RoundConflict()
+          }
+          record(user, {
+            action: 'round.closed',
+            subject: `round:${id}`,
+            label: round.name,
+            note: `Closed the ${done.financing.name}`,
+            packageSeq: seq,
+          })
+          return seq
+        })
+      } catch (error) {
+        if (!(error instanceof RoundConflict)) throw error
+        roundConflict(res)
+        return
+      }
+      res.json({ seq, package: done.package })
+    })
+    .post('/_api/financings/:id/closings', authenticate, admin, (req, res) => {
+      const { basedOn, closing } = req.body ?? {}
+      if (!isLaterClosingInput(closing)) {
+        res.status(400).json({ error: 'Expected a closing' })
+        return
+      }
+      const row = observedVersion(basedOn, res)
+      if (!row) return
+      const financingId = String(req.params['id'])
+      const done = prepareClosing(res, row.package, () =>
+        addClosing(row.package, financingId, closing, randomUUID),
+      )
+      if (!done) return
+      const { user } = req as Authed
+      const seq = audit.write(record =>
+        saveClosing(
+          done,
+          `Added a closing on ${closing.date} to the ${done.financing.name}`,
+          user,
+          record,
+        ),
+      )
+      res.json({ seq, package: done.package })
     })
     .get('/_api/import', authenticate, admin, (_req, res) => {
       const { draft } = db.prepare('SELECT draft FROM import_draft').get() as {

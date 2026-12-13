@@ -92,6 +92,8 @@ export interface RoundPurchase {
   name: string
   amount: Decimal
   shares: Decimal
+  /** Models money not yet assigned to an investor. */
+  unallocated?: true
 }
 
 export interface RoundRow {
@@ -675,7 +677,7 @@ function investments(
   stakeholders: ReadonlySet<string>,
   newMoney: Decimal,
 ) {
-  const named = investors.map(row => {
+  const named = investors.map<Omit<RoundPurchase, 'shares'>>(row => {
     const amount = positiveAmount(row.amount, 'Each investment')
     const stakeholderId = knownStakeholder(row.stakeholderId, stakeholders)
     if (stakeholderId) return { stakeholderId, name: '', amount }
@@ -687,7 +689,11 @@ function investments(
   if (remaining.lt(0))
     throw new EngineError('The investors put in more than the new money')
   if (remaining.gt(0)) {
-    named.push({ name: 'Other new investors', amount: remaining })
+    named.push({
+      name: 'Other new investors',
+      amount: remaining,
+      unallocated: true,
+    })
   }
   return named
 }

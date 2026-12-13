@@ -125,6 +125,20 @@ export {
 } from './objects.ts'
 export { monthlyVestingTerms, type MonthlySchedule } from './terms.ts'
 export {
+  addClosing,
+  closeRound,
+  closingDraft,
+  convertsToAuthorization,
+  financingClasses,
+  isClosingInput,
+  isLaterClosingInput,
+  type Closing,
+  type ClosingClass,
+  type ClosingInput,
+  type ClosingIssue,
+  type LaterClosingInput,
+} from './closing.ts'
+export {
   CONVERTIBLE_TERMS,
   emptyRoundModel,
   isOutstandingConvertible,

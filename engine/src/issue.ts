@@ -117,9 +117,14 @@ const customIds = (pkg: Package) =>
 export const customIdTaken = (pkg: Package, id: string) =>
   customIds(pkg).has(id)
 
-/** The next unused `<prefix><n>` among the package's custom IDs. */
-export const nextCustomId = (pkg: Package, prefix: string): string => {
+/** The next `<prefix><n>` not issued or reserved by the caller. */
+export const nextCustomId = (
+  pkg: Package,
+  prefix: string,
+  reserved: Iterable<string> = [],
+): string => {
   const used = customIds(pkg)
+  for (const id of reserved) used.add(id.trim())
   let n = 1
   while (used.has(`${prefix}${n}`)) n++
   return `${prefix}${n}`

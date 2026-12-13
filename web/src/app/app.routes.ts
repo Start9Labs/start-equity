@@ -117,6 +117,10 @@ export const routes: Routes = [
                 path: 'rounds/:id',
                 loadComponent: () => import('./routes/rounds/editor'),
               },
+              {
+                path: 'rounds/:id/close',
+                loadComponent: () => import('./routes/rounds/close'),
+              },
             ],
           },
         ],
