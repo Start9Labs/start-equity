@@ -4,10 +4,13 @@ import {
   documentCollectionProblem,
   EngineError,
   OCF_COLLECTIONS,
+  validateAppendedVesting,
   validateLedger,
+  withTransactions,
   type Document,
   type IsoDate,
   type Package,
+  type Transaction,
 } from '@start-equity/engine'
 import { ocfObjectErrors } from '@start-equity/engine/ocf/validate'
 
@@ -26,20 +29,38 @@ const invalidOcf = (errors: string[]): string | undefined =>
     ? `Not valid OCF: ${errors.slice(0, 3).join('; ')}${errors.length > 3 ? `; and ${errors.length - 3} more` : ''}`
     : undefined
 
-/** The reason a package cannot be saved, if any. */
-export function packageProblem(
-  pkg: Package,
-  today: IsoDate,
-): string | undefined {
-  const invalid = invalidOcf(ocfErrors(pkg))
-  if (invalid !== undefined) return invalid
+function engineProblem(validate: () => void): string | undefined {
   try {
-    validateLedger(pkg, today)
+    validate()
   } catch (error) {
     if (error instanceof EngineError) return error.message
     throw error
   }
   return undefined
+}
+
+/** The reason a package cannot be saved, if any. */
+export function packageProblem(
+  pkg: Package,
+  today: IsoDate,
+): string | undefined {
+  return (
+    invalidOcf(ocfErrors(pkg)) ??
+    engineProblem(() => validateLedger(pkg, today))
+  )
+}
+
+/** The validated package after an append, or the reason it cannot be saved. */
+export function prepareAppend(
+  previous: Package,
+  added: readonly Transaction[],
+  today: IsoDate,
+): { pkg: Package } | { problem: string } {
+  const pkg = withTransactions(previous, added)
+  const problem =
+    packageProblem(pkg, today) ??
+    engineProblem(() => validateAppendedVesting(previous, pkg, added))
+  return problem === undefined ? { pkg } : { problem }
 }
 
 /** The schema-valid attachments and the package that names their assigned paths. */

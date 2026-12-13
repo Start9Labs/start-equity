@@ -6,12 +6,17 @@ import type {
   SecurityIssuance,
   SecurityTransaction,
   StockClass,
+  StockPlan,
   StockPlanReturnToPool,
   Transaction,
   VestingTerms,
   VestingTransaction,
 } from './ocf/index.ts'
-import { isIssuance, isVestingTransaction } from './ocf/index.ts'
+import {
+  effectiveVestingTermsId,
+  isIssuance,
+  isVestingTransaction,
+} from './ocf/index.ts'
 import { EngineError, type Package } from './package.ts'
 import { vestedAsOf, vestingSchedule, type Tranche } from './vesting.ts'
 
@@ -56,6 +61,8 @@ export interface Security {
   splits: { date: IsoDate; ratio: Decimal }[]
   /** The whole schedule; `vested` is what counts as of the snapshot date. */
   schedule: Tranche[]
+  /** Last date on which the security can vest. */
+  vestingStopped?: IsoDate
   vested: Decimal
   unvested: Decimal
   transactions: SecurityTransaction[]
@@ -228,6 +235,10 @@ type PlanRemoval = Pick<
   'id' | 'date' | 'security_id' | 'quantity'
 >
 
+type PoolMovement =
+  | { kind: 'removed'; tx: PlanRemoval; plan: string }
+  | { kind: 'returned'; tx: StockPlanReturnToPool; cleared: boolean }
+
 /** The last transaction date, or the requested date when it is later. */
 export function ledgerEnd(pkg: Package, asOf: IsoDate): IsoDate {
   return pkg.transactions.reduce(
@@ -285,8 +296,7 @@ function replay(pkg: Package, asOf: IsoDate) {
     allSecurityIds.add(tx.security_id)
   }
   const securities = new Map<string, Security>()
-  const vestingStops = new Map<string, IsoDate>()
-  const planRemovals = new Map<string, { source: PlanRemoval; plan: string }>()
+  const poolMovements = new Map<string, PoolMovement>()
 
   let issuerAuthorized =
     pkg.issuer.initial_shares_authorized === undefined
@@ -360,7 +370,7 @@ function replay(pkg: Package, asOf: IsoDate) {
   const retire = (sec: Security, tx: PlanRemoval, quantity: Decimal) => {
     if (!sec.stockPlanId) return
     sec.returnable = sec.returnable.plus(quantity)
-    planRemovals.set(tx.id, { source: tx, plan: sec.stockPlanId })
+    poolMovements.set(tx.id, { kind: 'removed', tx, plan: sec.stockPlanId })
   }
 
   const inheritSecurity = (
@@ -464,7 +474,7 @@ function replay(pkg: Package, asOf: IsoDate) {
   }
 
   const stopVesting = (sec: Security, date: IsoDate) => {
-    if (!vestingStops.has(sec.id)) vestingStops.set(sec.id, date)
+    sec.vestingStopped ??= date
   }
 
   const issue = (tx: SecurityIssuance) => {
@@ -726,6 +736,11 @@ function replay(pkg: Package, asOf: IsoDate) {
           )
         }
         sec.returnable = sec.returnable.minus(quantity)
+        poolMovements.set(tx.id, {
+          kind: 'returned',
+          tx,
+          cleared: sec.returnable.isZero(),
+        })
         return
       }
       case 'TX_STOCK_PLAN_POOL_ADJUSTMENT':
@@ -818,20 +833,92 @@ function replay(pkg: Package, asOf: IsoDate) {
     stockClasses,
     stockPlans,
     terms,
-    vestingStops,
-    planRemovals,
+    poolMovements,
   }
+}
+
+/** Whether the plan defaults to returning cancelled or repurchased shares. */
+export const returnsToPoolByDefault = (plan: StockPlan): boolean =>
+  plan.default_cancellation_behavior === 'RETURN_TO_POOL'
+
+const POOL_RETURN_PREFIX = 'start-equity:pool-return:'
+const poolReturnId = (removalId: string) => `${POOL_RETURN_PREFIX}${removalId}`
+
+/** A full return with a linked ID by default. */
+export function poolReturnFor(
+  { id, date, quantity, security_id }: PlanRemoval,
+  stock_plan_id: string,
+  reason_text: string,
+  returnId = poolReturnId(id),
+): StockPlanReturnToPool {
+  return {
+    id: returnId,
+    object_type: 'TX_STOCK_PLAN_RETURN_TO_POOL',
+    date,
+    quantity,
+    security_id,
+    stock_plan_id,
+    reason_text,
+  }
+}
+
+/** Attributed pool returns; refuses ambiguous imported returns. */
+export function returnsFromRemoval(
+  pkg: Package,
+  removal: PlanRemoval,
+): StockPlanReturnToPool[] {
+  const { poolMovements } = replay(pkg, ledgerEnd(pkg, removal.date))
+  const movements = [...poolMovements.values()].filter(
+    movement => movement.tx.security_id === removal.security_id,
+  )
+  const linked = new Map<string, StockPlanReturnToPool>()
+  for (const movement of movements) {
+    if (movement.kind !== 'returned') continue
+    const { tx } = movement
+    if (!tx.id.startsWith(POOL_RETURN_PREFIX)) continue
+    const source = poolMovements.get(tx.id.slice(POOL_RETURN_PREFIX.length))
+    if (
+      source?.kind === 'removed' &&
+      source.tx.security_id === tx.security_id &&
+      source.plan === tx.stock_plan_id &&
+      source.tx.date === tx.date &&
+      dec(source.tx.quantity).eq(tx.quantity)
+    ) {
+      linked.set(tx.id, tx)
+    }
+  }
+  const own = linked.get(poolReturnId(removal.id))
+  if (own) return [own]
+
+  const possible = new Set<string>()
+  const returns: StockPlanReturnToPool[] = []
+  for (const movement of movements) {
+    if (movement.kind === 'removed') {
+      if (!linked.has(poolReturnId(movement.tx.id))) {
+        possible.add(movement.tx.id)
+      }
+      continue
+    }
+    if (!linked.has(movement.tx.id) && possible.has(removal.id)) {
+      if (possible.size > 1) {
+        throw new EngineError(
+          'The ledger does not identify which removal returned these shares',
+        )
+      }
+      returns.push(movement.tx)
+    }
+    if (movement.cleared) possible.clear()
+  }
+  return returns
 }
 
 /** Records missing returns under legacy plan defaults without replacing explicit returns. */
 export function returnToPool(pkg: Package, asOf: IsoDate): Package {
   const returning = new Set(
-    pkg.stockPlans
-      .filter(p => p.default_cancellation_behavior === 'RETURN_TO_POOL')
-      .map(p => p.id),
+    pkg.stockPlans.filter(returnsToPoolByDefault).map(p => p.id),
   )
   if (!returning.size) return pkg
-  const { planRemovals } = replay(pkg, ledgerEnd(pkg, asOf))
+  const { poolMovements } = replay(pkg, ledgerEnd(pkg, asOf))
   const returned = new Set(
     pkg.transactions.flatMap(tx =>
       tx.object_type === 'TX_STOCK_PLAN_RETURN_TO_POOL' ? [tx.security_id] : [],
@@ -839,30 +926,26 @@ export function returnToPool(pkg: Package, asOf: IsoDate): Package {
   )
   const ids = new Set(pkg.transactions.map(tx => tx.id))
   const transactions = pkg.transactions.flatMap((tx): Transaction[] => {
-    const removal = planRemovals.get(tx.id)
+    const removal = poolMovements.get(tx.id)
     if (
-      !removal ||
+      removal?.kind !== 'removed' ||
       !returning.has(removal.plan) ||
-      returned.has(removal.source.security_id)
+      returned.has(removal.tx.security_id)
     ) {
       return [tx]
     }
-    const { date, quantity, security_id } = removal.source
-    const base = `${tx.id}-return`
-    let id = base
-    for (let suffix = 2; ids.has(id); suffix++) id = `${base}-${suffix}`
+    const fallback = `start-equity:unlinked-pool-return:${tx.id}`
+    let id = poolReturnId(tx.id)
+    for (let suffix = 1; ids.has(id); suffix++) id = `${fallback}:${suffix}`
     ids.add(id)
     return [
       tx,
-      {
+      poolReturnFor(
+        removal.tx,
+        removal.plan,
+        'Returned to the pool under the plan',
         id,
-        object_type: 'TX_STOCK_PLAN_RETURN_TO_POOL',
-        date,
-        quantity,
-        security_id,
-        stock_plan_id: removal.plan,
-        reason_text: 'Returned to the pool under the plan',
-      },
+      ),
     ]
   })
   return { ...pkg, transactions }
@@ -876,10 +959,8 @@ export function validateLedger(pkg: Package, asOf: IsoDate): void {
 }
 
 function scheduleFor(sec: Security, terms: ReadonlyMap<string, VestingTerms>) {
-  if (sec.kind === 'convertible' || sec.status === 'retracted') return undefined
   const { issuance } = sec
-  const termsId =
-    'vesting_terms_id' in issuance ? issuance.vesting_terms_id : undefined
+  const termsId = effectiveVestingTermsId(issuance)
   const vestingTerms = termsId ? terms.get(termsId) : undefined
   if (termsId && !vestingTerms) {
     throw new EngineError(`${issuance.id}: no vesting terms ${termsId}`)
@@ -920,28 +1001,75 @@ export function validateSecurityVesting(
 ): void {
   const { securities, terms } = replay(pkg, asOf)
   const sec = securities.get(securityId)
-  if (sec) scheduleFor(sec, terms)
+  if (sec && sec.kind !== 'convertible' && sec.status !== 'retracted') {
+    scheduleFor(sec, terms)
+  }
+}
+
+const vestedThrough = (sec: Security, schedule: Tranche[], asOf: IsoDate) =>
+  vestedAsOf(schedule, earliest(asOf, sec.vestingStopped ?? asOf))
+
+function transferShortfall(pkg: Package, securityId: string, date: IsoDate) {
+  const { securities, terms } = replay(pkg, date)
+  const sec = securities.get(securityId)
+  if (!sec || sec.transferred.isZero()) return ZERO
+  return Decimal.max(
+    ZERO,
+    sec.transferred.minus(vestedThrough(sec, scheduleFor(sec, terms), date)),
+  )
+}
+
+const isTransferVestingEvent = (tx: Transaction) =>
+  tx.object_type === 'TX_STOCK_TRANSFER' ||
+  tx.object_type === 'TX_VESTING_START' ||
+  tx.object_type === 'TX_VESTING_EVENT'
+
+/** Appends must not worsen the vested-share shortfall for stock transfers. */
+export function validateAppendedVesting(
+  previous: Package,
+  candidate: Package,
+  added: readonly Transaction[],
+): void {
+  const fromBySecurity = new Map<string, IsoDate>()
+  for (const tx of added) {
+    if (
+      isTransferVestingEvent(tx) &&
+      !(tx.object_type === 'TX_STOCK_TRANSFER' && tx.balance_security_id)
+    ) {
+      const from = fromBySecurity.get(tx.security_id)
+      fromBySecurity.set(
+        tx.security_id,
+        from ? earliest(from, tx.date) : tx.date,
+      )
+    }
+  }
+  for (const [securityId, from] of fromBySecurity) {
+    const events = candidate.transactions.filter(
+      tx => isTransferVestingEvent(tx) && tx.security_id === securityId,
+    )
+    if (!events.some(tx => tx.object_type === 'TX_STOCK_TRANSFER')) continue
+    const dates = new Set(events.map(tx => (tx.date < from ? from : tx.date)))
+    for (const date of [...dates].sort()) {
+      const shortfall = transferShortfall(candidate, securityId, date)
+      if (
+        shortfall.gt(0) &&
+        shortfall.gt(transferShortfall(previous, securityId, date))
+      ) {
+        throw new EngineError(`Stock transfers exceed vested shares on ${date}`)
+      }
+    }
+  }
 }
 
 /** The cap table as of a date: a fold over every transaction dated on or before it. */
 export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
-  const {
-    issuerAuthorized,
-    securities,
-    stockClasses,
-    stockPlans,
-    terms,
-    vestingStops,
-  } = replay(pkg, asOf)
+  const { issuerAuthorized, securities, stockClasses, stockPlans, terms } =
+    replay(pkg, asOf)
 
   for (const sec of securities.values()) {
-    const schedule = scheduleFor(sec, terms)
-    if (!schedule) continue
-    sec.schedule = schedule
-    const vestedRaw = vestedAsOf(
-      schedule,
-      earliest(asOf, vestingStops.get(sec.id) ?? asOf),
-    )
+    if (sec.kind === 'convertible' || sec.status === 'retracted') continue
+    sec.schedule = scheduleFor(sec, terms)
+    const vestedRaw = vestedThrough(sec, sec.schedule, asOf)
     const spent =
       sec.kind === 'stock'
         ? sec.transferred

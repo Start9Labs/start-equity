@@ -176,12 +176,26 @@ export const isSecurityTransaction = (
   tx: Transaction,
 ): tx is SecurityTransaction => 'security_id' in tx
 
+/** Security IDs created by the transaction, excluding its subject. */
+export const relatedSecurityIds = (tx: SecurityTransaction): string[] => [
+  ...('resulting_security_ids' in tx ? tx.resulting_security_ids : []),
+  ...('balance_security_id' in tx && tx.balance_security_id
+    ? [tx.balance_security_id]
+    : []),
+]
+
 export const isIssuance = (object: OcfObject): object is SecurityIssuance =>
   object.object_type === 'TX_STOCK_ISSUANCE' ||
   object.object_type === 'TX_EQUITY_COMPENSATION_ISSUANCE' ||
   object.object_type === 'TX_PLAN_SECURITY_ISSUANCE' ||
   object.object_type === 'TX_CONVERTIBLE_ISSUANCE' ||
   object.object_type === 'TX_WARRANT_ISSUANCE'
+
+/** Explicit vestings override the issuance's terms. */
+export function effectiveVestingTermsId(issuance: SecurityIssuance) {
+  if ('vestings' in issuance && issuance.vestings) return undefined
+  return 'vesting_terms_id' in issuance ? issuance.vesting_terms_id : undefined
+}
 
 /** Whether an award type uses an OCF base price. */
 export const isSar = (type: unknown): type is 'CSAR' | 'SSAR' =>

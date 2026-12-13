@@ -1,0 +1,262 @@
+import assert from 'node:assert/strict'
+import type { AddressInfo } from 'node:net'
+import { after, before, describe, test } from 'node:test'
+import {
+  cancellation,
+  snapshot,
+  transferStock,
+  type Package,
+} from '@start-equity/engine'
+import { referenceCompany } from '@start-equity/engine/fixture/reference-company'
+import { createApp } from './app.ts'
+import { setUser } from './auth.ts'
+import { openDatabase } from './db.ts'
+
+const db = openDatabase(':memory:')
+setUser(db, 'admin', 'correct horse battery', 'admin')
+setUser(db, 'viewer', 'correct horse battery', 'viewer')
+const server = createApp(db).listen(0)
+let base = ''
+
+before(() => {
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/_api`
+})
+after(() => {
+  server.close()
+})
+
+const call = (
+  method: string,
+  path: string,
+  body: unknown,
+  auth: { cookie: string },
+) =>
+  fetch(`${base}${path}`, {
+    method,
+    headers: { 'content-type': 'application/json', ...auth },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+
+const signIn = async (username: string) => {
+  const res = await call(
+    'POST',
+    '/session',
+    { username, password: 'correct horse battery' },
+    { cookie: '' },
+  )
+  assert.equal(res.status, 200)
+  return { cookie: res.headers.get('set-cookie')!.split(';')[0]! }
+}
+
+const latest = async (auth: { cookie: string }) =>
+  (await (await call('GET', '/package', undefined, auth)).json()) as {
+    seq: number
+    package: Package
+  }
+
+describe('recording against a security', () => {
+  test('a cancellation is logged, and reversing it restores the security', async () => {
+    const admin = await signIn('admin')
+    await call(
+      'PUT',
+      '/package',
+      { package: referenceCompany, note: 'Imported' },
+      admin,
+    )
+    const { seq: basedOn } = await latest(admin)
+    let n = 0
+    const added = cancellation(
+      referenceCompany,
+      'sec-opt-1',
+      {
+        date: '2025-07-01',
+        quantity: '60000',
+        reason: 'Unvested at termination',
+        returnToPool: true,
+      },
+      () => `tx-new-${++n}`,
+    )
+    const cancelled = await call(
+      'POST',
+      '/transactions',
+      { basedOn, transactions: added, note: 'Cancelled OPT-1' },
+      admin,
+    )
+    assert.equal(cancelled.status, 200)
+    const { seq } = await cancelled.json()
+
+    const reverse = (body: object, auth = admin) =>
+      call('POST', '/reversals', body, auth)
+    assert.equal(
+      (
+        await reverse({
+          basedOn,
+          transactionId: 'tx-new-1',
+          reason: 'Entered by mistake',
+        })
+      ).status,
+      409,
+    )
+    assert.equal(
+      (await reverse({ basedOn: seq, transactionId: 'tx-new-1', reason: ' ' }))
+        .status,
+      400,
+    )
+    assert.equal(
+      (
+        await reverse(
+          { basedOn: seq, transactionId: 'tx-new-1', reason: 'Mistake' },
+          await signIn('viewer'),
+        )
+      ).status,
+      403,
+    )
+    const notReversible = await reverse({
+      basedOn: seq,
+      transactionId: 'tx-sec-cs-1-transfer',
+      reason: 'Mistake',
+    })
+    assert.equal(notReversible.status, 422)
+
+    const reversed = await reverse({
+      basedOn: seq,
+      transactionId: 'tx-new-1',
+      reason: 'Entered by mistake',
+    })
+    assert.equal(reversed.status, 200)
+    const now = await latest(admin)
+    assert.deepEqual(now.package.transactions, referenceCompany.transactions)
+    assert.equal(
+      snapshot(now.package, '2026-01-01')
+        .securities.get('sec-opt-1')!
+        .outstanding.toFixed(),
+      '120000',
+    )
+
+    const { entries } = await (
+      await call('GET', '/activity', undefined, admin)
+    ).json()
+    assert.deepEqual(
+      entries
+        .slice(0, 3)
+        .map((e: { action: string; note: string }) => [e.action, e.note]),
+      [
+        [
+          'security.reversed',
+          'Reversed the cancellation of OPT-1 on 2025-07-01: Entered by mistake',
+        ],
+        ['security.returned_to_pool', 'Returned to the pool'],
+        ['security.cancelled', 'Unvested at termination'],
+      ],
+    )
+    const changes = await (
+      await call('GET', '/securities/sec-opt-1/changes', undefined, admin)
+    ).json()
+    assert.deepEqual(
+      changes.map((e: { action: string }) => e.action),
+      ['security.reversed'],
+    )
+  })
+
+  test('the append endpoint rejects a start that invalidates a saved transfer', async () => {
+    const admin = await signIn('admin')
+    const pkg: Package = {
+      ...referenceCompany,
+      transactions: referenceCompany.transactions.filter(
+        tx => tx.id !== 'tx-sec-cs-2-vesting-start',
+      ),
+    }
+    const imported = await call(
+      'PUT',
+      '/package',
+      { package: pkg, note: 'Imported' },
+      admin,
+    )
+    assert.equal(imported.status, 200)
+    let n = 0
+    const transactions = transferStock(
+      pkg,
+      'sec-cs-2',
+      {
+        date: '2024-01-31',
+        quantity: '1000000',
+        stakeholderId: 'sh-ira',
+        price: '1.00',
+        customId: 'CS-8',
+        consideration: '',
+      },
+      () => `transfer-${++n}`,
+    )
+    const append = (basedOn: number, transactions: unknown[]) =>
+      call(
+        'POST',
+        '/transactions',
+        { basedOn, transactions, note: 'Recorded' },
+        admin,
+      )
+    const saved = await append((await latest(admin)).seq, transactions)
+    assert.equal(saved.status, 200)
+    const { seq } = await saved.json()
+    const start = await append(seq, [
+      {
+        id: 'late-start',
+        object_type: 'TX_VESTING_START',
+        security_id: 'sec-cs-2',
+        vesting_condition_id: 'start',
+        date: '2023-07-15',
+      },
+    ])
+    assert.equal(start.status, 422)
+    assert.match(
+      (await start.json()).error,
+      /Stock transfers exceed vested shares/,
+    )
+    assert.equal((await latest(admin)).seq, seq)
+  })
+
+  test('a repurchase reversal is logged against the original, even when the balance is listed first', async () => {
+    const admin = await signIn('admin')
+    const balanceId = 'tx-sec-cs-6'
+    const pkg = {
+      ...referenceCompany,
+      transactions: [
+        ...referenceCompany.transactions.filter(tx => tx.id === balanceId),
+        ...referenceCompany.transactions.filter(tx => tx.id !== balanceId),
+      ],
+    }
+    const imported = await call(
+      'PUT',
+      '/package',
+      { package: pkg, note: 'Imported' },
+      admin,
+    )
+    assert.equal(imported.status, 200)
+    const { seq: basedOn } = await latest(admin)
+    const reversed = await call(
+      'POST',
+      '/reversals',
+      {
+        basedOn,
+        transactionId: 'tx-sec-cs-3-repurchase',
+        reason: 'Wrong certificate',
+      },
+      admin,
+    )
+    assert.equal(reversed.status, 200)
+    const changes = await (
+      await call('GET', '/securities/sec-cs-3/changes', undefined, admin)
+    ).json()
+    assert.deepEqual(
+      changes.map((entry: { action: string; note: string }) => [
+        entry.action,
+        entry.note,
+      ]),
+      [
+        [
+          'security.reversed',
+          'Reversed the repurchase of CS-3 on 2025-02-28: Wrong certificate',
+        ],
+      ],
+    )
+  })
+})

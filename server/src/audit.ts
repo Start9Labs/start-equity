@@ -81,7 +81,7 @@ export function auditLog(db: DatabaseSync) {
     securityChanges(id: string, lineage: number, holder?: string) {
       const stakeholder = holder ?? null
       const entries = list(
-        `WHERE action = 'security.modified' AND subject = ? AND package_seq >= ?
+        `WHERE action IN ('security.modified', 'security.reversed') AND subject = ? AND package_seq >= ?
            AND (? IS NULL OR (
              json_extract("before", '$.stakeholder_id') = ? AND
              json_extract("after", '$.stakeholder_id') = ?

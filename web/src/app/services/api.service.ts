@@ -153,6 +153,12 @@ export abstract class ApiService {
     transactions: Transaction[],
     note: string,
   ): Promise<{ seq: number }>
+  /** Takes a cancellation or repurchase off the ledger at version `basedOn`. */
+  abstract reverse(
+    basedOn: number,
+    transactionId: string,
+    reason: string,
+  ): Promise<{ seq: number }>
   /** Modifies an issued security in place at version `basedOn`; refused when another save came first. */
   abstract modifySecurity(
     id: string,
@@ -270,6 +276,18 @@ export class LiveApiService implements ApiService {
       basedOn,
       transactions,
       note,
+    })
+  }
+
+  reverse(
+    basedOn: number,
+    transactionId: string,
+    reason: string,
+  ): Promise<{ seq: number }> {
+    return this.call('POST', '/_api/reversals', {
+      basedOn,
+      transactionId,
+      reason,
     })
   }
 

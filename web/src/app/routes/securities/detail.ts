@@ -3,8 +3,10 @@ import { Component, computed, inject, input, resource } from '@angular/core'
 import { RouterLink } from '@angular/router'
 import {
   dec,
+  isReversible,
   isSar,
   MODIFICATION_REASONS,
+  recordedConditions,
   type DocumentTarget,
   type SecurityTransaction,
   type SecurityView,
@@ -12,7 +14,9 @@ import {
 import { TuiTable } from '@taiga-ui/addon-table'
 import {
   TuiButton,
+  TuiDataList,
   TuiDialogService,
+  TuiDropdown,
   TuiIcon,
   TuiLink,
   TuiLoader,
@@ -36,6 +40,19 @@ import { ApiService } from '../../services/api.service'
 import { CapTableService } from '../../services/cap-table.service'
 import { SessionService } from '../../services/session.service'
 import { LIFECYCLE } from './lifecycle'
+import { RECORD, type RecordAction } from './record'
+
+type MenuAction = RecordAction | 'accept' | 'retract'
+
+const MENU: [MenuAction, string][] = [
+  ['accept', 'Acceptance'],
+  ['transfer', 'Transfer'],
+  ['repurchase', 'Repurchase'],
+  ['cancel', 'Cancellation'],
+  ['accelerate', 'Vesting acceleration'],
+  ['vesting', 'Vesting start or event'],
+  ['retract', 'Retraction'],
+]
 
 @Component({
   template: `
@@ -62,9 +79,10 @@ import { LIFECYCLE } from './lifecycle'
           </span>
         </hgroup>
         @let pending = security.status === 'outstanding' && !security.accepted;
-        @if (session.user()?.role === 'admin' || pending) {
+        @let admin = session.user()?.role === 'admin';
+        @if (admin || (pending && session.user()?.role === 'holder')) {
           <aside tuiAccessories>
-            @if (session.user()?.role === 'admin') {
+            @if (admin) {
               <a
                 tuiButton
                 appearance="secondary"
@@ -73,42 +91,38 @@ import { LIFECYCLE } from './lifecycle'
               >
                 Modify
               </a>
-            }
-            @switch (pending ? session.user()?.role : '') {
-              @case ('admin') {
+              @if (actions().length) {
                 <button
                   tuiButton
                   appearance="secondary"
                   size="s"
-                  (click)="open(security, 'accept')"
+                  tuiDropdown
+                  tuiDropdownAlign="end"
+                  tuiDropdownAuto
                 >
-                  Record acceptance
-                </button>
-                <button
-                  tuiButton
-                  appearance="secondary-destructive"
-                  size="s"
-                  (click)="open(security, 'retract')"
-                >
-                  Retract
+                  Record
+                  <tui-data-list *tuiDropdown="let close" (click)="close()">
+                    @for (item of actions(); track item[0]) {
+                      <button tuiOption (click)="record(security, item[0])">
+                        {{ item[1] }}
+                      </button>
+                    }
+                  </tui-data-list>
                 </button>
               }
-              @case ('holder') {
-                @if (service.asOf() === today) {
-                  <button tuiButton size="s" (click)="accept(security)">
-                    Accept
-                  </button>
-                } @else {
-                  <a
-                    tuiButton
-                    size="s"
-                    [routerLink]="[]"
-                    [queryParams]="{ asOf: today }"
-                  >
-                    View today
-                  </a>
-                }
-              }
+            } @else if (service.asOf() === today) {
+              <button tuiButton size="s" (click)="accept(security)">
+                Accept
+              </button>
+            } @else {
+              <a
+                tuiButton
+                size="s"
+                [routerLink]="[]"
+                [queryParams]="{ asOf: today }"
+              >
+                View today
+              </a>
             }
           </aside>
         }
@@ -175,6 +189,9 @@ import { LIFECYCLE } from './lifecycle'
                 <th tuiTh>Details</th>
               }
               <th tuiTh>Related</th>
+              @if (admin) {
+                <th tuiTh></th>
+              }
             </tr>
           </thead>
           <tbody>
@@ -200,6 +217,20 @@ import { LIFECYCLE } from './lifecycle'
                     }
                   }
                 </td>
+                @if (admin) {
+                  <td tuiTd class="g-num">
+                    @if (row.reversible) {
+                      <button
+                        tuiButton
+                        appearance="flat"
+                        size="xs"
+                        (click)="reverse(security, row)"
+                      >
+                        Reverse
+                      </button>
+                    }
+                  </td>
+                }
               </tr>
             }
           </tbody>
@@ -269,6 +300,8 @@ import { LIFECYCLE } from './lifecycle'
   imports: [
     Documents,
     TuiButton,
+    TuiDataList,
+    TuiDropdown,
     TuiIcon,
     KindPipe,
     QuantityPipe,
@@ -317,7 +350,12 @@ export default class SecurityDetail {
       id: entry.id,
       at: entry.at.slice(0, 10),
       username: entry.username,
-      reason: entry.reason ? MODIFICATION_REASONS[entry.reason] : '',
+      reason:
+        entry.action === 'security.reversed'
+          ? 'Reversal'
+          : entry.reason
+            ? MODIFICATION_REASONS[entry.reason]
+            : '',
       note: entry.note,
       lines: changeLines(entry, this.service),
     })),
@@ -405,6 +443,7 @@ export default class SecurityDetail {
         id,
         date,
         objectType,
+        reversible: isReversible({ object_type: objectType }),
         amount: formatAmount(amount),
         details: details.get(id),
         related: relatedIds.map(id => ({
@@ -424,8 +463,47 @@ export default class SecurityDetail {
     })
   })
 
-  protected open(security: SecurityView, action: 'accept' | 'retract') {
-    this.dialogs.open(LIFECYCLE, { data: { security, action } }).subscribe()
+  protected readonly actions = computed(() => {
+    const security = this.security()
+    const pkg = this.service.package()
+    if (!security || !pkg) return []
+    const outstanding = !dec(security.outstanding).isZero()
+    const available: Record<MenuAction, boolean> = {
+      accept: security.status === 'outstanding' && !security.accepted,
+      retract: security.status === 'outstanding' && !security.accepted,
+      transfer: outstanding && security.kind === 'stock',
+      repurchase: outstanding && security.kind === 'stock',
+      cancel: outstanding,
+      accelerate: outstanding && !dec(security.unvested).isZero(),
+      vesting:
+        outstanding &&
+        recordedConditions(pkg, security.id).some(c => !c.recorded),
+      reverse: false,
+    }
+    return MENU.filter(([action]) => available[action])
+  })
+
+  protected record(security: SecurityView, action: MenuAction) {
+    this.dialogs
+      .open(action === 'accept' || action === 'retract' ? LIFECYCLE : RECORD, {
+        data: { security, action },
+      })
+      .subscribe()
+  }
+
+  protected reverse(
+    security: SecurityView,
+    { id, date, objectType }: { id: string; date: string; objectType: string },
+  ) {
+    this.dialogs
+      .open(RECORD, {
+        data: {
+          security,
+          action: 'reverse',
+          removal: { id, date, objectType },
+        },
+      })
+      .subscribe()
   }
 
   protected accept(security: SecurityView) {

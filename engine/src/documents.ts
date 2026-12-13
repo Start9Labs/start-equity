@@ -6,7 +6,7 @@ import {
   type SecurityIssuance,
 } from './ocf/index.ts'
 import { OCF_COLLECTIONS } from './ocf/files.ts'
-import { EngineError, type Package } from './package.ts'
+import { EngineError, issuanceOf, type Package } from './package.ts'
 
 /** What a document is attached to: a security's issuance, a stakeholder, a plan, or the company. */
 export type DocumentTarget =
@@ -42,12 +42,6 @@ export function objectsByReference(pkg: Package): Map<string, OcfObject> {
 /** The file name a document shows, from its path or URI. */
 export const documentName = (doc: Document): string =>
   (doc.path ?? doc.uri ?? '').split(/[\\/]/).filter(Boolean).at(-1) ?? ''
-
-const issuanceOf = (pkg: Package, securityId: string) =>
-  pkg.transactions.find(
-    (tx): tx is SecurityIssuance =>
-      isIssuance(tx) && tx.security_id === securityId,
-  )
 
 /** The OCF reference a target takes, or undefined when the package has no such object. */
 export function targetReference(

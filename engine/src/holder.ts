@@ -3,6 +3,7 @@ import { documentName, documentsForHolder } from './documents.ts'
 import { snapshot, type Holding, type Security } from './ledger.ts'
 import {
   exercisePriceKey,
+  relatedSecurityIds,
   type IsoDate,
   type Monetary,
   type Numeric,
@@ -44,13 +45,6 @@ const historyAmount = (
     return { quantity: tx.quantity }
   return undefined
 }
-
-const relatedIds = (tx: SecurityTransaction) => [
-  ...('resulting_security_ids' in tx ? tx.resulting_security_ids : []),
-  ...('balance_security_id' in tx && tx.balance_security_id
-    ? [tx.balance_security_id]
-    : []),
-]
 
 /** Display fields for one security. Links resolve only within the supplied securities. */
 export function securityView(
@@ -105,7 +99,7 @@ export function securityView(
       date: tx.date,
       objectType: tx.object_type,
       amount: historyAmount(tx, currency),
-      relatedIds: relatedIds(tx).filter(id => visible.has(id)),
+      relatedIds: relatedSecurityIds(tx).filter(id => visible.has(id)),
     })),
   }
 }
