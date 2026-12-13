@@ -11,6 +11,7 @@ import { issuanceKind, type SecurityKind } from './ledger.ts'
 import {
   exercisePriceKey,
   isIssuance,
+  isOptionType,
   isSar,
   type CompensationType,
   type SecurityIssuance,
@@ -88,9 +89,7 @@ export function isDraftValue(value: unknown): value is DraftValue {
     (issuance_type === '' ||
       issuance_type === 'RSA' ||
       issuance_type === 'FOUNDERS_STOCK') &&
-    (compensation_type === 'OPTION' ||
-      compensation_type === 'OPTION_NSO' ||
-      compensation_type === 'OPTION_ISO' ||
+    (isOptionType(compensation_type) ||
       compensation_type === 'RSU' ||
       isSar(compensation_type)) &&
     (timing === 'PRE_MONEY' || timing === 'POST_MONEY') &&

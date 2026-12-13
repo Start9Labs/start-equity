@@ -31,6 +31,7 @@ import {
   type ObjectReference,
   type Package,
   type SecurityIssuance,
+  type TerminationInput,
   type Transaction,
 } from '@start-equity/engine'
 import { map } from 'rxjs'
@@ -355,6 +356,21 @@ export class CapTableService {
       approval,
     )
     this.observeAppend(ledger.package, seq, transactions)
+  }
+
+  /** Terminates a stakeholder at the version its dialog opened on. */
+  async terminate(
+    stakeholderId: string,
+    basedOn: number,
+    input: TerminationInput,
+  ): Promise<void> {
+    this.loadedLedger(basedOn)
+    const { package: pkg, seq } = await this.api.terminate(
+      stakeholderId,
+      basedOn,
+      input,
+    )
+    if (seq > (this.packageSeq() ?? 0)) this.acceptPackage(pkg, seq)
   }
 
   acceptPackage(pkg: Package, seq: number): void {

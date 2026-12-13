@@ -416,4 +416,68 @@ describe('recording against a security', () => {
     )
     assert.equal((await latest(admin)).seq, basedOn)
   })
+
+  test('a termination cancels unvested awards and starts the window in one version', async () => {
+    const admin = await signIn('admin')
+    await call(
+      'PUT',
+      '/package',
+      { package: referenceCompany, note: 'Imported' },
+      admin,
+    )
+    const { seq: basedOn } = await latest(admin)
+    const terminate = (body: object) =>
+      call('POST', '/stakeholders/sh-dev/termination', body, admin)
+    const input = {
+      basedOn,
+      date: '2025-07-01',
+      type: 'VOLUNTARY_OTHER',
+      relationship: 'EX_EMPLOYEE',
+    }
+    assert.equal((await terminate({ ...input, type: 'FIRED' })).status, 400)
+    assert.equal(
+      (await terminate({ ...input, date: '9999-01-01' })).status,
+      422,
+    )
+    assert.equal(
+      (await terminate({ ...input, basedOn: basedOn - 1 })).status,
+      409,
+    )
+    const res = await terminate(input)
+    assert.equal(res.status, 200)
+    const now = await latest(admin)
+    assert.equal(now.seq, basedOn + 1)
+    assert.deepEqual(await res.json(), { seq: now.seq, package: now.package })
+    assert.equal(
+      now.package.stakeholders.find(s => s.id === 'sh-dev')
+        ?.current_relationship,
+      'EX_EMPLOYEE',
+    )
+    const { entries } = await (
+      await call('GET', '/activity', undefined, admin)
+    ).json()
+    assert.deepEqual(
+      entries
+        .slice(0, 4)
+        .map((e: { action: string }) => e.action)
+        .sort(),
+      [
+        'security.cancelled',
+        'security.modified',
+        'security.returned_to_pool',
+        'stakeholder.terminated',
+      ],
+    )
+    const changes = await (
+      await call('GET', '/securities/sec-opt-1/changes', undefined, admin)
+    ).json()
+    assert.deepEqual(changes[0].changes, [
+      {
+        key: 'expiration_date',
+        label: 'Expires',
+        before: '2033-07-01',
+        after: '2025-09-29',
+      },
+    ])
+  })
 })

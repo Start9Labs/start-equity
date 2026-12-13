@@ -81,6 +81,17 @@ export {
   warrantExerciseTriggers,
 } from './issue.ts'
 export {
+  expiredOptions,
+  expireOptions,
+  formerRelationship,
+  isTerminationType,
+  terminate,
+  TERMINATION_TYPES,
+  type Termination,
+  type TerminationEffect,
+  type TerminationInput,
+} from './termination.ts'
+export {
   exercisable,
   exercise,
   exerciseQuantity,

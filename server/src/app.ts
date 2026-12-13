@@ -20,6 +20,7 @@ import {
   isObjectKind,
   isRetraction,
   isReversible,
+  isTerminationType,
   issuanceOf,
   MAX_DOCUMENT_BYTES,
   MODIFICATION_REASONS,
@@ -29,6 +30,8 @@ import {
   reverseRemoval,
   saveObject,
   snapshot,
+  terminate,
+  TERMINATION_TYPES,
   type DraftValue,
   type Package,
   type SecurityIssuance,
@@ -1037,6 +1040,83 @@ export function createApp(
       })
       res.json({ seq })
     })
+    .post(
+      '/_api/stakeholders/:id/termination',
+      authenticate,
+      admin,
+      (req, res) => {
+        const { basedOn, date, type, relationship = '' } = req.body ?? {}
+        if (
+          typeof date !== 'string' ||
+          !isTerminationType(type) ||
+          typeof relationship !== 'string'
+        ) {
+          res.status(400).json({
+            error: 'Expected a date, a termination type and the relationship',
+          })
+          return
+        }
+        const row = observedVersion(basedOn, res)
+        if (!row) return
+        const id = String(req.params['id'])
+        const today = utcToday()
+        let done: ReturnType<typeof terminate>
+        try {
+          done = terminate(
+            row.package,
+            id,
+            { date, type, relationship },
+            today,
+            randomUUID,
+          )
+        } catch (error) {
+          if (!(error instanceof EngineError)) throw error
+          res.status(422).json({ error: error.message })
+          return
+        }
+        const problem = ledgerChangeProblem(row.package, done.package, today)
+        if (problem !== undefined) {
+          res.status(422).json({ error: problem })
+          return
+        }
+        const { user } = req as Authed
+        const name =
+          row.package.stakeholders.find(s => s.id === id)?.name.legal_name ?? id
+        const summary = `Terminated ${name} on ${date} (${TERMINATION_TYPES[type].toLowerCase()})`
+        const seq = audit.write(record => {
+          const seq = saveAppend(
+            done.package,
+            done.transactions,
+            summary,
+            user,
+            record,
+          )
+          record(user, {
+            action: 'stakeholder.terminated',
+            subject: `stakeholder:${id}`,
+            label: name,
+            note: summary,
+            ...(done.relationship && { changes: [done.relationship] }),
+            packageSeq: seq,
+          })
+          for (const window of done.effects) {
+            if (window.kind !== 'window') continue
+            record(user, {
+              action: 'security.modified',
+              subject: window.securityId,
+              label: window.customId,
+              note: `Post-termination exercise window: ${summary}`,
+              changes: [window.change],
+              before: issuanceOf(row.package, window.securityId),
+              after: issuanceOf(done.package, window.securityId),
+              packageSeq: seq,
+            })
+          }
+          return seq
+        })
+        res.json({ seq, package: done.package })
+      },
+    )
     .get('/_api/securities/:id/changes', authenticate, (req, res) => {
       const { user } = req as Authed
       const id = String(req.params['id'])

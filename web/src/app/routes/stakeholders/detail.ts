@@ -23,6 +23,7 @@ import { CapTableService } from '../../services/cap-table.service'
 import { SessionService } from '../../services/session.service'
 import { UsersService } from '../../services/users.service'
 import { OBJECT_FORM } from '../../components/object-form'
+import { TERMINATE } from './terminate'
 import { INVITE } from '../users/invite'
 
 @Component({
@@ -45,6 +46,14 @@ import { INVITE } from '../users/invite'
               (click)="edit(stakeholder.id)"
             >
               Edit
+            </button>
+            <button
+              tuiButton
+              appearance="secondary-destructive"
+              size="s"
+              (click)="terminate(stakeholder)"
+            >
+              Terminate
             </button>
             @if (users.byStakeholder().get(stakeholder.id); as user) {
               <a tuiButton appearance="flat" size="s" routerLink="/users">
@@ -118,6 +127,10 @@ export default class StakeholderDetail {
   )
 
   readonly id = input.required<string>()
+
+  protected terminate(stakeholder: Stakeholder) {
+    this.dialogs.open(TERMINATE, { data: stakeholder }).subscribe()
+  }
 
   protected edit(id: string) {
     this.dialogs
