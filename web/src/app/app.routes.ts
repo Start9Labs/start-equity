@@ -7,6 +7,14 @@ import { SessionService } from './services/session.service'
 const not = (role: Role) => () => inject(SessionService).user()?.role !== role
 const only = (role: Role) => () => inject(SessionService).user()?.role === role
 
+/** A holder's own page, or the cap table for everyone else. */
+const home = () => {
+  const user = inject(SessionService).user()
+  return user?.role === 'holder' && user.stakeholderId !== null
+    ? inject(Router).createUrlTree(['/stakeholders', user.stakeholderId])
+    : '/cap-table'
+}
+
 export const routes: Routes = [
   { path: 'invite/:token', loadComponent: () => import('./routes/invite') },
   {
@@ -31,6 +39,7 @@ export const routes: Routes = [
       },
     ],
     children: [
+      { path: '', pathMatch: 'full', redirectTo: home },
       {
         path: 'stakeholders/:id',
         loadComponent: () => import('./routes/stakeholders/detail'),
@@ -129,18 +138,7 @@ export const routes: Routes = [
           },
         ],
       },
-      {
-        path: '**',
-        redirectTo: () => {
-          const user = inject(SessionService).user()
-          return user?.role === 'holder' && user.stakeholderId !== null
-            ? inject(Router).createUrlTree([
-                '/stakeholders',
-                user.stakeholderId,
-              ])
-            : '/cap-table'
-        },
-      },
+      { path: '**', redirectTo: home },
     ],
   },
   { path: '**', redirectTo: '' },
