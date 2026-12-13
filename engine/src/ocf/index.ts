@@ -197,6 +197,30 @@ export function effectiveVestingTermsId(issuance: SecurityIssuance) {
   return 'vesting_terms_id' in issuance ? issuance.vesting_terms_id : undefined
 }
 
+const optionTypes = ['OPTION_ISO', 'OPTION_NSO', 'OPTION'] as const
+const options = new Set<string>(optionTypes)
+
+export const isOptionType = (
+  value: unknown,
+): value is (typeof optionTypes)[number] =>
+  typeof value === 'string' && options.has(value)
+
+/** Whether an issuance grants options, including OCF's legacy tag. */
+export const isOption = (
+  issuance: SecurityIssuance | undefined,
+): issuance is EquityCompensationIssuance & {
+  compensation_type: (typeof optionTypes)[number]
+} =>
+  (issuance?.object_type === 'TX_EQUITY_COMPENSATION_ISSUANCE' ||
+    issuance?.object_type === 'TX_PLAN_SECURITY_ISSUANCE') &&
+  isOptionType(issuance.compensation_type)
+
+export const isEquityCompensationExercise = (
+  tx: Transaction,
+): tx is EquityCompensationExercise =>
+  tx.object_type === 'TX_EQUITY_COMPENSATION_EXERCISE' ||
+  tx.object_type === 'TX_PLAN_SECURITY_EXERCISE'
+
 /** Whether an award type uses an OCF base price. */
 export const isSar = (type: unknown): type is 'CSAR' | 'SSAR' =>
   type === 'CSAR' || type === 'SSAR'

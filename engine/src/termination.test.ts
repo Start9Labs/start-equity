@@ -1,0 +1,290 @@
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import { exercisable, exercise } from './exercise.ts'
+import { referenceCompany } from './fixture/reference-company.ts'
+import { snapshot, validateLedger } from './ledger.ts'
+import {
+  isIssuance,
+  isOption,
+  type EquityCompensationIssuance,
+  type Transaction,
+} from './ocf/index.ts'
+import { assertValidOcf } from './ocf/validate.testing.ts'
+import {
+  EngineError,
+  issuanceOf,
+  withTransactions,
+  type Package,
+} from './package.ts'
+import { cancellation } from './record.ts'
+import {
+  expiredOptions,
+  expireOptions,
+  formerRelationship,
+  terminate,
+} from './termination.ts'
+
+const ids = () => {
+  let n = 0
+  return () => `new-${++n}`
+}
+
+const refuses = (run: () => unknown, message: RegExp) =>
+  assert.throws(
+    run,
+    (e: unknown) => e instanceof EngineError && message.test(e.message),
+  )
+
+const voluntary = {
+  date: '2025-07-01',
+  type: 'VOLUNTARY_OTHER',
+  relationship: 'EX_EMPLOYEE',
+} as const
+const today = '2026-01-01'
+
+const withGrant = (changes: Partial<EquityCompensationIssuance>): Package => ({
+  ...referenceCompany,
+  transactions: referenceCompany.transactions.map((tx): Transaction =>
+    isIssuance(tx) && isOption(tx) && tx.security_id === 'sec-opt-1'
+      ? ({ ...tx, ...changes } as Transaction)
+      : tx,
+  ),
+})
+
+describe('terminating a stakeholder', () => {
+  test('cancels unvested awards and starts the exercise window', () => {
+    assert.equal(formerRelationship('EMPLOYEE'), 'EX_EMPLOYEE')
+    assert.equal(formerRelationship('INVESTOR'), 'INVESTOR')
+    const before = snapshot(referenceCompany, '2025-07-01')
+    const done = terminate(referenceCompany, 'sh-dev', voluntary, today, ids())
+    validateLedger(done.package, today)
+    assertValidOcf(done.package)
+    assert.deepEqual(done.effects, [
+      {
+        kind: 'cancel',
+        securityId: 'sec-opt-1',
+        customId: 'OPT-1',
+        quantity: '60000',
+      },
+      {
+        kind: 'window',
+        securityId: 'sec-opt-1',
+        customId: 'OPT-1',
+        change: {
+          key: 'expiration_date',
+          label: 'Expires',
+          before: '2033-07-01',
+          after: '2025-09-29',
+        },
+      },
+    ])
+    assert.deepEqual(
+      done.transactions.map(tx => tx.object_type),
+      ['TX_EQUITY_COMPENSATION_CANCELLATION', 'TX_STOCK_PLAN_RETURN_TO_POOL'],
+    )
+    assert.equal(done.relationship?.after, 'EX_EMPLOYEE')
+    const after = snapshot(done.package, '2025-07-01')
+    assert.equal(
+      after.securities.get('sec-opt-1')!.outstanding.toFixed(),
+      '60000',
+    )
+    assert.equal(
+      after.stockPlans.get('plan-2023')!.available.toFixed(),
+      before.stockPlans.get('plan-2023')!.available.plus(60000).toFixed(),
+    )
+    assert.ok(
+      'quantity' in exercisable(done.package, 'sec-opt-1', '2025-09-29'),
+    )
+    assert.match(
+      (
+        exercisable(done.package, 'sec-opt-1', '2025-09-30') as {
+          reason: string
+        }
+      ).reason,
+      /expired on 2025-09-29/,
+    )
+  })
+
+  test('a termination for cause ends the window on the termination date', () => {
+    const done = terminate(
+      referenceCompany,
+      'sh-dev',
+      { ...voluntary, type: 'INVOLUNTARY_WITH_CAUSE' },
+      today,
+      ids(),
+    )
+    const window = done.effects.find(effect => effect.kind === 'window')
+    assert.equal(window?.change.after, '2025-07-01')
+  })
+
+  test('a grant without a window for the type keeps its expiration', () => {
+    const done = terminate(
+      referenceCompany,
+      'sh-dev',
+      { ...voluntary, type: 'INVOLUNTARY_DEATH' },
+      today,
+      ids(),
+    )
+    assert.deepEqual(
+      done.effects.map(e => e.kind),
+      ['cancel', 'no-window'],
+    )
+  })
+
+  test('unvested stock is left for a repurchase', () => {
+    const done = terminate(
+      referenceCompany,
+      'sh-cleo',
+      { date: '2024-06-01', type: 'VOLUNTARY_OTHER', relationship: 'OTHER' },
+      today,
+      ids(),
+    )
+    assert.deepEqual(done.effects, [
+      {
+        kind: 'repurchase',
+        securityId: 'sec-cs-3',
+        customId: 'CS-3',
+        quantity: '50000',
+      },
+    ])
+    assert.deepEqual(done.transactions, [])
+    refuses(
+      () =>
+        terminate(
+          referenceCompany,
+          'sh-ira',
+          { ...voluntary, relationship: '' },
+          today,
+          ids(),
+        ),
+      /changes nothing/,
+    )
+  })
+
+  test('does not change the current relationship ahead of a departure', () => {
+    refuses(
+      () =>
+        terminate(referenceCompany, 'sh-dev', voluntary, '2025-06-30', ids()),
+      /termination date cannot be in the future/,
+    )
+  })
+
+  test('does not move the last day behind a recorded exercise', () => {
+    const newId = ids()
+    const { transactions } = exercise(
+      referenceCompany,
+      'sec-opt-1',
+      {
+        date: '2025-10-01',
+        quantity: '1000',
+        customId: 'CS-8',
+        consideration: '',
+      },
+      newId,
+    )
+    const pkg = withTransactions(referenceCompany, transactions)
+    refuses(
+      () => terminate(pkg, 'sh-dev', voluntary, today, newId),
+      /OPT-1 was exercised on 2025-10-01, after the proposed deadline 2025-09-29/,
+    )
+  })
+
+  test('refuses conflicting imported windows for the same type', () => {
+    const pkg = withGrant({
+      termination_exercise_windows: [
+        { reason: voluntary.type, period: 30, period_type: 'DAYS' },
+        { reason: voluntary.type, period: 90, period_type: 'DAYS' },
+      ],
+    })
+    assertValidOcf(pkg)
+    refuses(
+      () => terminate(pkg, 'sh-dev', voluntary, today, ids()),
+      /OPT-1 has conflicting exercise windows/,
+    )
+  })
+})
+
+describe('expired options', () => {
+  test('legacy plan options expire at the end of their window', () => {
+    const pkg = withGrant({ object_type: 'TX_PLAN_SECURITY_ISSUANCE' })
+    assertValidOcf(pkg)
+    const done = terminate(pkg, 'sh-dev', voluntary, today, ids())
+    assert.deepEqual(expiredOptions(done.package, '2025-09-29'), [])
+    assert.deepEqual(
+      expiredOptions(done.package, '2025-10-01').map(s => s.customId),
+      ['OPT-1'],
+    )
+    assert.ok(
+      'quantity' in exercisable(done.package, 'sec-opt-1', '2025-09-29'),
+    )
+    const [expiry] = expireOptions(done.package, '2025-10-01', () => 'expiry')
+    assert.ok(expiry && 'transactions' in expiry)
+    assert.deepEqual(
+      expiry.transactions.map(tx => [tx.object_type, tx.date]),
+      [
+        ['TX_EQUITY_COMPENSATION_CANCELLATION', '2025-09-30'],
+        ['TX_STOCK_PLAN_RETURN_TO_POOL', '2025-09-30'],
+      ],
+    )
+    const expired = withTransactions(done.package, expiry.transactions)
+    validateLedger(expired, today)
+    const state = snapshot(expired, '2025-10-01')
+    assert.equal(state.securities.get('sec-opt-1')!.status, 'cancelled')
+    assert.deepEqual(expiredOptions(expired, '2025-10-01'), [])
+  })
+
+  test('a dated RSU or SAR is not an expired option', () => {
+    for (const compensation_type of ['RSU', 'SSAR'] as const) {
+      const pkg = withGrant({
+        compensation_type,
+        expiration_date: '2025-09-29',
+        base_price: { amount: '0.10', currency: 'USD' },
+      })
+      assertValidOcf(pkg)
+      assert.deepEqual(expiredOptions(pkg, today), [])
+      assert.deepEqual(expireOptions(pkg, today, ids()), [])
+    }
+  })
+
+  test('a later cancellation blocks only the conflicting expiry', () => {
+    const newId = ids()
+    const done = terminate(referenceCompany, 'sh-dev', voluntary, today, newId)
+    const original = issuanceOf(done.package, 'sec-opt-1')
+    assert.ok(isOption(original))
+    const pkg = withTransactions(done.package, [
+      ...cancellation(
+        done.package,
+        'sec-opt-1',
+        {
+          date: '2025-10-01',
+          quantity: '1000',
+          reason: 'Cancellation already recorded',
+          returnToPool: true,
+        },
+        newId,
+      ),
+      {
+        ...original,
+        id: 'tx-sec-opt-4',
+        security_id: 'sec-opt-4',
+        custom_id: 'OPT-4',
+        quantity: '1000',
+        expiration_date: '2025-10-01',
+      },
+    ])
+    assertValidOcf(pkg)
+    validateLedger(pkg, today)
+    const planned = expireOptions(pkg, today, newId)
+    const blocked = planned.find(expiry => expiry.customId === 'OPT-1')
+    assert.ok(blocked && 'problem' in blocked)
+    assert.match(blocked.problem, /exceeds the 0 outstanding/)
+    const ready = planned.find(expiry => expiry.customId === 'OPT-4')
+    assert.ok(ready && 'transactions' in ready)
+    const settled = snapshot(withTransactions(pkg, ready.transactions), today)
+    assert.equal(
+      settled.securities.get('sec-opt-1')!.outstanding.toFixed(),
+      '59000',
+    )
+    assert.equal(settled.securities.get('sec-opt-4')!.status, 'cancelled')
+  })
+})

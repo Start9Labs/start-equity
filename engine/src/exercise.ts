@@ -11,14 +11,13 @@ import {
   type Security,
   type Snapshot,
 } from './ledger.ts'
-import type {
-  EquityCompensationIssuance,
-  IsoDate,
-  Monetary,
-  Ratio,
-  SecurityIssuance,
-  StockPlan,
-  Transaction,
+import {
+  isOption,
+  type IsoDate,
+  type Monetary,
+  type Ratio,
+  type StockPlan,
+  type Transaction,
 } from './ocf/index.ts'
 import {
   EngineError,
@@ -28,17 +27,12 @@ import {
 } from './package.ts'
 import { dateOf, newCertificateId, positive, type NewId } from './record.ts'
 
-const optionTypes = ['OPTION_ISO', 'OPTION_NSO', 'OPTION'] as const
-const options = new Set<string>(optionTypes)
-
-const isOption = (
-  issuance: SecurityIssuance | undefined,
-): issuance is EquityCompensationIssuance & {
-  compensation_type: (typeof optionTypes)[number]
-} =>
-  (issuance?.object_type === 'TX_EQUITY_COMPENSATION_ISSUANCE' ||
-    issuance?.object_type === 'TX_PLAN_SECURITY_ISSUANCE') &&
-  options.has(issuance.compensation_type)
+/** The last day to exercise, if it is strictly before the given date. */
+export const pastExpiration = (
+  expiration: IsoDate | null,
+  date: IsoDate,
+): IsoDate | undefined =>
+  expiration !== null && expiration < date ? expiration : undefined
 
 /** The stock, share units, and strike price at which an option can be exercised. */
 export interface ExerciseTerms {
@@ -96,9 +90,8 @@ export function exercisableAt(
   const { issuance, stockPlanId } = security
   if (!isOption(issuance)) return { reason: 'Only an option can be exercised' }
   const date = state.asOf
-  if (issuance.expiration_date && date > issuance.expiration_date) {
-    return { reason: `It expired on ${issuance.expiration_date}` }
-  }
+  const expiration = pastExpiration(issuance.expiration_date, date)
+  if (expiration) return { reason: `It expired on ${expiration}` }
   if (security.outstanding.isZero()) {
     return { reason: `Nothing of it is outstanding on ${date}` }
   }

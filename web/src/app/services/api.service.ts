@@ -10,6 +10,7 @@ import type {
   ObjectKind,
   Package,
   SecurityIssuance,
+  TerminationInput,
   Transaction,
 } from '@start-equity/engine'
 import type { ImportDraft } from '../routes/import/draft'
@@ -112,11 +113,14 @@ export interface SavedDraft extends ImportState {
   draft: ImportDraft | null
 }
 
-export interface CapTable extends ImportState {
-  /** Null before the first save. */
-  package: Package | null
-  seq: number | null
+interface CapTableVersion {
+  package: Package
+  seq: number
 }
+
+/** No package or version before the first save. */
+export type CapTable = ImportState &
+  (CapTableVersion | { package: null; seq: null })
 
 export interface SavedPackage extends ImportState {
   seq: number
@@ -220,6 +224,12 @@ export abstract class ApiService {
     approval: ExerciseApproval,
   ): Promise<{ seq: number; transactions: Transaction[] }>
   abstract rejectExercise(id: number, reason: string): Promise<void>
+  /** Terminates a stakeholder at version `basedOn`; refused when another save came first. */
+  abstract terminate(
+    stakeholderId: string,
+    basedOn: number,
+    input: TerminationInput,
+  ): Promise<CapTableVersion>
   abstract drafts(): Promise<Draft[]>
   abstract saveDraft(edit: DraftEdit, basedOn: number): Promise<void>
   abstract deleteDraft(id: string, revision: number): Promise<void>
@@ -408,6 +418,18 @@ export class LiveApiService implements ApiService {
       basedOn,
       ...approval,
     })
+  }
+
+  terminate(
+    stakeholderId: string,
+    basedOn: number,
+    input: TerminationInput,
+  ): Promise<CapTableVersion> {
+    return this.call(
+      'POST',
+      `/_api/stakeholders/${encodeURIComponent(stakeholderId)}/termination`,
+      { basedOn, ...input },
+    )
   }
 
   rejectExercise(id: number, reason: string): Promise<void> {

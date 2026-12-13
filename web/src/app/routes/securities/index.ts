@@ -1,12 +1,42 @@
-import { Component, computed, inject } from '@angular/core'
-import { TuiLoader, TuiTitle, TuiIcon } from '@taiga-ui/core'
+import { Component, computed, inject, signal } from '@angular/core'
+import { expiredOptions, expireOptions } from '@start-equity/engine'
+import {
+  TuiButton,
+  TuiIcon,
+  TuiLoader,
+  TuiNotification,
+  TuiTitle,
+} from '@taiga-ui/core'
+import { TuiButtonLoading } from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
 import { SecuritiesTable } from '../../components/securities-table'
-import { CapTableService } from '../../services/cap-table.service'
+import { CapTableService, ledgerToday } from '../../services/cap-table.service'
+import { newEntityId } from '../../services/entity-id'
+import { SessionService } from '../../services/session.service'
 
 @Component({
   template: `
     @if (service.securities()) {
+      @if (expiry().options.length) {
+        <div tuiNotification appearance="warning">
+          {{ expiredNote() }}
+          @if (admin()) {
+            <button
+              tuiButton
+              size="xs"
+              [loading]="expiring()"
+              (click)="recordExpiry()"
+            >
+              Record their expiry
+            </button>
+          }
+        </div>
+      }
+      @if (expiryProblem(); as problem) {
+        <div tuiNotification appearance="negative" role="alert">
+          {{ problem }}
+        </div>
+      }
       <div tuiCardLarge="compact" appearance="floating">
         <header tuiHeader="body-l">
           <tui-icon icon="@tui.scroll-text" />
@@ -23,8 +53,20 @@ import { CapTableService } from '../../services/cap-table.service'
       <tui-loader size="l" />
     }
   `,
+  styles: `
+    [tuiNotification] {
+      margin-block-end: 1rem;
+    }
+
+    [tuiNotification] button {
+      margin-inline-start: 0.5rem;
+    }
+  `,
   imports: [
+    TuiButton,
+    TuiButtonLoading,
     TuiIcon,
+    TuiNotification,
     SecuritiesTable,
     TuiBlockStatus,
     TuiCardLarge,
@@ -34,7 +76,51 @@ import { CapTableService } from '../../services/cap-table.service'
   ],
 })
 export default class Securities {
+  private readonly session = inject(SessionService)
   protected readonly service = inject(CapTableService)
+  protected readonly admin = computed(
+    () => this.session.user()?.role === 'admin',
+  )
+  protected readonly expiring = signal(false)
+  protected readonly expiryProblem = signal('')
+
+  protected readonly expiry = computed(() => {
+    const pkg = this.service.package()
+    const date = ledgerToday()
+    return { date, options: pkg ? expiredOptions(pkg, date) : [] }
+  })
+  protected readonly expiredNote = computed(() => {
+    const { options } = this.expiry()
+    const names = options.map(s => s.customId).join(', ')
+    return `${options.length === 1 ? 'An option has' : `${options.length} options have`} passed the last day to exercise with shares still outstanding: ${names}.`
+  })
+
+  protected async recordExpiry() {
+    this.expiring.set(true)
+    this.expiryProblem.set('')
+    try {
+      const { package: pkg, seq } = this.service.loadedLedger()
+      const expiries = expireOptions(pkg, this.expiry().date, newEntityId)
+      const recorded = expiries.filter(expiry => 'transactions' in expiry)
+      if (recorded.length) {
+        await this.service.append(
+          seq,
+          recorded.flatMap(expiry => expiry.transactions),
+          `Recorded the expiry of ${recorded.map(expiry => expiry.customId).join(', ')}`,
+        )
+      }
+      const problems = expiries.flatMap(expiry =>
+        'problem' in expiry ? [`${expiry.customId}: ${expiry.problem}`] : [],
+      )
+      if (problems.length) {
+        this.expiryProblem.set(`Expiry not recorded for ${problems.join('; ')}`)
+      }
+    } catch (error) {
+      this.expiryProblem.set((error as Error).message)
+    } finally {
+      this.expiring.set(false)
+    }
+  }
 
   protected readonly securities = computed(() =>
     [...(this.service.securities()?.values() ?? [])].sort((a, b) =>

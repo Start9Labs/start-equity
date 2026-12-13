@@ -17,6 +17,7 @@ import type {
 } from './ocf/index.ts'
 import {
   effectiveVestingTermsId,
+  isEquityCompensationExercise,
   isIssuance,
   isSecurityTransaction,
   isVestingTransaction,
@@ -1242,14 +1243,10 @@ function vestedShortfall(pkg: Package, securityId: string, date: IsoDate) {
   return Decimal.max(ZERO, spent.minus(vested))
 }
 
-const exercisesOptions = (tx: Transaction) =>
-  tx.object_type === 'TX_EQUITY_COMPENSATION_EXERCISE' ||
-  tx.object_type === 'TX_PLAN_SECURITY_EXERCISE'
-
 const spendsVestedShares = (tx: Transaction) =>
   tx.object_type === 'TX_STOCK_TRANSFER' ||
   tx.object_type === 'TX_STOCK_CONVERSION' ||
-  exercisesOptions(tx)
+  isEquityCompensationExercise(tx)
 
 const isVestingCheckpoint = (tx: Transaction): tx is SecurityTransaction =>
   'security_id' in tx &&
@@ -1281,7 +1278,7 @@ export function validateAppendedVesting(
       tx => isVestingCheckpoint(tx) && tx.security_id === securityId,
     )
     if (!events.some(spendsVestedShares)) continue
-    const label = events.some(exercisesOptions)
+    const label = events.some(isEquityCompensationExercise)
       ? 'Option exercises'
       : 'Stock transactions'
     const dates = new Set(events.map(tx => (tx.date < from ? from : tx.date)))
