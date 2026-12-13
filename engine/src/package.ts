@@ -1,14 +1,16 @@
-import type {
-  Document,
-  Financing,
-  Issuer,
-  Stakeholder,
-  StockClass,
-  StockLegendTemplate,
-  StockPlan,
-  Transaction,
-  Valuation,
-  VestingTerms,
+import {
+  isIssuance,
+  type Document,
+  type Financing,
+  type Issuer,
+  type SecurityIssuance,
+  type Stakeholder,
+  type StockClass,
+  type StockLegendTemplate,
+  type StockPlan,
+  type Transaction,
+  type Valuation,
+  type VestingTerms,
 } from './ocf/index.ts'
 
 /** An OCF package in memory: the manifest's issuer plus every object file, flattened. */
@@ -37,5 +39,18 @@ export const emptyPackage = (issuer: Issuer): Package => ({
   documents: [],
   transactions: [],
 })
+
+/** The package with additional transactions in append order. */
+export const withTransactions = (
+  pkg: Package,
+  added: readonly Transaction[],
+): Package => ({ ...pkg, transactions: [...pkg.transactions, ...added] })
+
+/** The issuance with this security ID, independent of the viewing date. */
+export const issuanceOf = (pkg: Package, securityId: string) =>
+  pkg.transactions.find(
+    (tx): tx is SecurityIssuance =>
+      isIssuance(tx) && tx.security_id === securityId,
+  )
 
 export class EngineError extends Error {}

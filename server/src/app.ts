@@ -14,11 +14,15 @@ import {
   isIssuance,
   isModificationReason,
   isRetraction,
+  isReversible,
+  issuanceOf,
   MAX_DOCUMENT_BYTES,
   MODIFICATION_REASONS,
   modifyIssuance,
   OCF_COLLECTIONS,
+  reverseRemoval,
   snapshot,
+  withTransactions,
   type DraftValue,
   type Package,
   type SecurityIssuance,
@@ -46,7 +50,7 @@ import { auditLog, userSubject } from './audit.ts'
 import { draftStore, isDraftRevision } from './drafts.ts'
 import { fileStore } from './files.ts'
 import type { Mailer } from './mail.ts'
-import { packageProblem, prepareDocuments } from './ocf.ts'
+import { packageProblem, prepareAppend, prepareDocuments } from './ocf.ts'
 
 // Services sharing a hostname share cookies across ports, so the name is the app's own.
 const COOKIE = 'start_equity_session'
@@ -79,13 +83,19 @@ const sessionUser = ({ username, role, stakeholderId }: User) => ({
 
 const utcToday = () => new Date().toISOString().slice(0, 10)
 
-const withTransactions = (
-  pkg: Package,
-  transactions: Transaction[],
-): Package => ({
-  ...pkg,
-  transactions: [...pkg.transactions, ...transactions],
-})
+/** What a ledger write did, for the change log. */
+const auditAction = (tx: Transaction) => {
+  if (isIssuance(tx)) return 'security.issued'
+  if (isAcceptance(tx)) return 'security.accepted'
+  if (isRetraction(tx)) return 'security.retracted'
+  if (tx.object_type === 'TX_STOCK_REPURCHASE') return 'security.repurchased'
+  if (isReversible(tx)) return 'security.cancelled'
+  if (tx.object_type.endsWith('_TRANSFER')) return 'security.transferred'
+  if (tx.object_type.startsWith('TX_VESTING_')) return 'security.vesting'
+  if (tx.object_type === 'TX_STOCK_PLAN_RETURN_TO_POOL')
+    return 'security.returned_to_pool'
+  return 'ledger.appended'
+}
 
 const capTableConflict = (res: Response) =>
   res
@@ -305,12 +315,12 @@ export function createApp(
     transactions: Transaction[],
     note: string,
   ) => {
-    const next = withTransactions(pkg, transactions)
-    const problem = packageProblem(next, utcToday())
-    if (problem !== undefined) {
-      res.status(422).json({ error: problem })
+    const prepared = prepareAppend(pkg, transactions, utcToday())
+    if ('problem' in prepared) {
+      res.status(422).json({ error: prepared.problem })
       return
     }
+    const { pkg: next } = prepared
     const { user } = req as Authed
     const customIds = new Map(
       next.transactions.flatMap(tx =>
@@ -323,13 +333,7 @@ export function createApp(
         for (const tx of transactions) {
           const subject = 'security_id' in tx ? tx.security_id : undefined
           record(user, {
-            action: isIssuance(tx)
-              ? 'security.issued'
-              : isAcceptance(tx)
-                ? 'security.accepted'
-                : isRetraction(tx)
-                  ? 'security.retracted'
-                  : 'ledger.appended',
+            action: auditAction(tx),
             subject,
             label: subject && customIds.get(subject),
             note:
@@ -622,6 +626,56 @@ export function createApp(
           changes: modified.changes,
           before: modified.before,
           after: modified.after,
+          packageSeq: seq,
+        })
+        return seq
+      })
+      res.json({ seq })
+    })
+    .post('/_api/reversals', authenticate, admin, (req, res) => {
+      const { basedOn, transactionId, reason } = req.body ?? {}
+      if (
+        typeof transactionId !== 'string' ||
+        typeof reason !== 'string' ||
+        !reason.trim()
+      ) {
+        res.status(400).json({
+          error: 'Expected the transaction to reverse and a reason',
+        })
+        return
+      }
+      const row = observedVersion(basedOn, res)
+      if (!row) return
+      let reversed: ReturnType<typeof reverseRemoval>
+      try {
+        reversed = reverseRemoval(row.package, transactionId)
+      } catch (error) {
+        if (!(error instanceof EngineError)) throw error
+        res.status(422).json({ error: error.message })
+        return
+      }
+      const problem = packageProblem(reversed.package, utcToday())
+      if (problem !== undefined) {
+        res.status(422).json({ error: problem })
+        return
+      }
+      const { removal } = reversed
+      const subject = removal.security_id
+      const label = issuanceOf(row.package, subject)?.custom_id
+      const kind =
+        removal.object_type === 'TX_STOCK_REPURCHASE'
+          ? 'repurchase'
+          : 'cancellation'
+      const note = `Reversed the ${kind} of ${label ?? subject} on ${removal.date}: ${reason.trim()}`
+      const { user } = req as Authed
+      const seq = audit.write(record => {
+        const seq = saveVersion(reversed.package, note, user.id, false)
+        record(user, {
+          action: 'security.reversed',
+          subject,
+          label,
+          note,
+          before: reversed.removed,
           packageSeq: seq,
         })
         return seq

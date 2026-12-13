@@ -520,7 +520,9 @@ describe('pool returns', () => {
   test('a generated return cannot reuse a ledger id', () => {
     const pkg = planned(
       repurchase,
-      stock('other', '2024-01-01', '50', { id: 'buyback-return' }),
+      stock('other', '2024-01-01', '50', {
+        id: 'start-equity:pool-return:buyback',
+      }),
     )
     const rewritten = returnToPool(pkg, '2024-12-31')
     const plan = snapshot(rewritten, '2024-12-31').stockPlans.get('plan')!

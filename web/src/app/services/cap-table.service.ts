@@ -16,9 +16,11 @@ import {
   isIsoDate,
   MAX_DOCUMENT_BYTES,
   modifyIssuance,
+  reverseRemoval,
   securityView,
   snapshot,
   targetReference,
+  withTransactions,
   writeOcf,
   type Document,
   type DocumentTarget,
@@ -188,6 +190,17 @@ export class CapTableService {
     this.observeAppend(ledger.package, seq, transactions)
   }
 
+  /** Takes a cancellation or repurchase off the ledger; a 409 means someone else saved first. */
+  async reverse(transactionId: string, reason: string): Promise<void> {
+    const ledger = this.loadedLedger()
+    const { seq } = await this.api.reverse(ledger.seq, transactionId, reason)
+    if (seq > (this.packageSeq() ?? 0))
+      this.acceptPackage(
+        reverseRemoval(ledger.package, transactionId).package,
+        seq,
+      )
+  }
+
   /** Modifies an issued security in place; a 409 means someone else saved first. */
   async modify(
     id: string,
@@ -284,10 +297,7 @@ export class CapTableService {
     transactions: Transaction[],
   ): void {
     if (seq <= (this.packageSeq() ?? 0)) return
-    this.acceptPackage(
-      { ...pkg, transactions: [...pkg.transactions, ...transactions] },
-      seq,
-    )
+    this.acceptPackage(withTransactions(pkg, transactions), seq)
   }
 
   /** The signed-in holder accepts one of their securities. */

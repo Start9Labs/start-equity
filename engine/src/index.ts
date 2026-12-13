@@ -15,7 +15,13 @@ export {
   isIsoDate,
   parseDate,
 } from './dates.ts'
-export { emptyPackage, EngineError, type Package } from './package.ts'
+export {
+  emptyPackage,
+  EngineError,
+  issuanceOf,
+  withTransactions,
+  type Package,
+} from './package.ts'
 export {
   assignDocumentPaths,
   attachedTo,
@@ -67,6 +73,21 @@ export {
   warrantExerciseTriggers,
 } from './issue.ts'
 export {
+  cancellation,
+  isReversible,
+  recordedConditions,
+  repurchase,
+  reverseRemoval,
+  transferStock,
+  vestingAcceleration,
+  vestingTrigger,
+  type CancellationInput,
+  type NewId,
+  type PendingCondition,
+  type RepurchaseInput,
+  type TransferInput,
+} from './record.ts'
+export {
   holderEquity,
   holdingView,
   securityView,
@@ -82,8 +103,10 @@ export {
 export {
   issuanceKind,
   ledgerEnd,
+  returnsToPoolByDefault,
   returnToPool,
   snapshot,
+  validateAppendedVesting,
   validateLedger,
   type ClassState,
   type Holding,
