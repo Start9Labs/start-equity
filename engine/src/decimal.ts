@@ -1,5 +1,5 @@
 import { Decimal } from 'decimal.js'
-import type { Numeric } from './ocf/index.ts'
+import type { Numeric, Ratio } from './ocf/index.ts'
 
 export { Decimal }
 
@@ -11,6 +11,12 @@ export const dec = (value: Numeric | number | Decimal): Decimal =>
 export const ZERO = new Decimal(0)
 
 export const isUnsignedDecimal = (value: string) => /^\d+(\.\d+)?$/.test(value)
+
+// Dividing first can round an otherwise whole result.
+export const scaleByRatio = (
+  value: Decimal,
+  { numerator, denominator }: Ratio,
+) => value.mul(numerator).div(denominator)
 
 export const sum = (values: Iterable<Decimal>): Decimal => {
   let total = ZERO

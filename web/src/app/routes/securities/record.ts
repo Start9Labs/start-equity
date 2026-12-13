@@ -1,4 +1,5 @@
 import { Component, computed, inject, signal } from '@angular/core'
+import { toSignal } from '@angular/core/rxjs-interop'
 import {
   NonNullableFormBuilder,
   ReactiveFormsModule,
@@ -6,9 +7,15 @@ import {
 } from '@angular/forms'
 import {
   cancellation,
+  conversionTarget,
+  convertibleClasses,
+  convertibleConversion,
   recordedConditions,
   repurchase,
+  issuanceOf,
   returnsToPoolByDefault,
+  snapshot,
+  stockConversion,
   suggestedCustomId,
   transferStock,
   vestingAcceleration,
@@ -45,7 +52,13 @@ import { CapTableService } from '../../services/cap-table.service'
 import { newEntityId } from '../../services/entity-id'
 
 export type RecordAction =
-  'transfer' | 'cancel' | 'repurchase' | 'accelerate' | 'vesting' | 'reverse'
+  | 'transfer'
+  | 'cancel'
+  | 'repurchase'
+  | 'convert'
+  | 'accelerate'
+  | 'vesting'
+  | 'reverse'
 
 export interface RecordData {
   security: SecurityView
@@ -64,6 +77,9 @@ type Field =
   | 'reason'
   | 'return_to_pool'
   | 'condition'
+  | 'trigger_id'
+  | 'stock_class_id'
+  | 'shares'
 
 const FIELDS: Record<RecordAction, Field[]> = {
   transfer: [
@@ -76,24 +92,35 @@ const FIELDS: Record<RecordAction, Field[]> = {
   ],
   cancel: ['date', 'quantity', 'reason', 'return_to_pool'],
   repurchase: ['date', 'quantity', 'price', 'consideration', 'return_to_pool'],
+  convert: ['date', 'quantity', 'price', 'custom_id'],
   accelerate: ['date', 'quantity', 'reason'],
   vesting: ['condition', 'date'],
   reverse: ['reason'],
 }
+
+const CONVERTIBLE_CONVERSION: Field[] = [
+  'date',
+  'trigger_id',
+  'stock_class_id',
+  'shares',
+  'price',
+  'custom_id',
+  'reason',
+]
 
 const OPTIONAL = new Set<Field>(['consideration', 'return_to_pool'])
 
 const removalName = (objectType: string) =>
   objectType === 'TX_STOCK_REPURCHASE' ? 'repurchase' : 'cancellation'
 
-/** Records a transfer, cancellation, repurchase or vesting event on a security, or reverses a removal. */
+/** Records a transfer, cancellation, repurchase, conversion or vesting event on a security, or reverses a removal. */
 @Component({
   template: `
     <header tuiHeader>
       <h2 tuiTitle [id]="context.id">{{ title }}</h2>
     </header>
     <form tuiForm="m" [formGroup]="form" (submit.prevent)="submit()">
-      <p>{{ explanation }}</p>
+      <p>{{ explanation() }}</p>
       @if (fields.has('condition')) {
         <tui-textfield
           tuiChevron
@@ -113,6 +140,37 @@ const removalName = (objectType: string) =>
           <tui-calendar *tuiDropdown />
         </tui-textfield>
         <tui-error formControlName="date" />
+      }
+      @if (fields.has('trigger_id')) {
+        <tui-textfield
+          tuiChevron
+          [stringify]="triggerName"
+          [tuiTextfieldCleaner]="false"
+        >
+          <label tuiLabel>Converts under</label>
+          <input tuiSelect formControlName="trigger_id" />
+          <tui-data-list-wrapper *tuiDropdown [items]="triggerIds" />
+        </tui-textfield>
+        <tui-error formControlName="trigger_id" />
+      }
+      @if (fields.has('stock_class_id')) {
+        <tui-textfield
+          tuiChevron
+          [stringify]="className"
+          [tuiTextfieldCleaner]="false"
+        >
+          <label tuiLabel>Into</label>
+          <input tuiSelect formControlName="stock_class_id" />
+          <tui-data-list-wrapper *tuiDropdown [items]="classIds()" />
+        </tui-textfield>
+        <tui-error formControlName="stock_class_id" />
+      }
+      @if (fields.has('shares')) {
+        <tui-textfield>
+          <label tuiLabel>Shares</label>
+          <input tuiInput inputmode="numeric" formControlName="shares" />
+        </tui-textfield>
+        <tui-error formControlName="shares" />
       }
       @if (fields.has('stakeholder_id')) {
         <tui-textfield tuiChevron [stringify]="stakeholderName">
@@ -221,10 +279,29 @@ class RecordTransaction {
     .stockPlans()
     .get(this.security.stockPlanId ?? '')
 
-  protected readonly fields = new Set(FIELDS[this.action])
+  protected readonly fields = new Set(
+    this.action === 'convert' && this.security.kind === 'convertible'
+      ? CONVERTIBLE_CONVERSION
+      : FIELDS[this.action],
+  )
+  private readonly initialTarget =
+    this.action === 'convert' && this.security.kind === 'stock'
+      ? conversionTarget(this.pkg, this.security.id, this.capTable.snapshot()!)
+      : undefined
+  private readonly issuance = issuanceOf(this.pkg, this.security.id)
+  private readonly triggers =
+    this.issuance?.object_type === 'TX_CONVERTIBLE_ISSUANCE'
+      ? this.issuance.conversion_triggers
+      : []
+  protected readonly triggerIds = this.triggers.map(t => t.trigger_id)
+  protected readonly triggerName = (id: string) =>
+    this.triggers.find(t => t.trigger_id === id)?.nickname ?? id
+  protected readonly className = (id: string) =>
+    this.capTable.classNames().get(id) ?? id
   protected readonly destructive =
     this.action === 'cancel' || this.action === 'reverse'
-  protected readonly currency = this.security.price?.currency ?? 'USD'
+  protected readonly currency =
+    this.security.currency ?? this.security.price?.currency ?? 'USD'
   protected readonly quantityLabel =
     this.security.kind === 'convertible'
       ? `Amount (${this.security.currency})`
@@ -246,26 +323,33 @@ class RecordTransaction {
     transfer: `Transfer shares of ${this.security.customId}`,
     cancel: `Cancel ${this.security.customId}`,
     repurchase: `Repurchase shares of ${this.security.customId}`,
+    convert: `Convert ${this.security.customId}`,
     accelerate: `Accelerate vesting of ${this.security.customId}`,
     vesting: `Record vesting of ${this.security.customId}`,
     reverse: `Reverse the ${removalName(this.removal?.objectType ?? '')} of ${this.security.customId}`,
   }[this.action]
-  protected readonly explanation = {
-    transfer:
-      'Vested shares move to the buyer, who holds them in a new certificate.',
-    cancel:
-      'The security stops vesting on this date, so the cancellation must include every unvested share.',
-    repurchase:
-      'The security stops vesting on this date, so the repurchase must include every unvested share.',
-    accelerate: 'The shares vest on this date instead of on their schedule.',
-    vesting:
-      'The date a condition of the vesting terms was met. Until a start is recorded, vesting runs from the issue date.',
-    reverse: `The ${removalName(this.removal?.objectType ?? '')} on ${this.removal?.date} comes off the ledger, as if it never happened. The change log keeps it.`,
-  }[this.action]
+  protected readonly explanation = computed(
+    () =>
+      ({
+        transfer:
+          'Vested shares move to the buyer, who holds them in a new certificate.',
+        cancel:
+          'The security stops vesting on this date, so the cancellation must include every unvested share.',
+        repurchase:
+          'The security stops vesting on this date, so the repurchase must include every unvested share.',
+        convert: this.conversionExplanation(),
+        accelerate:
+          'The shares vest on this date instead of on their schedule.',
+        vesting:
+          'The date a condition of the vesting terms was met. Until a start is recorded, vesting runs from the issue date.',
+        reverse: `The ${removalName(this.removal?.objectType ?? '')} on ${this.removal?.date} comes off the ledger, as if it never happened. The change log keeps it.`,
+      })[this.action],
+  )
   protected readonly submitLabel = {
     transfer: 'Transfer',
     cancel: 'Cancel security',
     repurchase: 'Repurchase',
+    convert: 'Convert',
     accelerate: 'Accelerate',
     vesting: 'Record',
     reverse: 'Reverse',
@@ -282,7 +366,7 @@ class RecordTransaction {
     ],
     stakeholder_id: ['', this.required('stakeholder_id')],
     quantity: [
-      this.action === 'transfer'
+      this.action === 'transfer' || this.initialTarget
         ? this.security.vested
         : this.action === 'accelerate'
           ? this.security.unvested
@@ -291,11 +375,20 @@ class RecordTransaction {
     ],
     price: [this.security.price?.amount ?? '', this.required('price')],
     custom_id: [
-      this.action === 'transfer'
-        ? suggestedCustomId(this.pkg, 'stock', this.security.stockClassId ?? '')
+      this.action === 'transfer' || this.initialTarget
+        ? suggestedCustomId(
+            this.pkg,
+            'stock',
+            this.initialTarget?.stockClassId ??
+              this.security.stockClassId ??
+              '',
+          )
         : '',
       this.required('custom_id'),
     ],
+    trigger_id: [this.triggerIds[0] ?? '', this.required('trigger_id')],
+    stock_class_id: ['', this.required('stock_class_id')],
+    shares: ['', this.required('shares')],
     consideration: [''],
     reason: ['', this.required('reason')],
     return_to_pool: [
@@ -303,6 +396,39 @@ class RecordTransaction {
     ],
     condition: [this.conditions[0] ?? null, this.required('condition')],
   })
+
+  private readonly date = toSignal(this.form.controls.date.valueChanges, {
+    initialValue: this.form.controls.date.value,
+  })
+  private readonly triggerId = toSignal(
+    this.form.controls.trigger_id.valueChanges,
+    {
+      initialValue: this.form.controls.trigger_id.value,
+    },
+  )
+  private readonly conversionState = computed(() => {
+    const date = this.date()?.toJSON()
+    if (this.action !== 'convert' || !date) return undefined
+    return date === this.capTable.asOf()
+      ? this.capTable.snapshot()
+      : snapshot(this.pkg, date)
+  })
+  protected readonly classIds = computed(() => {
+    const state = this.conversionState()
+    const trigger = this.triggers.find(t => t.trigger_id === this.triggerId())
+    return state ? convertibleClasses(state, trigger) : []
+  })
+
+  private conversionExplanation() {
+    if (this.security.kind === 'convertible') {
+      return 'The whole amount converts into the shares its financing set.'
+    }
+    const state = this.conversionState()
+    const target = state && conversionTarget(this.pkg, this.security.id, state)
+    return target
+      ? `The ratio into ${this.className(target.stockClassId)} is ${formatQuantity(target.ratio.numerator)} for ${formatQuantity(target.ratio.denominator)} on this date.`
+      : 'Vested shares convert at the ratio on the transaction date.'
+  }
 
   private required(field: Field) {
     return this.fields.has(field) && !OPTIONAL.has(field)
@@ -371,6 +497,36 @@ class RecordTransaction {
           repurchase(this.pkg, id, input, newEntityId),
           `Repurchased ${shares} shares of ${customId}`,
         ]
+      case 'convert': {
+        if (this.security.kind === 'stock') {
+          const transactions = stockConversion(
+            this.pkg,
+            id,
+            { ...input, customId: value.custom_id },
+            newEntityId,
+          )
+          const [issued] = transactions
+          return [
+            transactions,
+            `Converted ${shares} of ${customId} into ${formatQuantity(issued.quantity)} shares of ${this.className(issued.stock_class_id)}`,
+          ]
+        }
+        return [
+          convertibleConversion(
+            this.pkg,
+            id,
+            {
+              ...input,
+              triggerId: value.trigger_id,
+              stockClassId: value.stock_class_id,
+              shares: value.shares,
+              customId: value.custom_id,
+            },
+            newEntityId,
+          ),
+          `Converted ${customId} into ${formatQuantity(value.shares)} shares of ${this.className(value.stock_class_id)}`,
+        ]
+      }
       case 'accelerate':
         return [
           [vestingAcceleration(this.pkg, id, input, newEntityId)],

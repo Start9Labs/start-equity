@@ -1,19 +1,30 @@
 import { isIsoDate } from './dates.ts'
-import { dec, type Decimal, isUnsignedDecimal } from './decimal.ts'
+import {
+  dec,
+  type Decimal,
+  isUnsignedDecimal,
+  scaleByRatio,
+} from './decimal.ts'
 import { documentsFor, referenceOf } from './documents.ts'
 import { customIdTaken, isAcceptance } from './issue.ts'
 import {
   poolReturnFor,
+  ratioConversionRight,
   returnsFromRemoval,
   snapshot,
   validateAppendedVesting,
   type Security,
+  type Snapshot,
 } from './ledger.ts'
 import {
   effectiveVestingTermsId,
   isSecurityTransaction,
   relatedSecurityIds,
+  type ConvertibleConversion,
+  type ConvertibleIssuance,
   type IsoDate,
+  type Ratio,
+  type StockConversion,
   type StockIssuance,
   type Transaction,
 } from './ocf/index.ts'
@@ -27,16 +38,22 @@ import {
 /** Mints the ID of each object a builder adds. */
 export type NewId = () => string
 
-const dateOf = (date: string): IsoDate => {
+export const dateOf = (date: string): IsoDate => {
   if (!isIsoDate(date)) throw new EngineError('Enter a date')
   return date
 }
 
-const positive = (value: string, label: string): Decimal => {
+export const positive = (value: string, label: string): Decimal => {
   if (!isUnsignedDecimal(value) || dec(value).isZero()) {
     throw new EngineError(`${label} must be a positive number`)
   }
   return dec(value)
+}
+
+export const wholeShares = (value: string, label: string) => {
+  const shares = positive(value, label)
+  if (!shares.isInteger()) throw new EngineError(`${label} must be whole`)
+  return shares
 }
 
 const required = (value: string, label: string): string => {
@@ -46,13 +63,18 @@ const required = (value: string, label: string): string => {
 }
 
 /** The security as of the date, which must have something outstanding then. */
-function outstandingOn(pkg: Package, securityId: string, date: IsoDate) {
+function outstandingOn(
+  pkg: Package,
+  securityId: string,
+  date: IsoDate,
+  state?: Snapshot,
+) {
   const issuance = issuanceOf(pkg, securityId)
   if (!issuance) throw new EngineError(`No security ${securityId}`)
   if (date < issuance.date) {
     throw new EngineError(`The security was issued on ${issuance.date}`)
   }
-  const security = snapshot(pkg, date).securities.get(securityId)
+  const security = (state ?? snapshot(pkg, date)).securities.get(securityId)
   if (!security || security.outstanding.isZero()) {
     throw new EngineError(`Nothing of it is outstanding on ${date}`)
   }
@@ -86,21 +108,27 @@ function removalQuantity(security: Security, value: string): string {
   return quantity.toFixed()
 }
 
-function sharePrice(source: StockIssuance, value: string) {
+function sharePrice(value: string, currency: string) {
   const amount = value.trim()
   if (!isUnsignedDecimal(amount)) {
     throw new EngineError('Price per share must be a number')
   }
-  return { amount, currency: source.share_price.currency }
+  return { amount, currency }
+}
+
+const newCertificateId = (pkg: Package, value: string) => {
+  const customId = required(value, 'Certificate ID')
+  if (customIdTaken(pkg, customId)) {
+    throw new EngineError(`${customId} is already in use`)
+  }
+  return customId
 }
 
 const withPoolReturn = (
   removal: ShareRemoval,
   planId: string | undefined,
 ): Transaction[] =>
-  planId
-    ? [removal, poolReturnFor(removal, planId, 'Returned to the pool')]
-    : [removal]
+  planId ? [removal, poolReturnFor(removal, planId)] : [removal]
 
 export interface TransferInput {
   date: string
@@ -133,11 +161,8 @@ export function transferStock(
   }
   const quantity = positive(input.quantity, 'Quantity')
   within(quantity, security.vested, 'vested shares can be transferred')
-  const price = sharePrice(source, input.price)
-  const customId = required(input.customId, 'Certificate ID')
-  if (customIdTaken(pkg, customId)) {
-    throw new EngineError(`${customId} is already in use`)
-  }
+  const price = sharePrice(input.price, source.share_price.currency)
+  const customId = newCertificateId(pkg, input.customId)
   const consideration = input.consideration.trim()
   const resulting = newId()
   const transactions: Transaction[] = [
@@ -239,7 +264,7 @@ export function repurchase(
     throw new EngineError('Only stock can be repurchased')
   }
   const quantity = removalQuantity(security, input.quantity)
-  const price = sharePrice(source, input.price)
+  const price = sharePrice(input.price, source.share_price.currency)
   const consideration = input.consideration.trim()
   return withPoolReturn(
     {
@@ -432,4 +457,186 @@ export function reverseRemoval(pkg: Package, transactionId: string) {
     },
     removed: pkg.transactions.filter(tx => removed.has(tx)),
   }
+}
+
+/** The class and effective ratio named by the stock's conversion right. */
+export function conversionTarget(
+  pkg: Package,
+  securityId: string,
+  state: Snapshot,
+): { stockClassId: string; ratio: Ratio } | undefined {
+  const security = state.securities.get(securityId)
+  if (security?.kind !== 'stock') return undefined
+  const cls = pkg.stockClasses.find(c => c.id === security.stockClassId)!
+  const stockClassId = ratioConversionRight(cls)?.converts_to_stock_class_id
+  if (!stockClassId) return undefined
+  return {
+    stockClassId,
+    ratio: state.stockClasses.get(cls.id)!.conversionRatio,
+  }
+}
+
+function conversionIssuance(
+  pkg: Package,
+  security: Security,
+  input: {
+    date: IsoDate
+    stockClassId: string
+    shares: Decimal
+    price: string
+    currency: string
+    customId: string
+  },
+  newId: NewId,
+): StockIssuance {
+  const security_id = newId()
+  return {
+    id: newId(),
+    object_type: 'TX_STOCK_ISSUANCE',
+    security_id,
+    custom_id: newCertificateId(pkg, input.customId),
+    date: input.date,
+    stakeholder_id: security.stakeholderId,
+    stock_class_id: input.stockClassId,
+    quantity: input.shares.toFixed(),
+    share_price: sharePrice(input.price, input.currency),
+    security_law_exemptions: [],
+    stock_legend_ids: [],
+  }
+}
+
+export interface StockConversionInput {
+  date: string
+  quantity: string
+  /** Per share of the new class, in the security's currency. */
+  price: string
+  customId: string
+}
+
+/** Converts vested stock into the class its conversion right names, at the class's ratio on the date. */
+export function stockConversion(
+  pkg: Package,
+  securityId: string,
+  input: StockConversionInput,
+  newId: NewId,
+): [StockIssuance, StockConversion] {
+  const date = dateOf(input.date)
+  const before = snapshot(pkg, date)
+  const security = outstandingOn(pkg, securityId, date, before)
+  const target = conversionTarget(pkg, securityId, before)
+  const source = security.issuance
+  if (!target || source.object_type !== 'TX_STOCK_ISSUANCE') {
+    throw new EngineError('Its class does not convert into another class')
+  }
+  if (!before.stockClasses.has(target.stockClassId)) {
+    throw new EngineError(
+      `The class it converts into isn't approved on ${date}`,
+    )
+  }
+  const quantity = positive(input.quantity, 'Shares')
+  within(quantity, security.vested, 'vested shares can be converted')
+  const shares = scaleByRatio(quantity, target.ratio)
+  if (!shares.isInteger()) {
+    throw new EngineError(
+      `${quantity.toFixed()} converts to ${shares.toFixed()}, a fraction of a share`,
+    )
+  }
+  const issued = conversionIssuance(
+    pkg,
+    security,
+    {
+      ...input,
+      date,
+      stockClassId: target.stockClassId,
+      shares,
+      currency: source.share_price.currency,
+    },
+    newId,
+  )
+  const transactions: [StockIssuance, StockConversion] = [
+    issued,
+    {
+      id: newId(),
+      object_type: 'TX_STOCK_CONVERSION',
+      security_id: security.id,
+      date,
+      quantity_converted: quantity.toFixed(),
+      resulting_security_ids: [issued.security_id],
+    },
+  ]
+  validateAppendedVesting(
+    pkg,
+    withTransactions(pkg, transactions),
+    transactions,
+  )
+  return transactions
+}
+
+export interface ConvertibleConversionInput {
+  date: string
+  triggerId: string
+  stockClassId: string
+  shares: string
+  /** Per share, in the convertible's currency. */
+  price: string
+  customId: string
+  reason: string
+}
+
+/** Classes approved on the selected date that the trigger permits. */
+export function convertibleClasses(
+  state: Snapshot,
+  trigger?: ConvertibleIssuance['conversion_triggers'][number],
+): string[] {
+  if (!trigger) return []
+  const stockClassId = trigger.conversion_right.converts_to_stock_class_id
+  if (stockClassId) {
+    return state.stockClasses.has(stockClassId) ? [stockClassId] : []
+  }
+  return [...state.stockClasses.keys()]
+}
+
+/** Converts all of a convertible, preserving the trigger's named class and investment currency. */
+export function convertibleConversion(
+  pkg: Package,
+  securityId: string,
+  input: ConvertibleConversionInput,
+  newId: NewId,
+): [StockIssuance, ConvertibleConversion] {
+  const date = dateOf(input.date)
+  const before = snapshot(pkg, date)
+  const security = outstandingOn(pkg, securityId, date, before)
+  const { issuance } = security
+  if (issuance.object_type !== 'TX_CONVERTIBLE_ISSUANCE') {
+    throw new EngineError('Only a convertible converts this way')
+  }
+  const trigger = issuance.conversion_triggers.find(
+    t => t.trigger_id === input.triggerId,
+  )
+  if (!trigger) throw new EngineError('Choose the trigger it converts under')
+  if (!convertibleClasses(before, trigger).includes(input.stockClassId)) {
+    throw new EngineError(
+      `Choose a class the trigger permits and that was approved by ${date}`,
+    )
+  }
+  const shares = wholeShares(input.shares, 'Shares')
+  const issued = conversionIssuance(
+    pkg,
+    security,
+    { ...input, date, shares, currency: issuance.investment_amount.currency },
+    newId,
+  )
+  return [
+    issued,
+    {
+      id: newId(),
+      object_type: 'TX_CONVERTIBLE_CONVERSION',
+      security_id: security.id,
+      date,
+      trigger_id: input.triggerId,
+      reason_text: required(input.reason, 'Reason'),
+      quantity_converted: security.outstanding.toFixed(),
+      resulting_security_ids: [issued.security_id],
+    },
+  ]
 }

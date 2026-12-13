@@ -2,6 +2,7 @@ import { TitleCasePipe } from '@angular/common'
 import { Component, computed, inject, input, resource } from '@angular/core'
 import { RouterLink } from '@angular/router'
 import {
+  conversionTarget,
   dec,
   isReversible,
   isSar,
@@ -49,6 +50,7 @@ const MENU: [MenuAction, string][] = [
   ['transfer', 'Transfer'],
   ['repurchase', 'Repurchase'],
   ['cancel', 'Cancellation'],
+  ['convert', 'Conversion'],
   ['accelerate', 'Vesting acceleration'],
   ['vesting', 'Vesting start or event'],
   ['retract', 'Retraction'],
@@ -466,7 +468,8 @@ export default class SecurityDetail {
   protected readonly actions = computed(() => {
     const security = this.security()
     const pkg = this.service.package()
-    if (!security || !pkg) return []
+    const state = this.service.snapshot()
+    if (!security || !pkg || !state) return []
     const outstanding = !dec(security.outstanding).isZero()
     const available: Record<MenuAction, boolean> = {
       accept: security.status === 'outstanding' && !security.accepted,
@@ -474,6 +477,10 @@ export default class SecurityDetail {
       transfer: outstanding && security.kind === 'stock',
       repurchase: outstanding && security.kind === 'stock',
       cancel: outstanding,
+      convert:
+        outstanding &&
+        (security.kind === 'convertible' ||
+          !!conversionTarget(pkg, security.id, state)),
       accelerate: outstanding && !dec(security.unvested).isZero(),
       vesting:
         outstanding &&

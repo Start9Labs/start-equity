@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
 import {
   cancellation,
+  classSplit,
   snapshot,
   transferStock,
   type Package,
@@ -209,7 +210,7 @@ describe('recording against a security', () => {
     assert.equal(start.status, 422)
     assert.match(
       (await start.json()).error,
-      /Stock transfers exceed vested shares/,
+      /Stock transactions exceed vested shares/,
     )
     assert.equal((await latest(admin)).seq, seq)
   })
@@ -257,6 +258,49 @@ describe('recording against a security', () => {
           'Reversed the repurchase of CS-3 on 2025-02-28: Wrong certificate',
         ],
       ],
+    )
+  })
+
+  test('a class event is logged under the class even if a plan uses the same ID', async () => {
+    const admin = await signIn('admin')
+    const pkg: Package = {
+      ...referenceCompany,
+      stockPlans: [
+        ...referenceCompany.stockPlans,
+        {
+          ...referenceCompany.stockPlans[0]!,
+          id: 'cls-common',
+          plan_name: 'Other plan',
+        },
+      ],
+    }
+    const imported = await call(
+      'PUT',
+      '/package',
+      { package: pkg, note: 'Imported' },
+      admin,
+    )
+    assert.equal(imported.status, 200)
+    const { seq: basedOn } = await latest(admin)
+    const split = classSplit(
+      pkg,
+      'cls-common',
+      { date: '2026-01-01', numerator: '2', denominator: '1' },
+      () => 'tx-split',
+    )
+    const res = await call(
+      'POST',
+      '/transactions',
+      { basedOn, transactions: [split], note: 'Split Common Stock 2 for 1' },
+      admin,
+    )
+    assert.equal(res.status, 200)
+    const { entries } = await (
+      await call('GET', '/activity', undefined, admin)
+    ).json()
+    assert.deepEqual(
+      [entries[0].action, entries[0].subject, entries[0].label],
+      ['stock_class.split', 'cls-common', 'Common Stock'],
     )
   })
 })

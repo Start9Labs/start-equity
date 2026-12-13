@@ -6,6 +6,7 @@ import {
   OCF_COLLECTIONS,
   validateAppendedVesting,
   validateLedger,
+  validateShareChange,
   withTransactions,
   type Document,
   type IsoDate,
@@ -50,6 +51,18 @@ export function packageProblem(
   )
 }
 
+/** The reason this version cannot replace the current ledger in the same lineage. */
+export function ledgerChangeProblem(
+  previous: Package,
+  pkg: Package,
+  today: IsoDate,
+): string | undefined {
+  return (
+    packageProblem(pkg, today) ??
+    engineProblem(() => validateShareChange(previous, pkg))
+  )
+}
+
 /** The validated package after an append, or the reason it cannot be saved. */
 export function prepareAppend(
   previous: Package,
@@ -58,7 +71,7 @@ export function prepareAppend(
 ): { pkg: Package } | { problem: string } {
   const pkg = withTransactions(previous, added)
   const problem =
-    packageProblem(pkg, today) ??
+    ledgerChangeProblem(previous, pkg, today) ??
     engineProblem(() => validateAppendedVesting(previous, pkg, added))
   return problem === undefined ? { pkg } : { problem }
 }
