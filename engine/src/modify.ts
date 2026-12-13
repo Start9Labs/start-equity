@@ -1,5 +1,15 @@
-import { addDays, isIsoDate } from './dates.ts'
-import { dec, isUnsignedDecimal } from './decimal.ts'
+import { addDays } from './dates.ts'
+import { dec } from './decimal.ts'
+import {
+  changedFields,
+  checkField,
+  monetary,
+  setMonetaryAmount,
+  setText,
+  text,
+  type FieldChange,
+  type Loose,
+} from './edit-fields.ts'
 import { customIdTaken, isAcceptance, isRetraction } from './issue.ts'
 import {
   issuanceKind,
@@ -12,7 +22,6 @@ import {
   exercisePriceKey,
   isIssuance,
   type IsoDate,
-  type Monetary,
   type SecurityIssuance,
 } from './ocf/index.ts'
 import { EngineError, type Package } from './package.ts'
@@ -51,14 +60,7 @@ export interface IssuanceField {
   optional: boolean
 }
 
-export interface FieldChange {
-  key: string
-  label: string
-  before: string
-  after: string
-}
-
-type Loose = Record<string, unknown>
+export type { FieldChange } from './edit-fields.ts'
 
 interface Lens extends IssuanceField {
   kinds: SecurityKind[]
@@ -74,8 +76,6 @@ const ALL: SecurityKind[] = [
   'warrant',
 ]
 
-const text = (value: unknown) => (typeof value === 'string' ? value : '')
-
 const currencyOf = (tx: Loose) =>
   [
     'share_price',
@@ -84,19 +84,11 @@ const currencyOf = (tx: Loose) =>
     'investment_amount',
     'purchase_price',
   ]
-    .map(key => (tx[key] as Monetary | undefined)?.currency)
+    .map(key => monetary(tx, key)?.currency)
     .find(Boolean) ?? 'USD'
 
-const monetary = (tx: Loose, key: string) => tx[key] as Monetary | undefined
-
-const setAmount = (tx: Loose, key: string, value: string, issuance = tx) => {
-  if (value) {
-    tx[key] = {
-      amount: value,
-      currency: monetary(tx, key)?.currency ?? currencyOf(issuance),
-    }
-  } else delete tx[key]
-}
+const setAmount = (tx: Loose, key: string, value: string, issuance = tx) =>
+  setMonetaryAmount(tx, key, value, () => currencyOf(issuance))
 
 const field = (
   key: string,
@@ -111,10 +103,7 @@ const field = (
   kinds,
   optional,
   get: tx => text(tx[key]),
-  set: (tx, value) => {
-    if (value) tx[key] = value
-    else delete tx[key]
-  },
+  set: (tx, value) => setText(tx, key, value),
 })
 
 const money = (
@@ -322,25 +311,10 @@ export function modifyIssuance(
     if (!Object.hasOwn(changes, lens.key)) continue
     const value = changes[lens.key]!.trim()
     if (value === lens.get(original)) continue
-    if (!value && !lens.optional)
-      throw new EngineError(`${lens.label} is required`)
-    if (value && lens.type === 'date' && !isIsoDate(value)) {
-      throw new EngineError(`${lens.label} must be a date`)
-    }
-    if (
-      value &&
-      (lens.type === 'decimal' || lens.type === 'percent') &&
-      !isUnsignedDecimal(value)
-    ) {
-      throw new EngineError(`${lens.label} must be a number`)
-    }
+    checkField(lens, value)
     lens.set(after, value)
   }
-  const changed = lenses.flatMap(({ key, label, get }) => {
-    const old = get(original)
-    const value = get(after)
-    return old === value ? [] : [{ key, label, before: old, after: value }]
-  })
+  const changed = changedFields(lenses, original, after)
   if (!changed.length) throw new EngineError('Nothing changed')
   const modified = after as unknown as SecurityIssuance
   if (

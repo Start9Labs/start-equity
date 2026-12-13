@@ -187,6 +187,18 @@ const approvedBy = (
   date: IsoDate,
 ) => !subject.board_approval_date || subject.board_approval_date <= date
 
+/** The plan's stock classes, including the deprecated single-class form. */
+export const planStockClassIds = (plan: StockPlan): readonly string[] =>
+  plan.stock_class_ids ?? (plan.stock_class_id ? [plan.stock_class_id] : [])
+
+/** Whether a split on this date applies to the plan's reserve. */
+export const planIncludesClassOn = (
+  plan: StockPlan,
+  stockClassId: string,
+  date: IsoDate,
+): boolean =>
+  approvedBy(plan, date) && planStockClassIds(plan).includes(stockClassId)
+
 export function splitPlanIds(
   plans: Iterable<StockPlan>,
   stockClassId: string,
@@ -194,11 +206,7 @@ export function splitPlanIds(
 ) {
   return new Set(
     [...plans]
-      .filter(
-        plan =>
-          approvedBy(plan, date) &&
-          plan.stock_class_ids?.includes(stockClassId),
-      )
+      .filter(plan => planIncludesClassOn(plan, stockClassId, date))
       .map(plan => plan.id),
   )
 }
@@ -323,7 +331,7 @@ function* replayDays(
   const plans = uniqueMap(pkg.stockPlans, 'stock plan')
   const terms = uniqueMap(pkg.vestingTerms, 'vesting terms')
   for (const plan of plans.values()) {
-    for (const id of plan.stock_class_ids ?? []) {
+    for (const id of planStockClassIds(plan)) {
       if (!classes.has(id)) {
         throw new EngineError(`${plan.id}: no stock class ${id}`)
       }
@@ -1003,6 +1011,34 @@ function ledgerDayReader(
     day ??= days.next()
     while (!day.done && day.value.date < date) day = days.next()
     return !day.done && day.value.date === date ? day.value : undefined
+  }
+}
+
+/** A new plan in the candidate package must stay whole through applicable splits. */
+export function validateNewPlanSplits(pkg: Package, plan: StockPlan): void {
+  const splits = pkg.transactions.filter(
+    tx =>
+      tx.object_type === 'TX_STOCK_CLASS_SPLIT' &&
+      planIncludesClassOn(plan, tx.stock_class_id, tx.date),
+  )
+  if (!splits.length) return
+  const approval = plan.board_approval_date
+  if (!approval) {
+    throw new EngineError(
+      'Enter a board approval date for a plan in a class with splits',
+    )
+  }
+  const end = splits.reduce(
+    (last, tx) => (tx.date > last ? tx.date : last),
+    approval,
+  )
+  const { splitFractions } = replay(pkg, end)
+  const key = capacityKey('plan', plan.id)
+  const fractional = splits.find(tx => splitFractions.get(tx.id)?.has(key))
+  if (fractional) {
+    throw new EngineError(
+      `The split on ${fractional.date} leaves a fraction of a share in this plan`,
+    )
   }
 }
 

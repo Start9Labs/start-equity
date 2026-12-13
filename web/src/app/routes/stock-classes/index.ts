@@ -12,8 +12,9 @@ import {
   TuiTitle,
 } from '@taiga-ui/core'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
-import { AuthorizedPipe, QuantityPipe } from '../../pipes/format'
+import { AuthorizedPipe, MoneyPipe, QuantityPipe } from '../../pipes/format'
 import { EVENT, type EventKind } from '../../components/event'
+import { OBJECT_FORM } from '../../components/object-form'
 import { CapTableService } from '../../services/cap-table.service'
 import { SessionService } from '../../services/session.service'
 
@@ -24,6 +25,19 @@ import { SessionService } from '../../services/session.service'
         <header tuiHeader="body-l">
           <tui-icon icon="@tui.layers" />
           <h3 tuiTitle>Stock classes</h3>
+          @if (admin()) {
+            <aside tuiAccessories>
+              <button
+                tuiButton
+                appearance="secondary"
+                size="s"
+                iconStart="@tui.plus"
+                (click)="edit('stockClass')"
+              >
+                Add class
+              </button>
+            </aside>
+          }
         </header>
         <table tuiTable class="g-table">
           <thead>
@@ -74,6 +88,12 @@ import { SessionService } from '../../services/session.service'
                       >
                         <button
                           tuiOption
+                          (click)="edit('stockClass', stockClass.id)"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          tuiOption
                           (click)="
                             record('split', stockClass.id, stockClass.name)
                           "
@@ -112,6 +132,72 @@ import { SessionService } from '../../services/session.service'
           </tbody>
         </table>
       </div>
+      <div tuiCardLarge="compact" appearance="floating">
+        <header tuiHeader="body-l">
+          <tui-icon icon="@tui.receipt-text" />
+          <h3 tuiTitle>Valuations</h3>
+          @if (admin()) {
+            <aside tuiAccessories>
+              <button
+                tuiButton
+                appearance="secondary"
+                size="s"
+                iconStart="@tui.plus"
+                (click)="edit('valuation')"
+              >
+                Add valuation
+              </button>
+            </aside>
+          }
+        </header>
+        <table tuiTable class="g-table">
+          <thead>
+            <tr>
+              <th tuiTh>Effective</th>
+              <th tuiTh>Class</th>
+              <th tuiTh class="g-num">Price per share</th>
+              <th tuiTh>Type</th>
+              <th tuiTh>Provider</th>
+              @if (admin()) {
+                <th tuiTh></th>
+              }
+            </tr>
+          </thead>
+          <tbody>
+            @for (valuation of valuations(); track valuation.id) {
+              <tr>
+                <td tuiTd>{{ valuation.effective_date }}</td>
+                <td tuiTd data-label="Class">
+                  {{ service.classNames().get(valuation.stock_class_id) }}
+                </td>
+                <td tuiTd class="g-num" data-label="Price per share">
+                  {{ valuation.price_per_share | money }}
+                </td>
+                <td tuiTd data-label="Type">{{ valuation.valuation_type }}</td>
+                <td tuiTd data-label="Provider">{{ valuation.provider }}</td>
+                @if (admin()) {
+                  <td tuiTd class="g-num">
+                    <button
+                      tuiButton
+                      appearance="flat"
+                      size="xs"
+                      (click)="edit('valuation', valuation.id)"
+                    >
+                      Edit
+                    </button>
+                  </td>
+                }
+              </tr>
+            } @empty {
+              <tr>
+                <td tuiTd colspan="6">
+                  <tui-block-status>No valuations yet.</tui-block-status>
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
     } @else if (service.error(); as error) {
       <tui-block-status size="l">
         <h2>The cap table couldn't be computed</h2>
@@ -124,6 +210,7 @@ import { SessionService } from '../../services/session.service'
   imports: [
     AuthorizedPipe,
     KeyValuePipe,
+    MoneyPipe,
     QuantityPipe,
     TitleCasePipe,
     TuiBlockStatus,
@@ -146,6 +233,15 @@ export default class StockClasses {
     () => this.session.user()?.role === 'admin',
   )
   protected readonly asIs = () => 0
+  protected readonly valuations = computed(() =>
+    [...(this.service.package()?.valuations ?? [])].sort((a, b) =>
+      b.effective_date.localeCompare(a.effective_date),
+    ),
+  )
+
+  protected edit(kind: 'stockClass' | 'valuation', id?: string) {
+    this.dialogs.open(OBJECT_FORM, { data: { kind, id } }).subscribe()
+  }
 
   protected readonly ratioRight = ratioConversionRight
 

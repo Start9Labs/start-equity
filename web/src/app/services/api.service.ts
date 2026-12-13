@@ -6,6 +6,7 @@ import type {
   HolderEquity,
   IsoDate,
   ModificationReason,
+  ObjectKind,
   Package,
   SecurityIssuance,
   Transaction,
@@ -153,6 +154,13 @@ export abstract class ApiService {
     transactions: Transaction[],
     note: string,
   ): Promise<{ seq: number }>
+  /** Adds or edits one object at version `basedOn`; refused when another save came first. */
+  abstract saveObject(
+    kind: ObjectKind,
+    id: string,
+    basedOn: number,
+    values: Record<string, string>,
+  ): Promise<{ seq: number }>
   /** Takes a cancellation or repurchase off the ledger at version `basedOn`. */
   abstract reverse(
     basedOn: number,
@@ -276,6 +284,18 @@ export class LiveApiService implements ApiService {
       basedOn,
       transactions,
       note,
+    })
+  }
+
+  saveObject(
+    kind: ObjectKind,
+    id: string,
+    basedOn: number,
+    values: Record<string, string>,
+  ): Promise<{ seq: number }> {
+    return this.call('PUT', `/_api/objects/${kind}/${encodeURIComponent(id)}`, {
+      basedOn,
+      values,
     })
   }
 

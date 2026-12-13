@@ -303,4 +303,117 @@ describe('recording against a security', () => {
       ['stock_class.split', 'cls-common', 'Common Stock'],
     )
   })
+
+  test('an admin adds and edits a stakeholder at the observed version', async () => {
+    const admin = await signIn('admin')
+    const { seq } = await latest(admin)
+    const save = (basedOn: number, values: object) =>
+      call('PUT', '/objects/stakeholder/sh-new', { basedOn, values }, admin)
+    const values = {
+      legal_name: 'Noor Haddad',
+      stakeholder_type: 'INDIVIDUAL',
+      email: 'noor@example.com',
+    }
+    assert.equal((await save(seq - 1, values)).status, 409)
+    assert.equal(
+      (await save(seq, { ...values, stakeholder_type: 'ROBOT' })).status,
+      422,
+    )
+    assert.equal(
+      (
+        await call(
+          'PUT',
+          '/objects/stakeholder/sh-new',
+          { basedOn: seq, values },
+          await signIn('viewer'),
+        )
+      ).status,
+      403,
+    )
+    const added = await save(seq, values)
+    assert.equal(added.status, 200)
+    const edited = await save((await added.json()).seq, {
+      legal_name: 'Noor Haddad-Kim',
+    })
+    assert.equal(edited.status, 200)
+    const now = await latest(admin)
+    assert.equal(
+      now.package.stakeholders.find(s => s.id === 'sh-new')?.name.legal_name,
+      'Noor Haddad-Kim',
+    )
+    const { entries } = await (
+      await call('GET', '/activity', undefined, admin)
+    ).json()
+    assert.deepEqual(
+      entries
+        .slice(0, 2)
+        .map((e: { action: string; label: string; changes: unknown[] }) => [
+          e.action,
+          e.label,
+          e.changes.length,
+        ]),
+      [
+        ['object.edited', 'Noor Haddad-Kim', 1],
+        ['object.added', 'Noor Haddad', 3],
+      ],
+    )
+  })
+
+  test('a split cannot leave a fractional reserve before a same-day adjustment', async () => {
+    const admin = await signIn('admin')
+    const pkg: Package = {
+      ...referenceCompany,
+      stockPlans: [
+        ...referenceCompany.stockPlans,
+        {
+          id: 'plan-seed',
+          object_type: 'STOCK_PLAN',
+          plan_name: 'Seed plan',
+          board_approval_date: '2025-06-01',
+          stock_class_ids: ['cls-seed'],
+          initial_shares_reserved: '100000',
+        },
+      ],
+    }
+    const imported = await call(
+      'PUT',
+      '/package',
+      { package: pkg, note: 'Imported' },
+      admin,
+    )
+    assert.equal(imported.status, 200)
+    const { seq: basedOn } = await latest(admin)
+    const date = '2025-07-01'
+    const result = await call(
+      'POST',
+      '/transactions',
+      {
+        basedOn,
+        note: 'Recorded split and reserve adjustment',
+        transactions: [
+          {
+            id: 'split',
+            object_type: 'TX_STOCK_CLASS_SPLIT',
+            date,
+            stock_class_id: 'cls-seed',
+            split_ratio: { numerator: '1', denominator: '3' },
+          },
+          {
+            id: 'adjustment',
+            object_type: 'TX_STOCK_PLAN_POOL_ADJUSTMENT',
+            date,
+            stock_plan_id: 'plan-seed',
+            shares_reserved: '50000',
+          },
+        ],
+      },
+      admin,
+    )
+    assert.equal(result.status, 422)
+    assert.match(
+      (await result.json()).error,
+      /fraction of a share on Seed plan/,
+    )
+    assert.equal((await latest(admin)).seq, basedOn)
+  })
 })

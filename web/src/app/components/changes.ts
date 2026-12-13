@@ -20,6 +20,8 @@ const ACTIONS: Record<string, string> = {
   'stock_class.authorized': 'Changed the authorized shares of',
   'stock_class.ratio': 'Changed the conversion ratio of',
   'stock_plan.reserved': 'Changed the reserve of',
+  'object.added': 'Added',
+  'object.edited': 'Edited',
   'ledger.appended': 'Recorded a transaction on',
   'cap_table.replaced': 'Replaced the cap table',
   'draft.deleted': 'Deleted a draft',
@@ -43,6 +45,8 @@ export function changeValue(
     case 'stakeholder_id':
       return capTable?.stakeholders().get(value)?.name.legal_name ?? value
     case 'stock_class_id':
+    case 'stock_class_ids':
+    case 'converts_to':
       return capTable?.classNames().get(value) ?? value
     case 'stock_plan_id':
       return capTable?.planNames().get(value) ?? value
@@ -58,12 +62,24 @@ export function changeValue(
         COMPENSATION_TYPES[value as keyof typeof COMPENSATION_TYPES] ?? value
       )
     case 'quantity':
+    case 'initial_shares_authorized':
+    case 'initial_shares_reserved':
+    case 'price_per_share':
+    case 'par_value':
     case 'share_price':
     case 'exercise_price':
     case 'investment_amount':
     case 'purchase_price':
     case 'cap':
       return formatQuantity(value)
+    case 'class_type':
+    case 'stakeholder_type':
+    case 'current_relationship':
+    case 'default_cancellation_behavior':
+      return value
+        .toLowerCase()
+        .replaceAll('_', ' ')
+        .replace(/^./, c => c.toUpperCase())
     case 'discount':
       return `${value}%`
     default:

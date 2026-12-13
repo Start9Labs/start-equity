@@ -22,6 +22,7 @@ import { RelationshipPipe } from '../../pipes/labels'
 import { CapTableService } from '../../services/cap-table.service'
 import { SessionService } from '../../services/session.service'
 import { UsersService } from '../../services/users.service'
+import { OBJECT_FORM } from '../../components/object-form'
 import { INVITE } from '../users/invite'
 
 @Component({
@@ -37,6 +38,14 @@ import { INVITE } from '../users/invite'
         </hgroup>
         @if (admin()) {
           <aside tuiAccessories>
+            <button
+              tuiButton
+              appearance="secondary"
+              size="s"
+              (click)="edit(stakeholder.id)"
+            >
+              Edit
+            </button>
             @if (users.byStakeholder().get(stakeholder.id); as user) {
               <a tuiButton appearance="flat" size="s" routerLink="/users">
                 {{ user.invited ? 'Invited' : 'Signs in' }} as
@@ -111,6 +120,12 @@ export default class StakeholderDetail {
   )
 
   readonly id = input.required<string>()
+
+  protected edit(id: string) {
+    this.dialogs
+      .open(OBJECT_FORM, { data: { kind: 'stakeholder', id } })
+      .subscribe()
+  }
 
   protected readonly documentTarget = computed((): DocumentTarget => ({
     kind: 'stakeholder',

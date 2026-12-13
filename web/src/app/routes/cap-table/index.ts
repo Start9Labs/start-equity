@@ -3,10 +3,19 @@ import { Component, computed, inject } from '@angular/core'
 import { RouterLink } from '@angular/router'
 import type { Holding, Stakeholder } from '@start-equity/engine'
 import { TuiComparator, TuiTable } from '@taiga-ui/addon-table'
-import { TuiLink, TuiLoader, TuiTitle, TuiIcon } from '@taiga-ui/core'
+import {
+  TuiButton,
+  TuiDialogService,
+  TuiIcon,
+  TuiLink,
+  TuiLoader,
+  TuiTitle,
+} from '@taiga-ui/core'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
 import { OwnershipPipe, QuantityPipe } from '../../pipes/format'
+import { OBJECT_FORM } from '../../components/object-form'
 import { CapTableService } from '../../services/cap-table.service'
+import { SessionService } from '../../services/session.service'
 
 interface Row {
   stakeholder: Stakeholder
@@ -16,6 +25,33 @@ interface Row {
 @Component({
   template: `
     @if (service.snapshot(); as s) {
+      @let issuer = service.package()!.issuer;
+      <header tuiHeader>
+        <hgroup tuiTitle>
+          <h2>{{ issuer.legal_name }}</h2>
+          <span tuiSubtitle>
+            Formed {{ issuer.formation_date }} in
+            {{ issuer.country_of_formation
+            }}{{
+              issuer.country_subdivision_of_formation
+                ? '-' + issuer.country_subdivision_of_formation
+                : ''
+            }}
+          </span>
+        </hgroup>
+        @if (admin()) {
+          <aside tuiAccessories>
+            <button
+              tuiButton
+              appearance="secondary"
+              size="s"
+              (click)="editCompany()"
+            >
+              Edit company
+            </button>
+          </aside>
+        }
+      </header>
       <section class="totals">
         <div tuiCardLarge="compact" appearance="floating">
           <span tuiTitle>
@@ -192,6 +228,7 @@ interface Row {
     TuiBlockStatus,
     TuiCardLarge,
     TuiHeader,
+    TuiButton,
     TuiLink,
     TuiLoader,
     TuiTable,
@@ -199,7 +236,16 @@ interface Row {
   ],
 })
 export default class CapTable {
+  private readonly dialogs = inject(TuiDialogService)
+  private readonly session = inject(SessionService)
   protected readonly service = inject(CapTableService)
+  protected readonly admin = computed(
+    () => this.session.user()?.role === 'admin',
+  )
+
+  protected editCompany() {
+    this.dialogs.open(OBJECT_FORM, { data: { kind: 'issuer' } }).subscribe()
+  }
 
   protected readonly classes = computed(() => {
     const s = this.service.snapshot()

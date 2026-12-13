@@ -13,6 +13,7 @@ import {
   isIsoDate,
   isIssuance,
   isModificationReason,
+  isObjectKind,
   isRetraction,
   isReversible,
   issuanceOf,
@@ -20,7 +21,9 @@ import {
   MODIFICATION_REASONS,
   modifyIssuance,
   OCF_COLLECTIONS,
+  objectName,
   reverseRemoval,
+  saveObject,
   snapshot,
   type DraftValue,
   type Package,
@@ -125,6 +128,15 @@ function auditSubject(pkg: Package, tx: Transaction) {
   }
   return {}
 }
+
+const KIND_NAMES = {
+  issuer: 'the company',
+  stakeholder: 'stakeholder',
+  stockClass: 'stock class',
+  stockPlan: 'plan',
+  vestingTerms: 'vesting terms',
+  valuation: 'valuation',
+} as const
 
 const capTableConflict = (res: Response) =>
   res
@@ -705,6 +717,56 @@ export function createApp(
           label,
           note,
           before: reversed.removed,
+          packageSeq: seq,
+        })
+        return seq
+      })
+      res.json({ seq })
+    })
+    .put('/_api/objects/:kind/:id', authenticate, admin, (req, res) => {
+      const { basedOn, values } = req.body ?? {}
+      const kind = req.params['kind']
+      if (
+        !isObjectKind(kind) ||
+        !values ||
+        typeof values !== 'object' ||
+        Array.isArray(values) ||
+        Object.values(values).some(v => typeof v !== 'string')
+      ) {
+        res
+          .status(400)
+          .json({ error: 'Expected an object kind and its values' })
+        return
+      }
+      const row = observedVersion(basedOn, res)
+      if (!row) return
+      const id = String(req.params['id'])
+      let saved: ReturnType<typeof saveObject>
+      try {
+        saved = saveObject(row.package, kind, id, values)
+      } catch (error) {
+        if (!(error instanceof EngineError)) throw error
+        res.status(422).json({ error: error.message })
+        return
+      }
+      const problem = packageProblem(saved.package, utcToday())
+      if (problem !== undefined) {
+        res.status(422).json({ error: problem })
+        return
+      }
+      const { user } = req as Authed
+      const label = objectName(kind, saved.after)
+      const action = saved.before ? 'object.edited' : 'object.added'
+      const note = `${saved.before ? 'Edited' : 'Added'} ${KIND_NAMES[kind]}${kind === 'issuer' ? '' : ` ${label}`}`
+      const seq = audit.write(record => {
+        const seq = saveVersion(saved.package, note, user.id, false)
+        record(user, {
+          action,
+          subject: `${kind}:${id}`,
+          label,
+          changes: saved.changes,
+          before: saved.before,
+          after: saved.after,
           packageSeq: seq,
         })
         return seq
