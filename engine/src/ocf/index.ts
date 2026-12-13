@@ -207,15 +207,19 @@ export const isOptionType = (
 ): value is (typeof optionTypes)[number] =>
   typeof value === 'string' && options.has(value)
 
+/** Equity compensation issuances use either OCF tag. */
+export const isAwardIssuance = (
+  issuance: SecurityIssuance | undefined,
+): issuance is EquityCompensationIssuance =>
+  issuance?.object_type === 'TX_EQUITY_COMPENSATION_ISSUANCE' ||
+  issuance?.object_type === 'TX_PLAN_SECURITY_ISSUANCE'
+
 /** Whether an issuance grants options, including OCF's legacy tag. */
 export const isOption = (
   issuance: SecurityIssuance | undefined,
 ): issuance is EquityCompensationIssuance & {
   compensation_type: (typeof optionTypes)[number]
-} =>
-  (issuance?.object_type === 'TX_EQUITY_COMPENSATION_ISSUANCE' ||
-    issuance?.object_type === 'TX_PLAN_SECURITY_ISSUANCE') &&
-  isOptionType(issuance.compensation_type)
+} => isAwardIssuance(issuance) && isOptionType(issuance.compensation_type)
 
 /** Whether an option was designated an ISO, including OCF's legacy tag. */
 export const isIsoOption = (

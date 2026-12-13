@@ -1,17 +1,12 @@
 import type {
   ConversionBasis,
   ConvertiblesIn,
-  ConvertibleTerms,
   Decimal,
 } from '@start-equity/engine'
 import { formatMoney } from '../../pipes/format-values'
 import { inCurrency } from './purchasers'
 
-export const TERMS: Record<ConvertibleTerms, string> = {
-  POST_MONEY_SAFE: 'Post-money SAFE',
-  PRE_MONEY_SAFE: 'Pre-money SAFE',
-  NOTE: 'Convertible note',
-}
+export { CONVERTIBLE_TERM_LABELS as TERMS } from '@start-equity/engine'
 
 export const CONVERTIBLES_IN: Record<ConvertiblesIn, string> = {
   PRE_MONEY: 'Pre-money: they dilute existing holders',

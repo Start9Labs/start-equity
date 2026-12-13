@@ -55,7 +55,7 @@ export interface Security {
   stockPlanId?: string
   /** Investment currency for a convertible. */
   currency?: string
-  /** Shares as issued; for a convertible, the amount invested. */
+  /** Issued shares in snapshot units; investment amount for a convertible. */
   quantity: Decimal
   outstanding: Decimal
   status: SecurityStatus
@@ -287,13 +287,18 @@ const expectedKind = (objectType: string): SecurityKind | undefined => {
   return undefined
 }
 
-/** Issuances resolve first within each day; ties preserve the ledger's order. */
-const inLedgerOrder = (transactions: Transaction[]): Transaction[] =>
-  [...transactions].sort(
-    (a, b) =>
-      a.date.localeCompare(b.date) ||
-      Number(isIssuance(b)) - Number(isIssuance(a)),
-  )
+/** Transactions through the date, with issuances first within each day. */
+export const transactionsThrough = (
+  transactions: readonly Transaction[],
+  asOf: IsoDate,
+): Transaction[] =>
+  transactions
+    .filter(tx => tx.date <= asOf)
+    .sort(
+      (a, b) =>
+        a.date.localeCompare(b.date) ||
+        Number(isIssuance(b)) - Number(isIssuance(a)),
+    )
 
 type PlanRemoval = Pick<
   StockPlanReturnToPool,
@@ -963,9 +968,7 @@ function* replayDays(
     }
   }
 
-  const transactions = inLedgerOrder(
-    pkg.transactions.filter(tx => tx.date <= asOf),
-  )
+  const transactions = transactionsThrough(pkg.transactions, asOf)
   const balances = {
     securities,
     stockClasses,

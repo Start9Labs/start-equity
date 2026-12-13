@@ -1,15 +1,5 @@
 import { MANIFEST, type OcfFiles } from '@start-equity/engine'
 
-/** An OCF package's files as a zip, the form OCF packages travel in. */
-export async function zipOcf(files: OcfFiles) {
-  const { strToU8, zipSync } = await import('fflate')
-  return zipSync(
-    Object.fromEntries(
-      Object.entries(files).map(([path, text]) => [path, strToU8(text)]),
-    ),
-  )
-}
-
 /** The files of a zipped OCF package, relative to its manifest's folder. */
 export async function unzipOcf(data: Uint8Array): Promise<OcfFiles> {
   const { strFromU8, unzipSync } = await import('fflate')

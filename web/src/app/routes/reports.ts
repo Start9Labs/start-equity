@@ -1,0 +1,147 @@
+import { Component, inject, signal } from '@angular/core'
+import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
+import {
+  REPORT_TAB_LABELS,
+  REPORT_TABS,
+  type ReportTab,
+} from '@start-equity/engine'
+import { TuiDay } from '@taiga-ui/cdk'
+import {
+  TuiButton,
+  TuiCheckbox,
+  TuiIcon,
+  TuiLabel,
+  TuiNotification,
+  TuiTextfield,
+  TuiTitle,
+} from '@taiga-ui/core'
+import {
+  TuiButtonLoading,
+  TuiChevron,
+  TuiDataListWrapper,
+  TuiInputDate,
+  TuiSelect,
+} from '@taiga-ui/kit'
+import { TuiCardLarge, TuiForm, TuiHeader } from '@taiga-ui/layout'
+import { CapTableService } from '../services/cap-table.service'
+
+const FORMATS = {
+  xlsx: 'Excel workbook',
+  csv: 'CSV, one file per tab',
+} as const
+type Format = keyof typeof FORMATS
+
+@Component({
+  template: `
+    <form
+      tuiCardLarge
+      appearance="floating"
+      tuiForm="m"
+      [formGroup]="form"
+      (submit.prevent)="download()"
+    >
+      <header tuiHeader="body-l">
+        <tui-icon icon="@tui.file-spreadsheet" />
+        <hgroup tuiTitle>
+          <h2>Reports</h2>
+          <p tuiSubtitle>
+            The cap table as of a date. The first four tabs follow the Open Cap
+            Table Coalition's OCX layout; the ledgers list every security by
+            class and plan.
+          </p>
+        </hgroup>
+      </header>
+      <fieldset>
+        <tui-textfield>
+          <label tuiLabel>As of</label>
+          <input tuiInputDate formControlName="asOf" />
+          <tui-calendar *tuiDropdown />
+        </tui-textfield>
+        <tui-textfield
+          tuiChevron
+          [stringify]="formatName"
+          [tuiTextfieldCleaner]="false"
+        >
+          <label tuiLabel>Format</label>
+          <input tuiSelect formControlName="format" />
+          <tui-data-list-wrapper *tuiDropdown [items]="formats" />
+        </tui-textfield>
+      </fieldset>
+      <ng-container formGroupName="tabs">
+        @for (tab of tabs; track tab) {
+          <label tuiLabel>
+            <input type="checkbox" tuiCheckbox [formControlName]="tab" />
+            {{ labels[tab] }}
+          </label>
+        }
+      </ng-container>
+      @if (error(); as error) {
+        <div tuiNotification appearance="negative">{{ error }}</div>
+      }
+      <footer>
+        <button tuiButton [loading]="saving()">Download</button>
+      </footer>
+    </form>
+  `,
+  styles: `
+    :host {
+      display: block;
+      max-inline-size: 44rem;
+    }
+  `,
+  imports: [
+    ReactiveFormsModule,
+    TuiButton,
+    TuiButtonLoading,
+    TuiCardLarge,
+    TuiCheckbox,
+    TuiChevron,
+    TuiDataListWrapper,
+    TuiForm,
+    TuiHeader,
+    TuiIcon,
+    TuiInputDate,
+    TuiLabel,
+    TuiNotification,
+    TuiSelect,
+    TuiTextfield,
+    TuiTitle,
+  ],
+})
+export default class Reports {
+  private readonly capTable = inject(CapTableService)
+  private readonly fb = inject(NonNullableFormBuilder)
+
+  protected readonly tabs = REPORT_TABS
+  protected readonly labels = REPORT_TAB_LABELS
+  protected readonly formats = Object.keys(FORMATS) as Format[]
+  protected readonly formatName = (format: Format) => FORMATS[format]
+  protected readonly saving = signal(false)
+  protected readonly error = signal('')
+  protected readonly form = this.fb.group({
+    asOf: [TuiDay.jsonParse(this.capTable.asOf()) as TuiDay | null],
+    format: ['xlsx' as Format],
+    tabs: this.fb.group(
+      Object.fromEntries(REPORT_TABS.map(tab => [tab, true])) as Record<
+        ReportTab,
+        boolean
+      >,
+    ),
+  })
+
+  protected async download() {
+    const { asOf, format, tabs } = this.form.getRawValue()
+    const chosen = REPORT_TABS.filter(tab => tabs[tab])
+    if (!asOf) return this.error.set('Choose a date')
+    if (!chosen.length) return this.error.set('Choose at least one tab')
+    this.saving.set(true)
+    this.error.set('')
+    try {
+      await this.capTable.exportReport(asOf.toJSON(), chosen, format)
+    } catch (error) {
+      this.error.set((error as Error).message)
+    } finally {
+      this.saving.set(false)
+    }
+  }
+}
