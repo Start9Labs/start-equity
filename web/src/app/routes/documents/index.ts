@@ -118,13 +118,6 @@ function attachment(
     </div>
     <app-documents title="Company documents" [target]="company" />
   `,
-  styles: `
-    :host {
-      display: flex;
-      flex-direction: column;
-      gap: 1rem;
-    }
-  `,
   imports: [
     Documents,
     RouterLink,

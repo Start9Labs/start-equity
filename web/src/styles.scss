@@ -72,6 +72,15 @@ ng-component {
   font-variant-numeric: tabular-nums;
 }
 
+// Taiga's cards leave their spacing to the page, so a routed page's cards and heading take it here.
+router-outlet + * > header[tuiHeader]:first-child {
+  margin-block-end: 1rem;
+}
+
+router-outlet + * > [tuiCardLarge] + [tuiCardLarge] {
+  margin-block-start: 1rem;
+}
+
 [tuiCardLarge] {
   overflow: auto !important;
   scrollbar-width: none;

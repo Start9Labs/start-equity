@@ -210,6 +210,11 @@ import { SessionService } from '../../services/session.service'
       <tui-loader size="l" />
     }
   `,
+  styles: `
+    tui-block-status + [tuiCardLarge] {
+      margin-block-start: 1rem;
+    }
+  `,
   imports: [
     KeyValuePipe,
     QuantityPipe,

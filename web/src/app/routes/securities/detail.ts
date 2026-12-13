@@ -283,10 +283,12 @@ const MENU: [MenuAction, string][] = [
     }
   `,
   styles: `
-    :host {
-      display: flex;
-      flex-direction: column;
-      gap: 1rem;
+    section {
+      margin-block-end: 1rem;
+    }
+
+    :host > [tuiNotification] {
+      margin-block: 1rem;
     }
 
     h2 {

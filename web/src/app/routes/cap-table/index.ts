@@ -207,13 +207,8 @@ interface Row {
     }
   `,
   styles: `
-    :host {
-      display: flex;
-      flex-direction: column;
-      gap: 1rem;
-    }
-
     .totals {
+      margin-block-end: 1rem;
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
       gap: 1rem;

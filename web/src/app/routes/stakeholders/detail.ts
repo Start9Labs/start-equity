@@ -87,10 +87,8 @@ import { INVITE } from '../users/invite'
     }
   `,
   styles: `
-    :host {
-      display: flex;
-      flex-direction: column;
-      gap: 1rem;
+    section {
+      margin-block-end: 1rem;
     }
   `,
   imports: [

@@ -111,13 +111,6 @@ const message = (error: unknown) =>
       </footer>
     </section>
   `,
-  styles: `
-    :host {
-      display: flex;
-      flex-direction: column;
-      gap: 1rem;
-    }
-  `,
   imports: [
     FormsModule,
     QuantityPipe,
