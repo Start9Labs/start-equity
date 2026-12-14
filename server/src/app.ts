@@ -58,16 +58,20 @@ import helmet from 'helmet'
 import {
   acceptInvitation,
   changePassword,
+  discardInvitation,
   EMAIL_PREFERENCES,
   emailAddress,
   emailPreferences,
   emailTaken,
   hasPassword,
+  hasPendingInvitation,
   invite,
   invitedUser,
   PasswordError,
+  passwordUser,
   pendingEmail,
   requestEmailChange,
+  RESET_DAYS,
   SESSION_MAX_AGE_MS,
   setEmail,
   setEmailPreferences,
@@ -235,14 +239,64 @@ const prepareDraft = (
   }
 }
 
+const requestOrigin = (req: Request) => `${req.protocol}://${req.get('host')}`
+
+function configuredOrigin(value: string | undefined) {
+  if (!value) return undefined
+  const url = URL.parse(value)
+  if (
+    !url ||
+    !['http:', 'https:'].includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    url.pathname !== '/' ||
+    url.search ||
+    url.hash
+  ) {
+    throw new Error('PUBLIC_ORIGIN must be an HTTP or HTTPS origin')
+  }
+  return url.origin
+}
+
+const copyableLink = (
+  origin: string,
+  { token, expiresAt }: ReturnType<typeof invite>,
+) => ({
+  inviteUrl: `${origin}/invite/${token}`,
+  expiresAt,
+  emailed: false,
+  emailError: null,
+})
+
+async function deliverLink(
+  send: Mailer,
+  link: ReturnType<typeof copyableLink>,
+  to: string,
+  subject: string,
+  text: string,
+) {
+  try {
+    await send(to, subject, text)
+    return { ...link, emailed: true }
+  } catch (error) {
+    return { ...link, emailError: (error as Error).message }
+  }
+}
+
 /** The API under `/_api`, and `web` (the built frontend) everywhere else when given. */
 export function createApp(
   db: DatabaseSync,
   {
     web,
     mailer,
+    publicOrigin,
     files: documentsDir,
-  }: { web?: string; mailer?: Mailer; files?: string } = {},
+  }: {
+    web?: string
+    mailer?: Mailer
+    publicOrigin?: string
+    files?: string
+  } = {},
 ) {
   const files = documentsDir === undefined ? undefined : fileStore(documentsDir)
   const attempts = new Map<string, { count: number; reset: number }>()
@@ -250,6 +304,15 @@ export function createApp(
   const rounds = roundStore(db)
   const exercises = exerciseStore(db)
   const audit = auditLog(db)
+  const resetOrigin = configuredOrigin(publicOrigin)
+
+  const nextAttempt = (key: string) => {
+    const now = Date.now()
+    const entry = attempts.get(key)
+    if (!entry || entry.reset <= now)
+      return { count: 1, reset: now + WINDOW_MS }
+    if (entry.count < ATTEMPTS) return { ...entry, count: entry.count + 1 }
+  }
 
   const attemptPassword = <T>(
     key: string,
@@ -257,20 +320,14 @@ export function createApp(
     rejected: { status: 401 | 403; error: string },
     verify: () => T | undefined,
   ): T | undefined => {
-    const now = Date.now()
-    const entry = attempts.get(key)
-    if (entry && entry.reset > now && entry.count >= ATTEMPTS) {
+    const attempt = nextAttempt(key)
+    if (!attempt) {
       res.status(429).json({ error: 'Too many attempts; try again later' })
       return
     }
     const result = verify()
     if (result === undefined) {
-      attempts.set(
-        key,
-        entry && entry.reset > now
-          ? { ...entry, count: entry.count + 1 }
-          : { count: 1, reset: now + WINDOW_MS },
-      )
+      attempts.set(key, attempt)
       res.status(rejected.status).json({ error: rejected.error })
       return
     }
@@ -378,29 +435,34 @@ export function createApp(
   const sendInvitation = async (
     req: Request,
     username: string,
-    { token, expiresAt }: ReturnType<typeof invite>,
+    invitation: ReturnType<typeof invite>,
   ) => {
-    const url = `${req.protocol}://${req.get('host')}/invite/${token}`
-    let emailError: string | null = null
-    if (mailer) {
-      try {
-        const issuer = latest()?.package.issuer.legal_name
-        await mailer(
-          username,
-          `Your StartEquity invitation${issuer ? ` from ${issuer}` : ''}`,
-          `${(req as Authed).user.username} invited you to see your equity${issuer ? ` in ${issuer}` : ''} on StartEquity.\n\nSet your password here before ${expiresAt.slice(0, 10)}:\n\n${url}\n`,
-        )
-      } catch (error) {
-        emailError = (error as Error).message
-      }
-    }
-    return {
-      inviteUrl: url,
-      expiresAt,
-      emailed: !!mailer && !emailError,
-      emailError,
-    }
+    const link = copyableLink(requestOrigin(req), invitation)
+    if (!mailer) return link
+    const issuer = latest()?.package.issuer.legal_name
+    return deliverLink(
+      mailer,
+      link,
+      username,
+      `Your StartEquity invitation${issuer ? ` from ${issuer}` : ''}`,
+      `${(req as Authed).user.username} invited you to see your equity${issuer ? ` in ${issuer}` : ''} on StartEquity.\n\nSet your password here before ${link.expiresAt.slice(0, 10)}:\n\n${link.inviteUrl}\n`,
+    )
   }
+
+  const sendResetLink =
+    mailer && resetOrigin
+      ? (email: string, invitation: ReturnType<typeof invite>) => {
+          const link = copyableLink(resetOrigin, invitation)
+          const expires = link.expiresAt.slice(0, 16).replace('T', ' ')
+          return deliverLink(
+            mailer,
+            link,
+            email,
+            'Reset your StartEquity password',
+            `Choose a new StartEquity password for ${email} here before ${expires} UTC:\n\n${link.inviteUrl}\n\nThe link works once. If you didn't ask for this, ignore this email; your password stays as it is.\n`,
+          )
+        }
+      : undefined
 
   const importState = () => {
     const { importRevision, active, ...about } = db
@@ -642,6 +704,42 @@ export function createApp(
       setSession(req, res, result.token)
       res.json(sessionUser(result.user))
     })
+    .get('/_api/sign-in-options', (_req, res) => {
+      res.json({ passwordReset: !!sendResetLink })
+    })
+    .post('/_api/password-resets', async (req, res) => {
+      const email = emailAddress(req.body?.email)
+      if (!email) {
+        res.status(400).json({ error: 'Enter an email address' })
+        return
+      }
+      if (!sendResetLink) {
+        res.status(409).json({
+          error:
+            'Reset email is not configured. Ask an admin to reset your password.',
+        })
+        return
+      }
+      res.sendStatus(204)
+      const link = audit.write(record => {
+        const target = passwordUser(db, email)
+        if (!target || hasPendingInvitation(db, target.id)) return
+        const key = `reset:${target.id}`
+        const attempt = nextAttempt(key)
+        if (!attempt) return
+        attempts.set(key, attempt)
+        const link = invite(db, target.id, null, RESET_DAYS)
+        record(null, {
+          action: 'user.password_reset_requested',
+          subject: userSubject(target.id),
+          label: target.username,
+        })
+        return link
+      })
+      if (!link) return
+      const { emailed } = await sendResetLink(email, link)
+      if (!emailed) discardInvitation(db, link.token)
+    })
     .get('/_api/session', authenticate, (req, res) => {
       res.json(sessionUser((req as Authed).user))
     })
@@ -717,7 +815,7 @@ export function createApp(
         return
       }
       const { deliver, token, expiresAt } = change
-      const url = `${req.protocol}://${req.get('host')}/account/email/${token}`
+      const url = `${requestOrigin(req)}/account/email/${token}`
       try {
         await deliver(
           email,
@@ -2031,6 +2129,36 @@ export function createApp(
         res.json(await sendInvitation(req, issued.username, issued.invitation))
       },
     )
+    .post(
+      '/_api/users/:id/password-reset',
+      authenticate,
+      admin,
+      async (req, res) => {
+        const { user: actor } = req as Authed
+        const id = Number(req.params['id'])
+        const issued = audit.write(record => {
+          const target = passwordUser(db, id)
+          if (!target) return undefined
+          const link = invite(db, id, actor.id, RESET_DAYS)
+          record(actor, {
+            action: 'user.password_reset_issued',
+            subject: userSubject(id),
+            label: target.username,
+          })
+          return { username: target.username, link }
+        })
+        if (!issued) {
+          res.status(404).json({ error: 'No password to reset for this user' })
+          return
+        }
+        const email = emailAddress(issued.username)
+        res.json(
+          sendResetLink && email
+            ? await sendResetLink(email, issued.link)
+            : copyableLink(requestOrigin(req), issued.link),
+        )
+      },
+    )
     .patch('/_api/users/:id', authenticate, admin, (req, res) => {
       const id = Number(req.params['id'])
       const { role } = req.body ?? {}
@@ -2102,7 +2230,7 @@ export function createApp(
         res.status(404).json({ error: 'This invitation has expired' })
         return
       }
-      res.json({ username: user.username })
+      res.json({ username: user.username, reset: user.reset })
     })
     .post('/_api/invitations/:token', (req, res) => {
       const { password } = req.body ?? {}

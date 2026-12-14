@@ -36,23 +36,20 @@ const json = (value: unknown) =>
 
 export const userSubject = (id: number) => `user:${id}`
 
-/** Records one change in the change log, inside the write that makes it. */
+/** Records a change in its transaction. Unauthenticated actions have no actor. */
 export type AuditRecord = (
-  user: { id: number; username: string },
+  actor: { id: number; username: string } | null,
   entry: AuditEntry,
 ) => void
 
 export function auditLog(db: DatabaseSync) {
-  const record = (
-    user: { id: number; username: string },
-    entry: AuditEntry,
-  ) => {
+  const record: AuditRecord = (actor, entry) => {
     db.prepare(
       `INSERT INTO audit_log (user_id, username, action, subject, label, reason, note, changes, before, after, package_seq)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
-      user.id,
-      user.username,
+      actor?.id ?? null,
+      actor?.username ?? null,
       entry.action,
       entry.subject ?? null,
       entry.label ?? null,

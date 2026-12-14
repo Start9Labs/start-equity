@@ -57,7 +57,9 @@ const emailOf = ({ contact_info, primary_contact }: Stakeholder) =>
   template: `
     @if (sent(); as sent) {
       <header tuiHeader>
-        <h2 tuiTitle [id]="context.id">Invitation ready</h2>
+        <h2 tuiTitle [id]="context.id">
+          {{ context.data.reset ? 'Reset link ready' : 'Invitation ready' }}
+        </h2>
       </header>
       <form tuiForm="m" (submit.prevent)="context.completeWith(true)">
         @let until =
@@ -65,7 +67,10 @@ const emailOf = ({ contact_info, primary_contact }: Stakeholder) =>
         @if (sent.emailed) {
           <div tuiNotification appearance="positive">
             Emailed to
-            {{ context.data.resend?.username ?? form.controls.email.value }}.
+            {{
+              (context.data.resend ?? context.data.reset)?.username ??
+                form.controls.email.value
+            }}.
             {{ until }}
           </div>
         } @else if (sent.emailError) {
@@ -80,7 +85,9 @@ const emailOf = ({ contact_info, primary_contact }: Stakeholder) =>
           </div>
         }
         <tui-textfield>
-          <label tuiLabel>Invitation link</label>
+          <label tuiLabel>
+            {{ context.data.reset ? 'Reset link' : 'Invitation link' }}
+          </label>
           <input tuiInput [readonly]="true" [value]="sent.inviteUrl" />
           <tui-icon tuiCopy />
         </tui-textfield>
@@ -88,9 +95,11 @@ const emailOf = ({ contact_info, primary_contact }: Stakeholder) =>
           <button tuiButton>Done</button>
         </footer>
       </form>
-    } @else if (context.data.resend) {
+    } @else if (context.data.resend || context.data.reset) {
       <header tuiHeader>
-        <h2 tuiTitle [id]="context.id">New invitation link</h2>
+        <h2 tuiTitle [id]="context.id">
+          {{ context.data.reset ? 'Reset password' : 'New invitation link' }}
+        </h2>
       </header>
       @if (error(); as error) {
         <div tuiNotification appearance="negative">{{ error }}</div>
@@ -187,7 +196,7 @@ class Invite {
     injectContext<
       TuiDialogContext<
         boolean,
-        { stakeholder: Stakeholder | null; resend?: User }
+        { stakeholder: Stakeholder | null; resend?: User; reset?: User }
       >
     >()
   protected readonly roles = Object.keys(ROLES) as Role[]
@@ -224,8 +233,9 @@ class Invite {
   )
 
   constructor() {
-    const { resend } = this.context.data
+    const { resend, reset } = this.context.data
     if (resend) void this.send(() => this.api.reinvite(resend.id))
+    if (reset) void this.send(() => this.api.resetPassword(reset.id))
     this.form.controls.stakeholder.valueChanges
       .pipe(takeUntilDestroyed())
       .subscribe(stakeholder => {

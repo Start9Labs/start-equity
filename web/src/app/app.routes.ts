@@ -18,6 +18,11 @@ const home = () => {
 export const routes: Routes = [
   { path: 'invite/:token', loadComponent: () => import('./routes/invite') },
   {
+    path: 'forgot-password',
+    canMatch: [async () => !(await inject(SessionService).signedIn())],
+    loadComponent: () => import('./routes/forgot-password'),
+  },
+  {
     path: 'account/email/:token',
     loadComponent: () => import('./routes/account/email'),
   },

@@ -43,16 +43,20 @@ import { SessionService } from '../../services/session.service'
       </header>
       @if (invitation.error()) {
         <div tuiNotification appearance="negative">
-          This invitation has expired or was already used. Ask an admin for a
-          new one.
+          This link has expired or was already used. Ask an admin for a new one.
         </div>
         <footer>
           <a tuiButton appearance="flat" routerLink="/sign-in">Sign in</a>
         </footer>
       } @else if (invitation.value(); as invitation) {
         <p>
-          Choose a password for {{ invitation.username }}. You sign in with this
-          email and password.
+          @if (invitation.reset) {
+            Choose a new password for {{ invitation.username }}. Every browser
+            signed in as you is signed out.
+          } @else {
+            Choose a password for {{ invitation.username }}. You sign in with
+            this email and password.
+          }
         </p>
         <tui-textfield>
           <label tuiLabel>Password</label>

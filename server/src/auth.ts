@@ -15,6 +15,7 @@ export type User = { id: number; username: string } & (
 
 const SESSION_DAYS = 7
 const INVITATION_DAYS = 14
+export const RESET_DAYS = 1
 const N = 16384
 const R = 8
 const P = 1
@@ -139,16 +140,15 @@ export const emailAddress = (value: unknown): string | undefined => {
     : undefined
 }
 
-/** Replaces a user's invitation; the token is the only copy. */
+/** Replaces a password link; only the return value holds the token. */
 export function invite(
   db: DatabaseSync,
   userId: number,
-  invitedBy: number,
+  invitedBy: number | null,
+  days = INVITATION_DAYS,
 ): { token: string; expiresAt: string } {
   const token = randomBytes(32).toString('base64url')
-  const expiresAt = new Date(
-    Date.now() + INVITATION_DAYS * 86_400_000,
-  ).toISOString()
+  const expiresAt = new Date(Date.now() + days * 86_400_000).toISOString()
   db.prepare(
     `INSERT INTO invitation (token_hash, user_id, expires_at, invited_by) VALUES (?, ?, ?, ?)
      ON CONFLICT (user_id) DO UPDATE SET token_hash = excluded.token_hash,
@@ -158,19 +158,40 @@ export function invite(
   return { token, expiresAt }
 }
 
-/** The user an unexpired invitation is for. */
-export const invitedUser = (
-  db: DatabaseSync,
-  token: string,
-): User | undefined =>
-  db
+/** The user an unexpired password link is for. */
+export function invitedUser(db: DatabaseSync, token: string) {
+  const row = db
     .prepare(
-      `SELECT ${USER} FROM invitation JOIN user ON user.id = invitation.user_id
+      `SELECT ${USER}, user.password_hash IS NOT NULL AS reset
+       FROM invitation JOIN user ON user.id = invitation.user_id
        WHERE invitation.token_hash = ? AND invitation.expires_at > ?`,
     )
-    .get(tokenHash(token), new Date().toISOString()) as User | undefined
+    .get(tokenHash(token), new Date().toISOString()) as
+    (User & { reset: number }) | undefined
+  return row && { ...row, reset: !!row.reset }
+}
 
-/** Sets the invited user's password, spends the invitation and signs them in. */
+export const passwordUser = (db: DatabaseSync, idOrName: number | string) =>
+  db
+    .prepare(
+      `SELECT id, username FROM user
+       WHERE ${typeof idOrName === 'number' ? 'id' : 'username'} = ?
+         AND password_hash IS NOT NULL`,
+    )
+    .get(idOrName) as Pick<User, 'id' | 'username'> | undefined
+
+export const hasPendingInvitation = (db: DatabaseSync, userId: number) =>
+  !!db
+    .prepare('SELECT 1 FROM invitation WHERE user_id = ? AND expires_at > ?')
+    .get(userId, new Date().toISOString())
+
+export const discardInvitation = (db: DatabaseSync, token: string): void => {
+  db.prepare('DELETE FROM invitation WHERE token_hash = ?').run(
+    tokenHash(token),
+  )
+}
+
+/** Sets the linked user's password, ends old sessions and signs them in. */
 export function acceptInvitation(
   db: DatabaseSync,
   token: string,
@@ -178,17 +199,18 @@ export function acceptInvitation(
 ): { token: string; user: User } | undefined {
   checkPassword(password)
   return auditLog(db).write(record => {
-    const user = invitedUser(db, token)
-    if (!user) return undefined
+    const linked = invitedUser(db, token)
+    if (!linked) return undefined
+    const { reset, ...user } = linked
+    discardInvitation(db, token)
     db.prepare('UPDATE user SET password_hash = ? WHERE id = ?').run(
       hashPassword(password),
       user.id,
     )
-    db.prepare('DELETE FROM invitation WHERE user_id = ?').run(user.id)
     db.prepare('DELETE FROM session WHERE user_id = ?').run(user.id)
     const session = startSession(db, user.id)
     record(user, {
-      action: 'user.activated',
+      action: reset ? 'user.password_reset' : 'user.activated',
       subject: userSubject(user.id),
       label: user.username,
     })
