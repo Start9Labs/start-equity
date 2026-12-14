@@ -1,10 +1,10 @@
-import { Component, inject, signal } from '@angular/core'
+import { Component, inject, resource, signal } from '@angular/core'
 import {
   NonNullableFormBuilder,
   ReactiveFormsModule,
   Validators,
 } from '@angular/forms'
-import { ActivatedRoute, Router } from '@angular/router'
+import { ActivatedRoute, Router, RouterLink } from '@angular/router'
 import { WA_IS_MOBILE } from '@ng-web-apis/platform'
 import { TuiAutoFocus, tuiMarkControlAsTouchedAndValidate } from '@taiga-ui/cdk'
 import {
@@ -19,7 +19,7 @@ import {
 } from '@taiga-ui/core'
 import { TuiButtonLoading, TuiPassword } from '@taiga-ui/kit'
 import { TuiCardLarge, TuiForm, TuiHeader } from '@taiga-ui/layout'
-import { ApiError } from '../../services/api.service'
+import { ApiError, ApiService } from '../../services/api.service'
 import { SessionService } from '../../services/session.service'
 
 @Component({
@@ -61,6 +61,11 @@ import { SessionService } from '../../services/session.service'
       }
       <footer>
         <button tuiButton [loading]="loading()">Sign in</button>
+        @if (options.hasValue() && options.value().passwordReset) {
+          <a tuiButton appearance="flat" routerLink="/forgot-password">
+            Forgot your password?
+          </a>
+        }
       </footer>
     </form>
   `,
@@ -78,6 +83,7 @@ import { SessionService } from '../../services/session.service'
   `,
   providers: [tuiValidationErrorsProvider({ required: 'Required' })],
   imports: [
+    RouterLink,
     ReactiveFormsModule,
     TuiAutoFocus,
     TuiButton,
@@ -98,8 +104,12 @@ export default class SignIn {
   private readonly session = inject(SessionService)
   private readonly router = inject(Router)
   private readonly route = inject(ActivatedRoute)
+  private readonly api = inject(ApiService)
 
   protected readonly isMobile = inject(WA_IS_MOBILE)
+  protected readonly options = resource({
+    loader: () => this.api.signInOptions(),
+  })
   protected readonly loading = signal(false)
   protected readonly error = signal('')
   protected readonly form = inject(NonNullableFormBuilder).group({

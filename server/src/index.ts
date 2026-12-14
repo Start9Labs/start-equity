@@ -14,6 +14,7 @@ const data = process.env['DATA_DIR'] ?? 'data'
 createApp(openDatabase(data), {
   web,
   mailer: smtpMailer(process.env),
+  publicOrigin: process.env['PUBLIC_ORIGIN'],
   files: join(data, 'documents'),
 }).listen(port, () => {
   console.log(`start-equity listening on ${port}`)

@@ -84,7 +84,7 @@ describe('accounts', () => {
     )
     assert.deepEqual(
       await (await call('GET', `/invitations/${token(inviteUrl)}`)).json(),
-      { username: 'dev@example.com' },
+      { username: 'dev@example.com', reset: false },
     )
     assert.equal(
       (

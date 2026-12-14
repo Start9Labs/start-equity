@@ -101,6 +101,15 @@ const ROLES = { admin: 'Admin', viewer: 'Viewer', holder: 'Holder' }
                           New invitation link
                         </button>
                       }
+                      @if (!user.invited && user.current) {
+                        <button
+                          tuiOption
+                          iconStart="@tui.key-round"
+                          (click)="resetPassword(user)"
+                        >
+                          Reset password
+                        </button>
+                      }
                       @if (user.role === 'viewer') {
                         <button
                           tuiOption
@@ -177,6 +186,12 @@ export default class Users {
   protected reinvite(user: User) {
     this.dialogs
       .open(INVITE, { data: { stakeholder: null, resend: user } })
+      .subscribe()
+  }
+
+  protected resetPassword(user: User) {
+    this.dialogs
+      .open(INVITE, { data: { stakeholder: null, reset: user } })
       .subscribe()
   }
 

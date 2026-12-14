@@ -311,7 +311,15 @@ export abstract class ApiService {
   abstract setRole(id: number, role: 'admin' | 'viewer'): Promise<User[]>
   abstract removeUser(id: number): Promise<User[]>
   /** The email an unexpired invitation is for. */
-  abstract invitation(token: string): Promise<{ username: string }>
+  abstract invitation(
+    token: string,
+  ): Promise<{ username: string; reset: boolean }>
+  /** What the sign-in page can offer. */
+  abstract signInOptions(): Promise<{ passwordReset: boolean }>
+  /** Emails a reset link when the address has an account. */
+  abstract requestPasswordReset(email: string): Promise<void>
+  /** A link that sets a new password for an active user. */
+  abstract resetPassword(id: number): Promise<Invitation>
   abstract account(): Promise<Account>
   abstract changePassword(current: string, password: string): Promise<void>
   /** Changes the sign-in email, at once or once the new address confirms. */
@@ -656,7 +664,19 @@ export class LiveApiService implements ApiService {
     return this.call('PUT', '/_api/account/preferences', preferences)
   }
 
-  invitation(token: string): Promise<{ username: string }> {
+  signInOptions(): Promise<{ passwordReset: boolean }> {
+    return this.call('GET', '/_api/sign-in-options')
+  }
+
+  requestPasswordReset(email: string): Promise<void> {
+    return this.call('POST', '/_api/password-resets', { email })
+  }
+
+  resetPassword(id: number): Promise<Invitation> {
+    return this.call('POST', `/_api/users/${id}/password-reset`)
+  }
+
+  invitation(token: string): Promise<{ username: string; reset: boolean }> {
     return this.call('GET', `/_api/invitations/${encodeURIComponent(token)}`)
   }
 
