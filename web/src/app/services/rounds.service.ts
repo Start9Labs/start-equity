@@ -1,5 +1,8 @@
 import { computed, inject, resource, Service, signal } from '@angular/core'
-import type { ClosingInput, LaterClosingInput } from '@start-equity/engine'
+import type {
+  ClosingInput,
+  LaterClosingInput,
+} from '@start-equity/engine/closing'
 import { ApiService, type Round, type RoundEdit } from './api.service'
 import { CapTableService } from './cap-table.service'
 

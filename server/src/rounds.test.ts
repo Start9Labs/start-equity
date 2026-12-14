@@ -1,14 +1,9 @@
 import assert from 'node:assert/strict'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
-import {
-  closingDraft,
-  dec,
-  emptyRoundModel,
-  isIssuance,
-  type Package,
-  type RoundModel,
-} from '@start-equity/engine'
+import { dec, isIssuance, type Package } from '@start-equity/engine'
+import { closingDraft } from '@start-equity/engine/closing'
+import { emptyRoundModel, type RoundModel } from '@start-equity/engine/round'
 import { referenceCompany } from '@start-equity/engine/fixture/reference-company'
 import { createApp } from './app.ts'
 import { setUser } from './auth.ts'

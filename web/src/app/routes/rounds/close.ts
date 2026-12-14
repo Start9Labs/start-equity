@@ -3,16 +3,18 @@ import { toSignal } from '@angular/core/rxjs-interop'
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
 import { ActivatedRoute, Router, RouterLink } from '@angular/router'
 import {
+  EngineError,
+  isIsoDate,
+  type StakeholderType,
+} from '@start-equity/engine'
+import {
   closeRound,
   closingDraft,
   convertsToAuthorization,
-  EngineError,
-  isIsoDate,
   type ClosingClass,
   type ClosingInput,
   type ClosingIssue,
-  type StakeholderType,
-} from '@start-equity/engine'
+} from '@start-equity/engine/closing'
 import { TuiDay } from '@taiga-ui/cdk'
 import {
   TuiButton,

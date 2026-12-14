@@ -1,8 +1,8 @@
+import type { Decimal } from '@start-equity/engine'
 import type {
   ConversionBasis,
   ConvertiblesIn,
-  Decimal,
-} from '@start-equity/engine'
+} from '@start-equity/engine/round'
 import { formatMoney } from '../../pipes/format-values'
 import { inCurrency } from './purchasers'
 

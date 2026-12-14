@@ -1,6 +1,7 @@
 import { Component, computed, inject } from '@angular/core'
 import { RouterLink } from '@angular/router'
-import { EngineError, proForma } from '@start-equity/engine'
+import { EngineError } from '@start-equity/engine'
+import { proForma } from '@start-equity/engine/round'
 import { TuiTable } from '@taiga-ui/addon-table'
 import { TuiButton, TuiIcon, TuiLink, TuiTitle } from '@taiga-ui/core'
 import { TuiBadge, TuiSkeleton } from '@taiga-ui/kit'

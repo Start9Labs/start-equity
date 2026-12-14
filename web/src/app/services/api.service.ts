@@ -1,6 +1,5 @@
 import { Service } from '@angular/core'
 import type {
-  ClosingInput,
   Document,
   DraftValue,
   ExerciseRequest,
@@ -8,15 +7,18 @@ import type {
   HolderEquity,
   IsoView,
   IsoDate,
-  LaterClosingInput,
   ModificationReason,
   ObjectKind,
   Package,
-  RoundModel,
   SecurityIssuance,
   TerminationInput,
   Transaction,
 } from '@start-equity/engine'
+import type {
+  ClosingInput,
+  LaterClosingInput,
+} from '@start-equity/engine/closing'
+import type { RoundModel } from '@start-equity/engine/round'
 import type { ImportDraft } from '../routes/import/draft'
 
 export type Role = 'admin' | 'viewer' | 'holder'

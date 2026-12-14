@@ -2,14 +2,16 @@ import { Component, computed, inject, signal } from '@angular/core'
 import { toSignal } from '@angular/core/rxjs-interop'
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
 import {
-  addClosing,
   EngineError,
-  financingClasses,
   nextCustomId,
-  type ClosingIssue,
-  type LaterClosingInput,
   type StakeholderType,
 } from '@start-equity/engine'
+import {
+  addClosing,
+  financingClasses,
+  type ClosingIssue,
+  type LaterClosingInput,
+} from '@start-equity/engine/closing'
 import { TuiDay } from '@taiga-ui/cdk'
 import {
   TuiButton,
