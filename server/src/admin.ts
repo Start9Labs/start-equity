@@ -1,5 +1,3 @@
-// Sets a user's password, read from the first line of stdin:
-//   echo "$PASSWORD" | node build/admin.js <username> [admin|viewer]
 import { text } from 'node:stream/consumers'
 import { setUser } from './auth.ts'
 import { openDatabase } from './db.ts'
@@ -7,7 +5,7 @@ import { openDatabase } from './db.ts'
 const [, , username, role = 'admin'] = process.argv
 if (!username || (role !== 'admin' && role !== 'viewer')) {
   console.error(
-    'usage: node build/admin.js <username> [admin|viewer] < password',
+    'usage: node build/admin.js <username-or-email> [admin|viewer] < password',
   )
   process.exit(1)
 }

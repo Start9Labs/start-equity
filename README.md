@@ -11,7 +11,7 @@ docker compose up -d
 echo 'a long password' | docker compose exec -T start-equity node build/admin.js admin
 ```
 
-The second command creates the admin account (`admin [admin|viewer]` sets that user's password and role, and signs them out everywhere). Everyone else is invited from the Users page: admins and viewers see the whole cap table, and a stakeholder invited as a holder sees only their own securities. After replacing the cap table, remove the previous holders' accounts and invite them against the new version. Invitations are emailed when the `SMTP_*` variables in `.env.sample` are set; otherwise the admin copies the link. The app listens on `http://127.0.0.1:3000`; put a reverse proxy in front of it. Everything it keeps is in the `data` volume, mounted at `/data`: one SQLite file, so a backup is a copy of the volume taken while it is stopped.
+The second command creates the admin account (`admin [admin|viewer]` sets that user's password and role, and signs them out everywhere). If an active admin or viewer signs in with an email, use that email in place of `admin` to reset their password on the same account. Everyone else is invited from the Users page: admins and viewers see the whole cap table, and a stakeholder invited as a holder sees only their own securities. After replacing the cap table, remove the previous holders' accounts and invite them against the new version. Invitations are emailed when the `SMTP_*` variables in `.env.sample` are set; otherwise the admin copies the link. The app listens on `http://127.0.0.1:3000`; put a reverse proxy in front of it. Everything it keeps is in the `data` volume, mounted at `/data`: one SQLite file, so a backup is a copy of the volume taken while it is stopped.
 
 ## Develop
 

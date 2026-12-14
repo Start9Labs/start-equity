@@ -34,7 +34,7 @@ import { SessionService } from '../services/session.service'
       @if (service.issuerName(); as name) {
         <span class="issuer">{{ name }}</span>
       }
-      @if (!onImport()) {
+      @if (!onImport() && !onAccount()) {
         <label class="as-of">
           <span>As of</span>
           <tui-textfield>
@@ -69,6 +69,14 @@ import { SessionService } from '../services/session.service'
           Export OCF
         </button>
       }
+      <a
+        tuiIconButton
+        appearance="flat-grayscale"
+        iconStart="@tui.circle-user-round"
+        routerLink="/account"
+      >
+        Account
+      </a>
       <button
         tuiIconButton
         appearance="flat-grayscale"
@@ -116,7 +124,12 @@ import { SessionService } from '../services/session.service'
               </div>
             }
           }
-          @if (service.noEquity() && !onImport() && !onAdministration()) {
+          @if (
+            service.noEquity() &&
+            !onImport() &&
+            !onAccount() &&
+            !onAdministration()
+          ) {
             <tui-block-status>
               <tui-icon tuiSlot="top" icon="@tui.chart-pie" />
               <h2>
@@ -290,6 +303,9 @@ export default class Shell {
 
   protected readonly onImport = computed(
     () => !!this.navigation()?.urlAfterRedirects.startsWith('/import'),
+  )
+  protected readonly onAccount = computed(
+    () => !!this.navigation()?.urlAfterRedirects.startsWith('/account'),
   )
   protected readonly onAdministration = computed(() => {
     const url = this.navigation()?.urlAfterRedirects
