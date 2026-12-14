@@ -33,6 +33,8 @@ const ACTIONS: Record<string, string> = {
   'user.role_changed': 'Changed the role of',
   'user.removed': 'Removed',
   'user.activated': 'Set their password:',
+  'user.password_changed': 'Changed their password:',
+  'user.email_changed': 'Changed their sign-in email to',
 }
 
 export const actionLabel = (action: string) => ACTIONS[action] ?? action

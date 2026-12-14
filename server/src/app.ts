@@ -57,14 +57,26 @@ import express, {
 import helmet from 'helmet'
 import {
   acceptInvitation,
+  changePassword,
+  EMAIL_PREFERENCES,
   emailAddress,
+  emailPreferences,
+  emailTaken,
+  hasPassword,
   invite,
   invitedUser,
   PasswordError,
+  pendingEmail,
+  requestEmailChange,
   SESSION_MAX_AGE_MS,
+  setEmail,
+  setEmailPreferences,
   signIn,
   signOut,
+  signOutOthers,
+  takeEmailChange,
   userForToken,
+  type EmailPreference,
   type User,
 } from './auth.ts'
 import { auditLog, userSubject, type AuditRecord } from './audit.ts'
@@ -239,6 +251,49 @@ export function createApp(
   const exercises = exerciseStore(db)
   const audit = auditLog(db)
 
+  const attemptPassword = <T>(
+    key: string,
+    res: Response,
+    rejected: { status: 401 | 403; error: string },
+    verify: () => T | undefined,
+  ): T | undefined => {
+    const now = Date.now()
+    const entry = attempts.get(key)
+    if (entry && entry.reset > now && entry.count >= ATTEMPTS) {
+      res.status(429).json({ error: 'Too many attempts; try again later' })
+      return
+    }
+    const result = verify()
+    if (result === undefined) {
+      attempts.set(
+        key,
+        entry && entry.reset > now
+          ? { ...entry, count: entry.count + 1 }
+          : { count: 1, reset: now + WINDOW_MS },
+      )
+      res.status(rejected.status).json({ error: rejected.error })
+      return
+    }
+    attempts.delete(key)
+    return result
+  }
+
+  const withCurrentPassword = <T>(
+    userId: number,
+    password: string,
+    res: Response,
+    write: (record: AuditRecord) => T,
+  ): T | undefined =>
+    audit.write(record => {
+      const verified = attemptPassword(
+        `account:${userId}`,
+        res,
+        { status: 403, error: 'Your current password is wrong' },
+        () => hasPassword(db, userId, password) || undefined,
+      )
+      if (verified) return write(record)
+    })
+
   const latest = () => {
     const row = db
       .prepare(
@@ -299,15 +354,20 @@ export function createApp(
       }))
 
   /** An undeliverable notification does not undo a recorded request. */
-  const notifyAdmins = async (subject: string, text: string) => {
+  const notifyAdmins = async (
+    preference: EmailPreference,
+    subject: string,
+    text: string,
+  ) => {
     if (!mailer) return
     const admins = db
       .prepare(
-        "SELECT username FROM user WHERE role = 'admin' AND password_hash IS NOT NULL",
+        "SELECT id, username FROM user WHERE role = 'admin' AND password_hash IS NOT NULL",
       )
-      .all() as { username: string }[]
-    for (const { username } of admins) {
-      if (!username.includes('@')) continue
+      .all() as { id: number; username: string }[]
+    for (const { id, username } of admins) {
+      if (!username.includes('@') || !emailPreferences(db, id)[preference])
+        continue
       try {
         await mailer(username, subject, text)
       } catch {}
@@ -568,29 +628,17 @@ export function createApp(
       res.json({ ok: true })
     })
     .post('/_api/session', (req, res) => {
-      const key = req.ip ?? ''
-      const now = Date.now()
-      const entry = attempts.get(key)
-      if (entry && entry.reset > now && entry.count >= ATTEMPTS) {
-        res.status(429).json({ error: 'Too many attempts; try again later' })
-        return
-      }
       const { username, password } = req.body ?? {}
-      const result =
-        typeof username === 'string' && typeof password === 'string'
-          ? signIn(db, username, password)
-          : undefined
-      if (!result) {
-        attempts.set(
-          key,
-          entry && entry.reset > now
-            ? { ...entry, count: entry.count + 1 }
-            : { count: 1, reset: now + WINDOW_MS },
-        )
-        res.status(401).json({ error: 'Wrong username or password' })
-        return
-      }
-      attempts.delete(key)
+      const result = attemptPassword(
+        `sign-in:${req.ip ?? ''}`,
+        res,
+        { status: 401, error: 'Wrong username or password' },
+        () =>
+          typeof username === 'string' && typeof password === 'string'
+            ? signIn(db, username, password)
+            : undefined,
+      )
+      if (!result) return
       setSession(req, res, result.token)
       res.json(sessionUser(result.user))
     })
@@ -601,6 +649,146 @@ export function createApp(
       signOut(db, (req as Authed).token)
       res.clearCookie(COOKIE, { path: '/' })
       res.sendStatus(204)
+    })
+    .get('/_api/account', authenticate, (req, res) => {
+      const { user } = req as Authed
+      res.set('Cache-Control', 'no-store').json({
+        ...sessionUser(user),
+        pendingEmail: pendingEmail(db, user.id),
+        emailPreferences: emailPreferences(db, user.id),
+        canEmail: !!mailer,
+      })
+    })
+    .post('/_api/account/password', authenticate, (req, res) => {
+      const { current, password } = req.body ?? {}
+      if (typeof current !== 'string' || typeof password !== 'string') {
+        res
+          .status(400)
+          .json({ error: 'Expected your current and new password' })
+        return
+      }
+      const { user, token } = req as Authed
+      try {
+        const changed = withCurrentPassword(user.id, current, res, record => {
+          changePassword(db, user.id, password, token)
+          record(user, {
+            action: 'user.password_changed',
+            subject: userSubject(user.id),
+            label: user.username,
+          })
+          return true
+        })
+        if (!changed) return
+      } catch (error) {
+        if (!(error instanceof PasswordError)) throw error
+        res.status(422).json({ error: error.message })
+        return
+      }
+      res.sendStatus(204)
+    })
+    .post('/_api/account/email', authenticate, async (req, res) => {
+      const { password, email: requested } = req.body ?? {}
+      const email = emailAddress(requested)
+      const { user, token: session } = req as Authed
+      if (typeof password !== 'string' || !email) {
+        res.status(400).json({ error: 'Enter an email address' })
+        return
+      }
+      const change = withCurrentPassword(user.id, password, res, record => {
+        if (email === user.username) return 'unchanged'
+        if (emailTaken(db, email, user.id)) return 'taken'
+        if (mailer) {
+          return { deliver: mailer, ...requestEmailChange(db, user.id, email) }
+        }
+        setEmail(db, user, email, record)
+        return 'changed'
+      })
+      if (change === undefined) return
+      if (change === 'unchanged') {
+        res.status(400).json({ error: 'That is already your email' })
+        return
+      }
+      if (change === 'taken') {
+        res.status(409).json({ error: 'That email belongs to another account' })
+        return
+      }
+      if (change === 'changed') {
+        res.json({ username: email, pendingEmail: null })
+        return
+      }
+      const { deliver, token, expiresAt } = change
+      const url = `${req.protocol}://${req.get('host')}/account/email/${token}`
+      try {
+        await deliver(
+          email,
+          'Confirm your new StartEquity email',
+          `Follow this link before ${expiresAt.slice(0, 10)} to sign in to StartEquity as ${email} instead of ${user.username}:\n\n${url}\n\nIf you did not ask for this, ignore this email.\n`,
+        )
+      } catch (error) {
+        takeEmailChange(db, token)
+        res.status(502).json({
+          error: `The confirmation email could not be sent: ${(error as Error).message}`,
+        })
+        return
+      }
+      if (user.username.includes('@')) {
+        deliver(
+          user.username,
+          'Your StartEquity email is changing',
+          `Someone signed in as you asked to change your StartEquity email to ${email}. If this wasn't you, change your password. That cancels any pending email change.\n`,
+        ).catch(() => {})
+      }
+      const owner = userForToken(db, session)
+      if (!owner) {
+        res.status(401).json({ error: 'Sign in' })
+        return
+      }
+      res.json({
+        username: owner.username,
+        pendingEmail: pendingEmail(db, owner.id),
+      })
+    })
+    .post('/_api/email-changes/:token', (req, res) => {
+      const result = audit.write(record => {
+        const change = takeEmailChange(db, String(req.params['token']))
+        if (!change) return 'expired'
+        if (emailTaken(db, change.email, change.userId)) return 'taken'
+        const { username } = db
+          .prepare('SELECT username FROM user WHERE id = ?')
+          .get(change.userId) as { username: string }
+        setEmail(db, { id: change.userId, username }, change.email, record)
+        return { username: change.email }
+      })
+      if (result === 'expired') {
+        res
+          .status(410)
+          .json({ error: 'This link has expired or was already used' })
+      } else if (result === 'taken') {
+        res
+          .status(409)
+          .json({ error: 'That email now belongs to another account' })
+      } else {
+        res.json(result)
+      }
+    })
+    .delete('/_api/account/sessions', authenticate, (req, res) => {
+      const { user, token } = req as Authed
+      res.json({ signedOut: signOutOthers(db, user.id, token) })
+    })
+    .put('/_api/account/preferences', authenticate, admin, (req, res) => {
+      const body = req.body ?? {}
+      if (
+        !EMAIL_PREFERENCES.every(key => typeof body[key] === 'boolean') ||
+        Object.keys(body).some(
+          key => !(EMAIL_PREFERENCES as readonly string[]).includes(key),
+        )
+      ) {
+        res.status(400).json({ error: 'Expected your email preferences' })
+        return
+      }
+      const { user } = req as Authed
+      setEmailPreferences(db, user.id, body)
+      res.json(emailPreferences(db, user.id))
     })
     .get('/_api/package', authenticate, (req, res) => {
       if ((req as Authed).user.role === 'holder') {
@@ -827,6 +1015,7 @@ export function createApp(
       }
       res.json({ id })
       void notifyAdmins(
+        'exerciseRequests',
         `Exercise request for ${issuance.custom_id}`,
         `${user.username} asks to exercise ${shares} options of ${issuance.custom_id}.\n\nOpen StartEquity and go to Exercises to review the request.\n`,
       )

@@ -5,7 +5,8 @@ import {
   timingSafeEqual,
 } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import { auditLog, userSubject } from './audit.ts'
+import { auditLog, userSubject, type AuditRecord } from './audit.ts'
+import { transact } from './db.ts'
 
 export type User = { id: number; username: string } & (
   | { role: 'admin' | 'viewer'; stakeholderId: null; holderPackageSeq: null }
@@ -55,24 +56,36 @@ const checkPassword = (password: string) => {
   }
 }
 
-/** Creates or replaces a user's password and role, and signs that user out everywhere. */
+/** Sets a password and role, revoking all sessions. An email must name an active admin or viewer. */
 export function setUser(
   db: DatabaseSync,
   username: string,
   password: string,
   role: 'admin' | 'viewer',
 ): void {
-  if (!/^[a-z0-9._-]{1,64}$/.test(username)) {
-    throw new Error('A username is 1–64 of a-z, 0-9, ".", "_" and "-"')
+  const email = emailAddress(username)
+  if (!email && !/^[a-z0-9._-]{1,64}$/.test(username)) {
+    throw new Error(
+      'Expected an email or a username of 1–64 letters a–z, digits, dots, underscores or hyphens',
+    )
   }
   checkPassword(password)
-  db.prepare(
-    `INSERT INTO user (username, password_hash, role) VALUES (?, ?, ?)
-     ON CONFLICT (username) DO UPDATE SET password_hash = excluded.password_hash, role = excluded.role`,
-  ).run(username, hashPassword(password), role)
-  db.prepare(
-    'DELETE FROM session WHERE user_id = (SELECT id FROM user WHERE username = ?)',
-  ).run(username)
+  const hash = hashPassword(password)
+  transact(db, () => {
+    const user = db
+      .prepare(
+        email
+          ? `UPDATE user SET password_hash = ?, role = ?
+             WHERE username = ? AND password_hash IS NOT NULL AND role IN ('admin', 'viewer')
+             RETURNING id`
+          : `INSERT INTO user (password_hash, role, username) VALUES (?, ?, ?)
+             ON CONFLICT (username) DO UPDATE SET password_hash = excluded.password_hash, role = excluded.role
+             RETURNING id`,
+      )
+      .get(hash, role, email ?? username) as { id: number } | undefined
+    if (!user) throw new Error('No active admin or viewer uses that email')
+    db.prepare('DELETE FROM session WHERE user_id = ?').run(user.id)
+  })
 }
 
 const USER = `user.id, user.username, user.role, user.stakeholder_id AS stakeholderId,
@@ -188,3 +201,137 @@ export const signOut = (db: DatabaseSync, token: string): void => {
 }
 
 export const SESSION_MAX_AGE_MS = SESSION_DAYS * 86_400_000
+
+const EMAIL_CHANGE_DAYS = 2
+
+/** Optional emails; each is on unless its user turned it off. */
+export const EMAIL_PREFERENCES = ['exerciseRequests'] as const
+export type EmailPreference = (typeof EMAIL_PREFERENCES)[number]
+export type EmailPreferences = Record<EmailPreference, boolean>
+
+export function emailPreferences(
+  db: DatabaseSync,
+  userId: number,
+): EmailPreferences {
+  const row = db
+    .prepare('SELECT email_preferences FROM user WHERE id = ?')
+    .get(userId) as { email_preferences: string } | undefined
+  const stored = JSON.parse(row?.email_preferences ?? '{}') as Record<
+    string,
+    unknown
+  >
+  return Object.fromEntries(
+    EMAIL_PREFERENCES.map(key => [key, stored[key] !== false]),
+  ) as EmailPreferences
+}
+
+export function setEmailPreferences(
+  db: DatabaseSync,
+  userId: number,
+  preferences: EmailPreferences,
+): void {
+  db.prepare('UPDATE user SET email_preferences = ? WHERE id = ?').run(
+    JSON.stringify(preferences),
+    userId,
+  )
+}
+
+/** Whether the password is the user's own. */
+export function hasPassword(
+  db: DatabaseSync,
+  userId: number,
+  password: string,
+): boolean {
+  const row = db
+    .prepare('SELECT password_hash FROM user WHERE id = ?')
+    .get(userId) as { password_hash: string | null } | undefined
+  return verifyPassword(password, row?.password_hash ?? null)
+}
+
+/** Sets a new password, revokes pending email links and ends every other session. */
+export function changePassword(
+  db: DatabaseSync,
+  userId: number,
+  password: string,
+  keepToken: string,
+): void {
+  checkPassword(password)
+  db.prepare('UPDATE user SET password_hash = ? WHERE id = ?').run(
+    hashPassword(password),
+    userId,
+  )
+  signOutOthers(db, userId, keepToken)
+}
+
+/** Ends every other session; returns how many were still active. */
+export const signOutOthers = (
+  db: DatabaseSync,
+  userId: number,
+  keepToken: string,
+): number => {
+  const now = new Date().toISOString()
+  return db
+    .prepare(
+      'DELETE FROM session WHERE user_id = ? AND token_hash != ? RETURNING expires_at > ? AS active',
+    )
+    .all(userId, tokenHash(keepToken), now)
+    .filter(row => row['active'] === 1).length
+}
+
+export const emailTaken = (db: DatabaseSync, email: string, userId: number) =>
+  !!db
+    .prepare('SELECT 1 FROM user WHERE username = ? AND id != ?')
+    .get(email, userId)
+
+/** Replaces the user's pending email change; the token is the only copy. */
+export function requestEmailChange(
+  db: DatabaseSync,
+  userId: number,
+  email: string,
+): { token: string; expiresAt: string } {
+  const token = randomBytes(32).toString('base64url')
+  const expiresAt = new Date(
+    Date.now() + EMAIL_CHANGE_DAYS * 86_400_000,
+  ).toISOString()
+  db.prepare(
+    `INSERT INTO email_change (token_hash, user_id, email, expires_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT (user_id) DO UPDATE SET token_hash = excluded.token_hash,
+       email = excluded.email, expires_at = excluded.expires_at`,
+  ).run(tokenHash(token), userId, email, expiresAt)
+  return { token, expiresAt }
+}
+
+export const pendingEmail = (db: DatabaseSync, userId: number) =>
+  (
+    db
+      .prepare(
+        'SELECT email FROM email_change WHERE user_id = ? AND expires_at > ?',
+      )
+      .get(userId, new Date().toISOString()) as { email: string } | undefined
+  )?.email ?? null
+
+/** Spends the unexpired email change named by the link. */
+export const takeEmailChange = (db: DatabaseSync, token: string) =>
+  db
+    .prepare(
+      `DELETE FROM email_change WHERE token_hash = ? AND expires_at > ?
+       RETURNING user_id AS userId, email`,
+    )
+    .get(tokenHash(token), new Date().toISOString()) as
+    { userId: number; email: string } | undefined
+
+/** Changes the sign-in email and audits it within the caller's transaction. */
+export function setEmail(
+  db: DatabaseSync,
+  user: Pick<User, 'id' | 'username'>,
+  email: string,
+  record: AuditRecord,
+): void {
+  db.prepare('UPDATE user SET username = ? WHERE id = ?').run(email, user.id)
+  record(user, {
+    action: 'user.email_changed',
+    subject: userSubject(user.id),
+    label: email,
+    note: `From ${user.username}`,
+  })
+}

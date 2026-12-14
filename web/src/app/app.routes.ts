@@ -18,6 +18,10 @@ const home = () => {
 export const routes: Routes = [
   { path: 'invite/:token', loadComponent: () => import('./routes/invite') },
   {
+    path: 'account/email/:token',
+    loadComponent: () => import('./routes/account/email'),
+  },
+  {
     path: 'sign-in',
     canMatch: [async () => !(await inject(SessionService).signedIn())],
     loadComponent: () => import('./routes/sign-in'),
@@ -40,6 +44,7 @@ export const routes: Routes = [
     ],
     children: [
       { path: '', pathMatch: 'full', redirectTo: home },
+      { path: 'account', loadComponent: () => import('./routes/account') },
       {
         path: 'stakeholders/:id',
         loadComponent: () => import('./routes/stakeholders/detail'),

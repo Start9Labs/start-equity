@@ -30,6 +30,20 @@ export interface SessionUser {
   stakeholderId: string | null
 }
 
+/** The signed-in user's own settings. */
+export interface Account extends SessionUser {
+  /** An address waiting for its emailed confirmation. */
+  pendingEmail: string | null
+  emailPreferences: EmailPreferences
+  /** Whether StartEquity can send email. */
+  canEmail: boolean
+}
+
+export interface EmailPreferences {
+  /** Admins: a holder asks to exercise options. */
+  exerciseRequests: boolean
+}
+
 export interface User extends SessionUser {
   id: number
   /** False for a holder invited before the cap table was last replaced. */
@@ -298,6 +312,18 @@ export abstract class ApiService {
   abstract removeUser(id: number): Promise<User[]>
   /** The email an unexpired invitation is for. */
   abstract invitation(token: string): Promise<{ username: string }>
+  abstract account(): Promise<Account>
+  abstract changePassword(current: string, password: string): Promise<void>
+  /** Changes the sign-in email, at once or once the new address confirms. */
+  abstract changeEmail(
+    password: string,
+    email: string,
+  ): Promise<{ username: string; pendingEmail: string | null }>
+  abstract confirmEmail(token: string): Promise<{ username: string }>
+  abstract signOutElsewhere(): Promise<{ signedOut: number }>
+  abstract setEmailPreferences(
+    preferences: EmailPreferences,
+  ): Promise<EmailPreferences>
   abstract acceptInvitation(
     token: string,
     password: string,
@@ -599,6 +625,35 @@ export class LiveApiService implements ApiService {
 
   removeUser(id: number): Promise<User[]> {
     return this.call('DELETE', `/_api/users/${id}`)
+  }
+
+  account(): Promise<Account> {
+    return this.call('GET', '/_api/account')
+  }
+
+  changePassword(current: string, password: string): Promise<void> {
+    return this.call('POST', '/_api/account/password', { current, password })
+  }
+
+  changeEmail(
+    password: string,
+    email: string,
+  ): Promise<{ username: string; pendingEmail: string | null }> {
+    return this.call('POST', '/_api/account/email', { password, email })
+  }
+
+  confirmEmail(token: string): Promise<{ username: string }> {
+    return this.call('POST', `/_api/email-changes/${encodeURIComponent(token)}`)
+  }
+
+  signOutElsewhere(): Promise<{ signedOut: number }> {
+    return this.call('DELETE', '/_api/account/sessions')
+  }
+
+  setEmailPreferences(
+    preferences: EmailPreferences,
+  ): Promise<EmailPreferences> {
+    return this.call('PUT', '/_api/account/preferences', preferences)
   }
 
   invitation(token: string): Promise<{ username: string }> {
