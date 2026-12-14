@@ -49,7 +49,9 @@ const ROLES = { admin: 'Admin', viewer: 'Viewer', holder: 'Holder' }
             @let previous = !user.current;
             <tr>
               <td tuiTd>{{ user.username }}</td>
-              <td tuiTd data-label="Role">{{ roles[user.role] }}</td>
+              <td tuiTd data-label="Role">
+                {{ user.role === null ? '–' : roles[user.role] }}
+              </td>
               <td tuiTd data-label="Stakeholder">
                 @if (user.stakeholderId !== null && user.current) {
                   <a
@@ -64,7 +66,9 @@ const ROLES = { admin: 'Admin', viewer: 'Viewer', holder: 'Holder' }
                 }
               </td>
               <td tuiTd data-label="Status">
-                @if (previous) {
+                @if (user.role === null) {
+                  <span tuiBadge appearance="warning">No access</span>
+                } @else if (previous) {
                   <span tuiBadge appearance="warning">Previous cap table</span>
                 } @else if (user.invited) {
                   <span tuiBadge appearance="warning">
@@ -73,6 +77,9 @@ const ROLES = { admin: 'Admin', viewer: 'Viewer', holder: 'Holder' }
                   </span>
                 } @else {
                   <span tuiBadge appearance="positive">Active</span>
+                }
+                @if (user.sso) {
+                  <span tuiBadge appearance="info">Single sign-on</span>
                 }
               </td>
               <td tuiTd>
@@ -101,7 +108,7 @@ const ROLES = { admin: 'Admin', viewer: 'Viewer', holder: 'Holder' }
                           New invitation link
                         </button>
                       }
-                      @if (!user.invited && user.current) {
+                      @if (!user.invited && user.current && !user.sso) {
                         <button
                           tuiOption
                           iconStart="@tui.key-round"
@@ -110,7 +117,7 @@ const ROLES = { admin: 'Admin', viewer: 'Viewer', holder: 'Holder' }
                           Reset password
                         </button>
                       }
-                      @if (user.role === 'viewer') {
+                      @if (!user.sso && user.role === 'viewer') {
                         <button
                           tuiOption
                           iconStart="@tui.shield-user"
@@ -118,7 +125,7 @@ const ROLES = { admin: 'Admin', viewer: 'Viewer', holder: 'Holder' }
                         >
                           Make admin
                         </button>
-                      } @else if (user.role === 'admin') {
+                      } @else if (!user.sso && user.role === 'admin') {
                         <button
                           tuiOption
                           iconStart="@tui.eye"
@@ -205,7 +212,9 @@ export default class Users {
         label: 'Remove this user?',
         size: 's',
         data: {
-          content: 'They are signed out and can no longer sign in.',
+          content: user.sso
+            ? 'This removes their StartEquity account and signs them out. Their provider’s groups may still allow them to sign in again.'
+            : 'They are signed out and can no longer sign in.',
           yes: 'Remove',
           no: 'Keep',
           appearance: ['primary-destructive', 'flat'],

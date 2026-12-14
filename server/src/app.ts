@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import {
   acceptance,
@@ -63,6 +63,7 @@ import {
   emailAddress,
   emailPreferences,
   emailTaken,
+  endSessions,
   hasPassword,
   hasPendingInvitation,
   invite,
@@ -79,16 +80,25 @@ import {
   signOut,
   signOutOthers,
   takeEmailChange,
+  tokenHash,
+  USER_COLUMNS,
   userForToken,
   type EmailPreference,
   type User,
 } from './auth.ts'
 import { auditLog, userSubject, type AuditRecord } from './audit.ts'
+import { scimApi } from './directory.ts'
 import { draftStore, isDraftRevision } from './drafts.ts'
 import { exerciseStore } from './exercises.ts'
 import { roundStore } from './rounds.ts'
 import { fileStore } from './files.ts'
 import type { Mailer } from './mail.ts'
+import type { Sso, SsoPending, SsoSettings } from './sso.ts'
+import {
+  SSO_PENDING_MS,
+  ssoAccounts,
+  type PendingAdmission,
+} from './sso-accounts.ts'
 import {
   ledgerChangeProblem,
   packageProblem,
@@ -103,12 +113,12 @@ const WINDOW_MS = 15 * 60_000
 
 type Authed = Request & { user: User; token: string }
 
-const cookieToken = (req: Request) =>
+const cookieToken = (req: Request, name = COOKIE) =>
   req.headers.cookie
     ?.split(';')
     .map(c => c.trim())
-    .find(c => c.startsWith(`${COOKIE}=`))
-    ?.slice(COOKIE.length + 1)
+    .find(c => c.startsWith(`${name}=`))
+    ?.slice(name.length + 1)
 
 const isPackage = (value: unknown): value is Package => {
   if (!value || typeof value !== 'object') return false
@@ -119,11 +129,22 @@ const isPackage = (value: unknown): value is Package => {
   )
 }
 
-const sessionUser = ({ username, role, stakeholderId }: User) => ({
+const sessionUser = ({ username, role, stakeholderId, ssoSub }: User) => ({
   username,
   role,
   stakeholderId,
+  sso: ssoSub !== null,
 })
+
+const SSO_COOKIE = 'start_equity_sso'
+
+const localReturnPath = (value: unknown) => {
+  if (typeof value !== 'string' || !value.startsWith('/')) return '/'
+  const origin = 'https://start-equity.invalid'
+  const next = URL.parse(value, origin)
+  if (next?.origin !== origin || next.pathname.startsWith('//')) return '/'
+  return `${next.pathname}${next.search}${next.hash}`
+}
 
 const EXERCISE_ALREADY_DECIDED = Symbol('exercise already decided')
 
@@ -205,6 +226,11 @@ const draftEdit = (req: Request, res: Response) => {
     revision,
   }
 }
+
+const providerManages = (res: Response) =>
+  res
+    .status(409)
+    .json({ error: 'Single sign-on manages this account’s email and password' })
 
 /** Rolls back a closing whose pro forma changed under it. */
 class RoundConflict extends Error {}
@@ -291,13 +317,16 @@ export function createApp(
     mailer,
     publicOrigin,
     files: documentsDir,
+    sso,
   }: {
     web?: string
     mailer?: Mailer
     publicOrigin?: string
     files?: string
+    sso?: { settings: SsoSettings; client: Sso }
   } = {},
 ) {
+  const accounts = ssoAccounts(db, sso?.settings)
   const files = documentsDir === undefined ? undefined : fileStore(documentsDir)
   const attempts = new Map<string, { count: number; reset: number }>()
   const drafts = draftStore(db)
@@ -392,23 +421,33 @@ export function createApp(
     return undefined
   }
 
-  const users = () =>
-    db
+  const users = () => {
+    const lineage = lineageStart()
+    const rows = db
       .prepare(
-        `SELECT user.id, user.username, user.role, user.stakeholder_id AS stakeholderId,
-           user.holder_package_seq >= ? AS current,
-           user.created_at AS createdAt,
-           user.password_hash IS NULL AS invited,
+        `SELECT ${USER_COLUMNS}, user.created_at AS createdAt,
+           user.password_hash IS NULL AND user.sso_sub IS NULL AS invited,
            invitation.expires_at AS invitationExpiresAt
          FROM user LEFT JOIN invitation ON invitation.user_id = user.id
          ORDER BY user.username`,
       )
-      .all(lineageStart())
-      .map(({ invited, current, ...user }) => ({
-        ...user,
-        invited: !!invited,
-        current: user['role'] !== 'holder' || !!current,
-      }))
+      .all() as unknown as (User & {
+      createdAt: string
+      invited: number
+      invitationExpiresAt: string | null
+    })[]
+    return rows.map(user => ({
+      id: user.id,
+      username: user.username,
+      role: accounts.access(user)?.user.role ?? null,
+      stakeholderId: user.stakeholderId,
+      current: user.role !== 'holder' || user.holderPackageSeq >= lineage,
+      invited: !!user.invited,
+      invitationExpiresAt: user.invitationExpiresAt,
+      createdAt: user.createdAt,
+      sso: user.ssoSub !== null,
+    }))
+  }
 
   /** An undeliverable notification does not undo a recorded request. */
   const notifyAdmins = async (
@@ -417,16 +456,22 @@ export function createApp(
     text: string,
   ) => {
     if (!mailer) return
-    const admins = db
+    const candidates = db
       .prepare(
-        "SELECT id, username FROM user WHERE role = 'admin' AND password_hash IS NOT NULL",
+        `SELECT ${USER_COLUMNS} FROM user
+         WHERE (role = 'admin' AND password_hash IS NOT NULL) OR sso_sub IS NOT NULL`,
       )
-      .all() as { id: number; username: string }[]
-    for (const { id, username } of admins) {
-      if (!username.includes('@') || !emailPreferences(db, id)[preference])
+      .all() as unknown as User[]
+    for (const candidate of candidates) {
+      const access = accounts.access(candidate)
+      if (
+        access?.user.role !== 'admin' ||
+        !access.email ||
+        !emailPreferences(db, candidate.id)[preference]
+      )
         continue
       try {
-        await mailer(username, subject, text)
+        await mailer(access.email, subject, text)
       } catch {}
     }
   }
@@ -507,7 +552,8 @@ export function createApp(
 
   const authenticate = (req: Request, res: Response, next: NextFunction) => {
     const token = cookieToken(req)
-    const user = token ? userForToken(db, token) : undefined
+    const found = token ? userForToken(db, token) : undefined
+    const user = found && accounts.access(found)?.user
     if (!token || !user) {
       res.status(401).json({ error: 'Sign in' })
       return
@@ -666,6 +712,12 @@ export function createApp(
       }
       next()
     })
+    .use(
+      '/scim/v2',
+      sso?.settings.scimToken
+        ? scimApi(db, sso.settings.scimToken, accounts.retireIneligible)
+        : (_req: Request, res: Response) => res.sendStatus(404),
+    )
     .put(
       '/_api/files',
       authenticate,
@@ -705,7 +757,10 @@ export function createApp(
       res.json(sessionUser(result.user))
     })
     .get('/_api/sign-in-options', (_req, res) => {
-      res.json({ passwordReset: !!sendResetLink })
+      res.json({
+        passwordReset: !!sendResetLink,
+        sso: sso ? { name: sso.settings.name } : null,
+      })
     })
     .post('/_api/password-resets', async (req, res) => {
       const email = emailAddress(req.body?.email)
@@ -740,6 +795,112 @@ export function createApp(
       const { emailed } = await sendResetLink(email, link)
       if (!emailed) discardInvitation(db, link.token)
     })
+    .get('/_api/auth/sso/start', async (req, res) => {
+      if (!sso) {
+        res.redirect('/sign-in?sso=unavailable')
+        return
+      }
+      const next = localReturnPath(req.query['next'])
+      let started: Awaited<ReturnType<Sso['start']>>
+      try {
+        started = await sso.client.start(
+          `${requestOrigin(req)}/_api/auth/sso/callback`,
+        )
+      } catch {
+        res.redirect('/sign-in?sso=unreachable')
+        return
+      }
+      const browser = randomBytes(32).toString('base64url')
+      const now = Date.now()
+      db.prepare('DELETE FROM sso_pending WHERE expires_at < ?').run(
+        new Date(now).toISOString(),
+      )
+      db.prepare(
+        `INSERT INTO sso_pending (state, verifier, nonce, browser_hash, next, logout_cursor, expires_at)
+         VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(id), 0) FROM sso_logout), ?)`,
+      ).run(
+        started.state,
+        started.verifier,
+        started.nonce,
+        tokenHash(browser),
+        next,
+        new Date(now + SSO_PENDING_MS).toISOString(),
+      )
+      // Lax, since the provider's redirect back is a navigation from its own site.
+      res.cookie(SSO_COOKIE, browser, {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: req.secure,
+        maxAge: SSO_PENDING_MS,
+        path: '/_api/auth/sso',
+      })
+      res.redirect(started.url)
+    })
+    .get('/_api/auth/sso/callback', async (req, res) => {
+      const refuse = (reason: string) => res.redirect(`/sign-in?sso=${reason}`)
+      if (!sso) {
+        refuse('unavailable')
+        return
+      }
+      const browser = cookieToken(req, SSO_COOKIE)
+      res.clearCookie(SSO_COOKIE, { path: '/_api/auth/sso' })
+      const state = req.query['state']
+      const pending =
+        typeof state === 'string' && browser
+          ? (db
+              .prepare(
+                `DELETE FROM sso_pending WHERE state = ? AND browser_hash = ? AND expires_at > ?
+                 RETURNING state, verifier, nonce, next, logout_cursor AS logoutCursor, expires_at AS expiresAt`,
+              )
+              .get(state, tokenHash(browser), new Date().toISOString()) as
+              (SsoPending & PendingAdmission & { next: string }) | undefined)
+          : undefined
+      if (!pending) {
+        refuse('expired')
+        return
+      }
+      let signedIn: Awaited<ReturnType<Sso['complete']>>
+      try {
+        signedIn = await sso.client.complete(
+          new URL(req.originalUrl, requestOrigin(req)),
+          pending,
+        )
+      } catch {
+        refuse('refused')
+        return
+      }
+      const session = accounts.openSession(signedIn, pending)
+      if (typeof session === 'string') {
+        refuse(session)
+        return
+      }
+      setSession(req, res, session.token)
+      res.redirect(pending.next)
+    })
+    .post(
+      '/_api/auth/sso/backchannel',
+      express.urlencoded({ extended: false }),
+      async (req, res) => {
+        const token = req.body?.logout_token
+        if (!sso || typeof token !== 'string') {
+          res.sendStatus(400)
+          return
+        }
+        let logout: Awaited<ReturnType<Sso['loggedOut']>>
+        try {
+          logout = await sso.client.loggedOut(token)
+        } catch {
+          res.sendStatus(503)
+          return
+        }
+        if (!logout) {
+          res.sendStatus(400)
+          return
+        }
+        accounts.loggedOut(logout)
+        res.set('Cache-Control', 'no-store').sendStatus(200)
+      },
+    )
     .get('/_api/session', authenticate, (req, res) => {
       res.json(sessionUser((req as Authed).user))
     })
@@ -758,6 +919,10 @@ export function createApp(
       })
     })
     .post('/_api/account/password', authenticate, (req, res) => {
+      if ((req as Authed).user.ssoSub) {
+        providerManages(res)
+        return
+      }
       const { current, password } = req.body ?? {}
       if (typeof current !== 'string' || typeof password !== 'string') {
         res
@@ -785,6 +950,10 @@ export function createApp(
       res.sendStatus(204)
     })
     .post('/_api/account/email', authenticate, async (req, res) => {
+      if ((req as Authed).user.ssoSub) {
+        providerManages(res)
+        return
+      }
       const { password, email: requested } = req.body ?? {}
       const email = emailAddress(requested)
       const { user, token: session } = req as Authed
@@ -2108,7 +2277,7 @@ export function createApp(
         const issued = audit.write(record => {
           const target = db
             .prepare(
-              'SELECT username FROM user WHERE id = ? AND password_hash IS NULL',
+              'SELECT username FROM user WHERE id = ? AND password_hash IS NULL AND sso_sub IS NULL',
             )
             .get(id) as { username: string } | undefined
           if (!target) return undefined
@@ -2171,6 +2340,14 @@ export function createApp(
         res.status(409).json({ error: 'You cannot change your own role' })
         return
       }
+      if (
+        db
+          .prepare('SELECT 1 FROM user WHERE id = ? AND sso_sub IS NOT NULL')
+          .get(id)
+      ) {
+        providerManages(res)
+        return
+      }
       const updated = audit.write(record => {
         const target = db
           .prepare(
@@ -2179,7 +2356,7 @@ export function createApp(
           .get(id) as { username: string; role: string } | undefined
         if (!target) return false
         db.prepare('UPDATE user SET role = ? WHERE id = ?').run(role, id)
-        db.prepare('DELETE FROM session WHERE user_id = ?').run(id)
+        endSessions(db, id)
         if (target.role !== role) {
           record(actor, {
             action: 'user.role_changed',

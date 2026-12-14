@@ -8,7 +8,14 @@ import type { DatabaseSync } from 'node:sqlite'
 import { auditLog, userSubject, type AuditRecord } from './audit.ts'
 import { transact } from './db.ts'
 
-export type User = { id: number; username: string } & (
+export type User = {
+  id: number
+  username: string
+  ssoIssuer: string | null
+  /** An issuer-scoped OIDC subject. Null for local credentials. */
+  ssoSub: string | null
+  ssoClaimRole: 'admin' | 'viewer' | null
+} & (
   | { role: 'admin' | 'viewer'; stakeholderId: null; holderPackageSeq: null }
   | { role: 'holder'; stakeholderId: string; holderPackageSeq: number }
 )
@@ -46,8 +53,12 @@ export const verifyPassword = (
   return timingSafeEqual(actual, expected)
 }
 
-const tokenHash = (token: string) =>
+export const tokenHash = (token: string) =>
   createHash('sha256').update(token).digest('hex')
+
+export const endSessions = (db: DatabaseSync, userId: number): void => {
+  db.prepare('DELETE FROM session WHERE user_id = ?').run(userId)
+}
 
 export class PasswordError extends Error {}
 
@@ -81,27 +92,35 @@ export function setUser(
              RETURNING id`
           : `INSERT INTO user (password_hash, role, username) VALUES (?, ?, ?)
              ON CONFLICT (username) DO UPDATE SET password_hash = excluded.password_hash, role = excluded.role
+             WHERE user.sso_sub IS NULL
              RETURNING id`,
       )
       .get(hash, role, email ?? username) as { id: number } | undefined
-    if (!user) throw new Error('No active admin or viewer uses that email')
-    db.prepare('DELETE FROM session WHERE user_id = ?').run(user.id)
+    if (!user)
+      throw new Error('No local admin or viewer uses that sign-in name')
+    endSessions(db, user.id)
   })
 }
 
-const USER = `user.id, user.username, user.role, user.stakeholder_id AS stakeholderId,
-  user.holder_package_seq AS holderPackageSeq`
+export const USER_COLUMNS = `user.id, user.username, user.role, user.stakeholder_id AS stakeholderId,
+  user.holder_package_seq AS holderPackageSeq, user.sso_issuer AS ssoIssuer, user.sso_sub AS ssoSub,
+  user.sso_claim_role AS ssoClaimRole`
 
-const startSession = (db: DatabaseSync, userId: number): string => {
+export const startSession = (
+  db: DatabaseSync,
+  userId: number,
+  ssoSid: string | null = null,
+): string => {
   const token = randomBytes(32).toString('base64url')
   const now = new Date()
   db.prepare('DELETE FROM session WHERE expires_at < ?').run(now.toISOString())
   db.prepare(
-    'INSERT INTO session (token_hash, user_id, expires_at) VALUES (?, ?, ?)',
+    'INSERT INTO session (token_hash, user_id, expires_at, sso_sid) VALUES (?, ?, ?, ?)',
   ).run(
     tokenHash(token),
     userId,
     new Date(now.getTime() + SESSION_DAYS * 86_400_000).toISOString(),
+    ssoSid,
   )
   return token
 }
@@ -113,7 +132,9 @@ export function signIn(
   password: string,
 ): { token: string; user: User } | undefined {
   const row = db
-    .prepare(`SELECT ${USER}, password_hash FROM user WHERE username = ?`)
+    .prepare(
+      `SELECT ${USER_COLUMNS}, password_hash FROM user WHERE username = ?`,
+    )
     .get(username.trim().toLowerCase()) as
     (User & { password_hash: string | null }) | undefined
   if (!row || !verifyPassword(password, row.password_hash)) return undefined
@@ -127,7 +148,7 @@ export const userForToken = (
 ): User | undefined =>
   db
     .prepare(
-      `SELECT ${USER} FROM session JOIN user ON user.id = session.user_id
+      `SELECT ${USER_COLUMNS} FROM session JOIN user ON user.id = session.user_id
        WHERE session.token_hash = ? AND session.expires_at > ?`,
     )
     .get(tokenHash(token), new Date().toISOString()) as User | undefined
@@ -162,7 +183,7 @@ export function invite(
 export function invitedUser(db: DatabaseSync, token: string) {
   const row = db
     .prepare(
-      `SELECT ${USER}, user.password_hash IS NOT NULL AS reset
+      `SELECT ${USER_COLUMNS}, user.password_hash IS NOT NULL AS reset
        FROM invitation JOIN user ON user.id = invitation.user_id
        WHERE invitation.token_hash = ? AND invitation.expires_at > ?`,
     )
@@ -191,6 +212,23 @@ export const discardInvitation = (db: DatabaseSync, token: string): void => {
   )
 }
 
+/** Retires local credentials and sessions within the caller's transaction. */
+export function linkSso(
+  db: DatabaseSync,
+  userId: number,
+  issuer: string,
+  sub: string,
+  claimRole: User['ssoClaimRole'],
+): void {
+  db.prepare(
+    `UPDATE user SET sso_issuer = ?, sso_sub = ?, sso_claim_role = ?, password_hash = NULL
+     WHERE id = ?`,
+  ).run(issuer, sub, claimRole, userId)
+  db.prepare('DELETE FROM invitation WHERE user_id = ?').run(userId)
+  db.prepare('DELETE FROM email_change WHERE user_id = ?').run(userId)
+  endSessions(db, userId)
+}
+
 /** Sets the linked user's password, ends old sessions and signs them in. */
 export function acceptInvitation(
   db: DatabaseSync,
@@ -207,7 +245,7 @@ export function acceptInvitation(
       hashPassword(password),
       user.id,
     )
-    db.prepare('DELETE FROM session WHERE user_id = ?').run(user.id)
+    endSessions(db, user.id)
     const session = startSession(db, user.id)
     record(user, {
       action: reset ? 'user.password_reset' : 'user.activated',

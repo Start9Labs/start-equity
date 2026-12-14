@@ -102,6 +102,7 @@ describe('accounts', () => {
       username: 'dev@example.com',
       role: 'holder',
       stakeholderId: 'sh-dev',
+      sso: false,
     })
     assert.equal(
       (await call('GET', `/invitations/${token(inviteUrl)}`)).status,

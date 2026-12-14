@@ -15,6 +15,10 @@ The second command creates the admin account (`admin [admin|viewer]` sets that u
 
 To email password-reset links, configure SMTP and set `PUBLIC_ORIGIN` to the browser origin recipients use, such as `https://equity.example.com`. If either setting is missing, admins can still copy a reset link from Users and give it to the account owner.
 
+For OpenID Connect, set `OIDC_*` from [`.env.sample`](.env.sample) in `.env` and register `/_api/auth/sso/callback` on the StartEquity origin with the provider. Register a confidential client with `client_secret_basic`, or set `OIDC_TOKEN_ENDPOINT_AUTH_METHOD=client_secret_post` if the registration uses POST. Configure the provider to return the configured groups claim and, for linking an existing account, a verified email. Password sign-in remains available to unlinked accounts.
+
+Optional SCIM provisioning supports clients that list and send full Users and Groups resources with `externalId` equal to the OIDC subject for each user. A provider that requires filters, PATCH or a separate subject mapping needs an adapter; plain OIDC sign-in does not need SCIM.
+
 ## Develop
 
 See [AGENTS.md](AGENTS.md).

@@ -28,6 +28,15 @@ export interface SessionUser {
   role: Role
   /** The stakeholder a holder is. */
   stakeholderId: string | null
+  /** Single sign-on signs this account in and manages its email and password. */
+  sso: boolean
+}
+
+/** What the sign-in page can offer. */
+export interface SignInOptions {
+  passwordReset: boolean
+  /** The identity provider, by the name its button shows. */
+  sso: { name: string } | null
 }
 
 /** The signed-in user's own settings. */
@@ -44,8 +53,10 @@ export interface EmailPreferences {
   exerciseRequests: boolean
 }
 
-export interface User extends SessionUser {
+export interface User extends Omit<SessionUser, 'role'> {
   id: number
+  /** Null when the provider grants no access. */
+  role: Role | null
   /** False for a holder invited before the cap table was last replaced. */
   current: boolean
   createdAt: string
@@ -315,7 +326,7 @@ export abstract class ApiService {
     token: string,
   ): Promise<{ username: string; reset: boolean }>
   /** What the sign-in page can offer. */
-  abstract signInOptions(): Promise<{ passwordReset: boolean }>
+  abstract signInOptions(): Promise<SignInOptions>
   /** Emails a reset link when the address has an account. */
   abstract requestPasswordReset(email: string): Promise<void>
   /** A link that sets a new password for an active user. */
@@ -664,7 +675,7 @@ export class LiveApiService implements ApiService {
     return this.call('PUT', '/_api/account/preferences', preferences)
   }
 
-  signInOptions(): Promise<{ passwordReset: boolean }> {
+  signInOptions(): Promise<SignInOptions> {
     return this.call('GET', '/_api/sign-in-options')
   }
 
