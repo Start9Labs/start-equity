@@ -7,20 +7,22 @@ import {
 } from '@angular/forms'
 import { ActivatedRoute, Router } from '@angular/router'
 import {
-  type ConvertiblesIn,
   dec,
-  emptyRoundModel,
   EngineError,
   isIsoDate,
   issuanceOf,
   packageCurrency,
+  snapshot,
+} from '@start-equity/engine'
+import {
+  type ConvertiblesIn,
+  emptyRoundModel,
   proForma,
   type RoundConvertible,
   type RoundInvestor,
   type RoundModel,
   roundTerms,
-  snapshot,
-} from '@start-equity/engine'
+} from '@start-equity/engine/round'
 import { TuiTable } from '@taiga-ui/addon-table'
 import { TuiDay, tuiMarkControlAsTouchedAndValidate } from '@taiga-ui/cdk'
 import {

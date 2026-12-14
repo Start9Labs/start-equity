@@ -4,7 +4,7 @@ import {
   CONVERTIBLE_TERMS,
   type ConvertibleTerms,
   type RoundConvertible,
-} from '@start-equity/engine'
+} from '@start-equity/engine/round'
 import {
   TuiButton,
   TuiCheckbox,

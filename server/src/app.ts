@@ -14,13 +14,6 @@ import {
   holderEquity,
   isAcceptance,
   isDraftValue,
-  isRoundModel,
-  isClosingInput,
-  isLaterClosingInput,
-  closeRound,
-  closingDraft,
-  addClosing,
-  type Closing,
   isIsoDate,
   isIssuance,
   isModificationReason,
@@ -47,6 +40,15 @@ import {
   type SecurityIssuance,
   type Transaction,
 } from '@start-equity/engine'
+import { isRoundModel } from '@start-equity/engine/round'
+import {
+  isClosingInput,
+  isLaterClosingInput,
+  closeRound,
+  closingDraft,
+  addClosing,
+  type Closing,
+} from '@start-equity/engine/closing'
 import express, {
   type NextFunction,
   type Request,

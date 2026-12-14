@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
-import type { RoundModel } from '@start-equity/engine'
+import type { RoundModel } from '@start-equity/engine/round'
 
 interface RoundRow {
   id: number

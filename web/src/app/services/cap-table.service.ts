@@ -9,7 +9,6 @@ import {
 import { toSignal } from '@angular/core/rxjs-interop'
 import { ActivatedRoute, Router } from '@angular/router'
 import {
-  capTableReport,
   documentArchive,
   documentName,
   documentsFor,
@@ -17,7 +16,6 @@ import {
   isIsoDate,
   MAX_DOCUMENT_BYTES,
   modifyIssuance,
-  reportCsv,
   reverseRemoval,
   saveObject,
   securityView,
@@ -32,11 +30,11 @@ import {
   type ObjectKind,
   type ObjectReference,
   type Package,
-  type ReportTab,
   type SecurityIssuance,
   type TerminationInput,
   type Transaction,
 } from '@start-equity/engine'
+import type { ReportTab } from '@start-equity/engine/report'
 import { map } from 'rxjs'
 import {
   ApiError,
@@ -434,6 +432,8 @@ export class CapTableService {
     format: 'xlsx' | 'csv',
   ): Promise<void> {
     const { package: pkg } = this.loadedLedger()
+    const { capTableReport, reportCsv } =
+      await import('@start-equity/engine/report')
     const sheets = capTableReport(pkg, asOf, tabs, ledgerToday())
     const base = `${pkg.issuer.legal_name} cap table ${asOf}`
     if (format === 'xlsx') {

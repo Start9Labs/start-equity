@@ -1,4 +1,4 @@
-import { type ReportCell, type ReportSheet } from '@start-equity/engine'
+import type { ReportCell, ReportSheet } from '@start-equity/engine/report'
 
 function cellValue(cell: ReportCell): string | number | null {
   if (cell === null || typeof cell === 'string') return cell

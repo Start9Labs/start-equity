@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { snapshot, type RoundConvertible } from '@start-equity/engine'
+import { snapshot } from '@start-equity/engine'
+import type { RoundConvertible } from '@start-equity/engine/round'
 import { referenceCompany } from '@start-equity/engine/fixture/reference-company'
 import { purchaserRows } from './purchasers.ts'
 

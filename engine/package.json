@@ -14,6 +14,18 @@
       "types": "./dist/fixture/reference-company.d.ts",
       "import": "./dist/fixture/reference-company.js"
     },
+    "./closing": {
+      "types": "./dist/closing.d.ts",
+      "import": "./dist/closing.js"
+    },
+    "./report": {
+      "types": "./dist/report.d.ts",
+      "import": "./dist/report.js"
+    },
+    "./round": {
+      "types": "./dist/round.d.ts",
+      "import": "./dist/round.js"
+    },
     "./import/pulley": {
       "types": "./dist/import/pulley/index.d.ts",
       "import": "./dist/import/pulley/index.js"

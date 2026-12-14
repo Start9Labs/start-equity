@@ -4,7 +4,7 @@ import {
   REPORT_TAB_LABELS,
   REPORT_TABS,
   type ReportTab,
-} from '@start-equity/engine'
+} from '@start-equity/engine/report'
 import { TuiDay } from '@taiga-ui/cdk'
 import {
   TuiButton,
