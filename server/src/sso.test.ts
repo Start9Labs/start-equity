@@ -5,6 +5,7 @@ import { referenceCompany } from '@start-equity/engine/fixture/reference-company
 import { createApp } from './app.ts'
 import { setUser, userForToken } from './auth.ts'
 import { openDatabase } from './db.ts'
+import type { Mailer } from './mail.ts'
 import {
   ssoSettings,
   type Sso,
@@ -29,7 +30,7 @@ const base: SsoSettings = {
 }
 
 /** One app and the identity its provider signs in next. */
-function server(settings: SsoSettings) {
+function server(settings: SsoSettings, mailer?: Mailer) {
   const defaults: SsoSignIn = {
     sub: '',
     sid: 'sid-1',
@@ -59,7 +60,7 @@ function server(settings: SsoSettings) {
   }
   const db = openDatabase(':memory:')
   setUser(db, 'admin', PASSWORD, 'admin')
-  const app = createApp(db, { sso: { settings, client } }).listen(0)
+  const app = createApp(db, { mailer, sso: { settings, client } }).listen(0)
   const origin = () => `http://127.0.0.1:${(app.address() as AddressInfo).port}`
   const call = (method: string, path: string, body?: unknown, cookie = '') =>
     fetch(`${origin()}/_api${path}`, {
@@ -97,6 +98,12 @@ function server(settings: SsoSettings) {
       ? res.headers.get('set-cookie')!.split(';')[0]!
       : undefined
   }
+  const userId = (username: string) =>
+    (
+      db.prepare('SELECT id FROM user WHERE username = ?').get(username) as {
+        id: number
+      }
+    ).id
   const me = async (session?: string) => {
     const res = await call('GET', '/session', undefined, session)
     return res.status === 200
@@ -129,6 +136,7 @@ function server(settings: SsoSettings) {
     call,
     signInAs,
     signInPassword,
+    userId,
     me,
     logout,
     scim,
@@ -327,6 +335,28 @@ describe('single sign-on from the groups claim', () => {
       ).status,
       409,
     )
+
+    await s.signInAs({ sub: 'u-ada', groups: ['Finance'] })
+    const id = s.userId('ada@example.com')
+    const unlinked = await s.call(
+      'DELETE',
+      `/users/${id}/sso`,
+      undefined,
+      linked.session,
+    )
+    assert.equal(unlinked.status, 200)
+    const { inviteUrl } = (await unlinked.json()) as { inviteUrl: string }
+    const token = inviteUrl.split('/invite/')[1]
+    const accepted = await s.call('POST', `/invitations/${token}`, {
+      password: PASSWORD,
+    })
+    assert.equal(accepted.status, 200)
+    assert.deepEqual(await accepted.json(), {
+      username: 'ada@example.com',
+      role: 'holder',
+      stakeholderId: 'sh-ada',
+      sso: false,
+    })
   })
 
   test('back-channel logout can name just a session', async () => {
@@ -386,10 +416,156 @@ describe('single sign-on from the groups claim', () => {
     )
     assert.equal(back.headers.get('location'), '/sign-in?sso=expired')
   })
+
+  test('an admin turns off single sign-on, keeping the role the provider grants now', async () => {
+    const bo = { sub: 'u-bo', verifiedEmail: 'bo@example.com' }
+    await s.signInAs({ ...bo, groups: ['startequity-admin'] })
+    const { session } = await s.signInAs({
+      ...bo,
+      groups: ['startequity-viewer'],
+    })
+    assert.deepEqual(await s.me(session), {
+      username: 'bo@example.com',
+      role: 'viewer',
+      stakeholderId: null,
+      sso: true,
+    })
+    const id = s.userId('bo@example.com')
+    assert.equal(
+      (await s.call('DELETE', `/users/${id}/sso`, undefined, session)).status,
+      403,
+    )
+    const { session: admin } = await s.signInAs({
+      sub: 'u-admin',
+      verifiedEmail: 'admin@example.com',
+      groups: ['startequity-admin'],
+    })
+    const res = await s.call('DELETE', `/users/${id}/sso`, undefined, admin)
+    assert.equal(res.status, 200)
+    const { inviteUrl, emailed } = (await res.json()) as {
+      inviteUrl: string
+      emailed: boolean
+    }
+    assert.equal(emailed, false)
+    assert.equal(await s.me(session), 401)
+    const listed = (
+      (await (await s.call('GET', '/users', undefined, admin)).json()) as {
+        id: number
+        role: string
+        sso: boolean
+        invited: boolean
+      }[]
+    ).find(u => u.id === id)
+    assert.deepEqual(
+      { role: listed?.role, sso: listed?.sso, invited: listed?.invited },
+      { role: 'viewer', sso: false, invited: true },
+    )
+    assert.equal(
+      (await s.call('DELETE', `/users/${id}/sso`, undefined, admin)).status,
+      404,
+    )
+    const token = inviteUrl.split('/invite/')[1]
+    assert.equal(
+      (await s.call('POST', `/invitations/${token}`, { password: PASSWORD }))
+        .status,
+      200,
+    )
+    assert.deepEqual(await s.me(await s.signInPassword('bo@example.com')), {
+      username: 'bo@example.com',
+      role: 'viewer',
+      stakeholderId: null,
+      sso: false,
+    })
+    const again = await s.signInAs({ ...bo, groups: ['startequity-viewer'] })
+    assert.deepEqual(await s.me(again.session), {
+      username: 'bo@example.com',
+      role: 'viewer',
+      stakeholderId: null,
+      sso: true,
+    })
+    assert.equal(await s.signInPassword('bo@example.com'), undefined)
+  })
+
+  test('an admin cannot turn off their own single sign-on', async () => {
+    const { session } = await s.signInAs({
+      sub: 'u-cy',
+      verifiedEmail: 'cy@example.com',
+      groups: ['startequity-admin'],
+    })
+    const id = s.userId('cy@example.com')
+    assert.equal(
+      (await s.call('DELETE', `/users/${id}/sso`, undefined, session)).status,
+      409,
+    )
+  })
+
+  test('a password invitation keeps a non-email SSO sign-in usable', async () => {
+    const { session: actor } = await s.signInAs({
+      sub: 'u-operator',
+      verifiedEmail: 'operator@example.com',
+      groups: ['Finance'],
+    })
+    await s.signInAs({
+      sub: 'u-no-email',
+      username: 'Example Staff',
+      groups: ['startequity-viewer'],
+    })
+    const username = 'sso:Example%20Staff'
+    const id = s.userId(username)
+    const result = await s.call('DELETE', `/users/${id}/sso`, undefined, actor)
+    assert.equal(result.status, 200)
+    const { inviteUrl, emailed } = (await result.json()) as {
+      inviteUrl: string
+      emailed: boolean
+    }
+    assert.equal(emailed, false)
+    const token = inviteUrl.split('/invite/')[1]
+    assert.equal(
+      (await s.call('POST', `/invitations/${token}`, { password: PASSWORD }))
+        .status,
+      200,
+    )
+    assert.deepEqual(await s.me(await s.signInPassword(username)), {
+      username,
+      role: 'viewer',
+      stakeholderId: null,
+      sso: false,
+    })
+  })
+
+  test('the admin command gives a single-sign-on admin a password', async () => {
+    setUser(s.db, 'cy@example.com', PASSWORD, 'admin')
+    assert.deepEqual(await s.me(await s.signInPassword('cy@example.com')), {
+      username: 'cy@example.com',
+      role: 'admin',
+      stakeholderId: null,
+      sso: false,
+    })
+  })
+
+  test('the admin command can recover a staff account without an email', async () => {
+    const { session } = await s.signInAs({
+      sub: 'u-cli',
+      username: 'Command Line',
+      groups: ['Finance'],
+    })
+    const username = 'sso:Command%20Line'
+    setUser(s.db, username, PASSWORD, 'viewer')
+    assert.equal(await s.me(session), 401)
+    assert.deepEqual(await s.me(await s.signInPassword(username)), {
+      username,
+      role: 'viewer',
+      stakeholderId: null,
+      sso: false,
+    })
+  })
 })
 
 describe('single sign-on with SCIM', () => {
-  const s = server({ ...base, scimToken: SCIM_TOKEN })
+  const recipients: string[] = []
+  const s = server({ ...base, scimToken: SCIM_TOKEN }, async to => {
+    recipients.push(to)
+  })
   after(() => s.app.close())
 
   test('SCIM needs its token, and its groups apply on every request', async () => {
@@ -477,6 +653,57 @@ describe('single sign-on with SCIM', () => {
     assert.equal((await s.scim('GET', '/Users/u-new')).status, 404)
     assert.equal(await s.me(provisioned.session), 401)
     assert.equal((await s.signInAs(who)).location, '/sign-in?sso=no-access')
+
+    const admin = await s.signInPassword('admin')
+    const id = s.userId(who.verifiedEmail)
+    const result = await s.call('DELETE', `/users/${id}/sso`, undefined, admin)
+    assert.equal(result.status, 409)
+    const users = (await (
+      await s.call('GET', '/users', undefined, admin)
+    ).json()) as {
+      id: number
+      role: string | null
+      sso: boolean
+      invited: boolean
+    }[]
+    const user = users.find(u => u.id === id)!
+    assert.equal(user.role, null)
+    assert.equal(user.sso, true)
+    assert.equal(user.invited, false)
+  })
+
+  test('unlink does not turn a superseded directory email into a local sign-in', async () => {
+    const who = {
+      sub: 'u-renamed',
+      verifiedEmail: 'old-name@example.com',
+      groups: ['startequity-viewer'],
+    }
+    await s.signInAs(who)
+    await s.scim('POST', '/Users', person(who.sub, 'new-name@example.com'))
+    await s.scim(
+      'POST',
+      '/Groups',
+      group('g-renamed-viewer', 'startequity-viewer', [who.sub]),
+    )
+    const { session } = await s.signInAs(who)
+    assert.ok(session)
+    const admin = await s.signInPassword('admin')
+    const id = s.userId(who.verifiedEmail)
+    const result = await s.call('DELETE', `/users/${id}/sso`, undefined, admin)
+    assert.equal(result.status, 409)
+    assert.deepEqual(recipients, [])
+    assert.deepEqual(await s.me(session), {
+      username: who.verifiedEmail,
+      role: 'viewer',
+      stakeholderId: null,
+      sso: true,
+    })
+    await s.signInAs({ ...who, verifiedEmail: 'new-name@example.com' })
+    assert.equal(
+      (await s.call('DELETE', `/users/${id}/sso`, undefined, admin)).status,
+      200,
+    )
+    assert.deepEqual(recipients, ['new-name@example.com'])
   })
 
   test('a SCIM email alone does not link a password account', async () => {

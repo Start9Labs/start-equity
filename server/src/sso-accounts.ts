@@ -4,8 +4,11 @@ import {
   emailAddress,
   emailTaken,
   endSessions,
+  invite,
   linkSso,
   setEmail,
+  setLocalCredentials,
+  SSO_USERNAME_PREFIX,
   startSession,
   tokenHash,
   USER_COLUMNS,
@@ -110,6 +113,28 @@ export function ssoAccounts(db: DatabaseSync, settings?: SsoSettings) {
     }
   }
 
+  /** Issues a local invitation only to a currently authorized account. */
+  const unlinkForInvitation = (actor: User, id: number) =>
+    audit.write(record => {
+      const target = db
+        .prepare(`SELECT ${USER_COLUMNS} FROM user WHERE id = ?`)
+        .get(id) as User | undefined
+      if (target?.ssoSub == null) return undefined
+      const grant = access(target)
+      if (!grant) return 'The provider grants this account no access to keep'
+      if (emailAddress(target.username) && !grant.email)
+        return 'The sign-in email does not match the current directory email'
+      const role = target.role === 'holder' ? 'holder' : grant.user.role
+      setLocalCredentials(db, id, role, null)
+      const invitation = invite(db, id, actor.id)
+      record(actor, {
+        action: 'user.sso_unlinked',
+        subject: userSubject(id),
+        label: target.username,
+      })
+      return { email: grant.email, invitation }
+    })
+
   const retireIneligible = () => {
     const sessionUsers = db
       .prepare(
@@ -163,7 +188,8 @@ export function ssoAccounts(db: DatabaseSync, settings?: SsoSettings) {
 
     // Only verified OIDC email can claim an existing account.
     const username =
-      verifiedEmail ?? `sso:${encodeURIComponent(identity.username ?? sub)}`
+      verifiedEmail ??
+      `${SSO_USERNAME_PREFIX}${encodeURIComponent(identity.username ?? sub)}`
     const existing = db
       .prepare(`SELECT ${USER_COLUMNS} FROM user WHERE username = ?`)
       .get(username) as User | undefined
@@ -248,5 +274,11 @@ export function ssoAccounts(db: DatabaseSync, settings?: SsoSettings) {
     })
   }
 
-  return { access, openSession, retireIneligible, loggedOut }
+  return {
+    access,
+    unlinkForInvitation,
+    openSession,
+    retireIneligible,
+    loggedOut,
+  }
 }

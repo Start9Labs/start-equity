@@ -331,6 +331,7 @@ export abstract class ApiService {
   abstract requestPasswordReset(email: string): Promise<void>
   /** A link that sets a new password for an active user. */
   abstract resetPassword(id: number): Promise<Invitation>
+  abstract unlinkSso(id: number): Promise<Invitation>
   abstract account(): Promise<Account>
   abstract changePassword(current: string, password: string): Promise<void>
   /** Changes the sign-in email, at once or once the new address confirms. */
@@ -685,6 +686,10 @@ export class LiveApiService implements ApiService {
 
   resetPassword(id: number): Promise<Invitation> {
     return this.call('POST', `/_api/users/${id}/password-reset`)
+  }
+
+  unlinkSso(id: number): Promise<Invitation> {
+    return this.call('DELETE', `/_api/users/${id}/sso`)
   }
 
   invitation(token: string): Promise<{ username: string; reset: boolean }> {

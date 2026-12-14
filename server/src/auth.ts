@@ -20,6 +20,8 @@ export type User = {
   | { role: 'holder'; stakeholderId: string; holderPackageSeq: number }
 )
 
+export const SSO_USERNAME_PREFIX = 'sso:'
+
 const SESSION_DAYS = 7
 const INVITATION_DAYS = 14
 export const RESET_DAYS = 1
@@ -68,7 +70,21 @@ const checkPassword = (password: string) => {
   }
 }
 
-/** Sets a password and role, revoking all sessions. An email must name an active admin or viewer. */
+/** Sets local credentials and ends every session within the caller's transaction. */
+export function setLocalCredentials(
+  db: DatabaseSync,
+  userId: number,
+  role: User['role'],
+  passwordHash: string | null,
+): void {
+  db.prepare(
+    `UPDATE user SET sso_issuer = NULL, sso_sub = NULL, sso_claim_role = NULL,
+       role = ?, password_hash = ? WHERE id = ?`,
+  ).run(role, passwordHash, userId)
+  endSessions(db, userId)
+}
+
+/** Sets a local password and role. Email and SSO sign-ins must name an existing staff account. */
 export function setUser(
   db: DatabaseSync,
   username: string,
@@ -76,29 +92,35 @@ export function setUser(
   role: 'admin' | 'viewer',
 ): void {
   const email = emailAddress(username)
-  if (!email && !/^[a-z0-9._-]{1,64}$/.test(username)) {
+  const existingOnly = !!email || username.startsWith(SSO_USERNAME_PREFIX)
+  if (!existingOnly && !/^[a-z0-9._-]{1,64}$/.test(username)) {
     throw new Error(
-      'Expected an email or a username of 1–64 letters a–z, digits, dots, underscores or hyphens',
+      'Expected an email, an existing SSO sign-in, or a username of 1–64 letters a–z, digits, dots, underscores or hyphens',
     )
   }
   checkPassword(password)
   const hash = hashPassword(password)
   transact(db, () => {
-    const user = db
+    if (existingOnly) {
+      const user = db
+        .prepare(
+          `SELECT id FROM user WHERE username = ? AND role IN ('admin', 'viewer')
+             AND (password_hash IS NOT NULL OR sso_sub IS NOT NULL)`,
+        )
+        .get(email ?? username) as { id: number } | undefined
+      if (!user)
+        throw new Error('No active admin or viewer uses that sign-in name')
+      setLocalCredentials(db, user.id, role, hash)
+      return
+    }
+    const { id } = db
       .prepare(
-        email
-          ? `UPDATE user SET password_hash = ?, role = ?
-             WHERE username = ? AND password_hash IS NOT NULL AND role IN ('admin', 'viewer')
-             RETURNING id`
-          : `INSERT INTO user (password_hash, role, username) VALUES (?, ?, ?)
-             ON CONFLICT (username) DO UPDATE SET password_hash = excluded.password_hash, role = excluded.role
-             WHERE user.sso_sub IS NULL
-             RETURNING id`,
+        `INSERT INTO user (password_hash, role, username) VALUES (?, ?, ?)
+         ON CONFLICT (username) DO UPDATE SET password_hash = excluded.password_hash, role = excluded.role
+         RETURNING id`,
       )
-      .get(hash, role, email ?? username) as { id: number } | undefined
-    if (!user)
-      throw new Error('No local admin or viewer uses that sign-in name')
-    endSessions(db, user.id)
+      .get(hash, role, username) as { id: number }
+    endSessions(db, id)
   })
 }
 
@@ -131,12 +153,16 @@ export function signIn(
   username: string,
   password: string,
 ): { token: string; user: User } | undefined {
+  const name = username.trim()
+  const login =
+    name.startsWith(SSO_USERNAME_PREFIX) && !emailAddress(name)
+      ? name
+      : name.toLowerCase()
   const row = db
     .prepare(
       `SELECT ${USER_COLUMNS}, password_hash FROM user WHERE username = ?`,
     )
-    .get(username.trim().toLowerCase()) as
-    (User & { password_hash: string | null }) | undefined
+    .get(login) as (User & { password_hash: string | null }) | undefined
   if (!row || !verifyPassword(password, row.password_hash)) return undefined
   const { password_hash: _, ...user } = row
   return { token: startSession(db, user.id), user }

@@ -333,7 +333,7 @@ export function createApp(
   const rounds = roundStore(db)
   const exercises = exerciseStore(db)
   const audit = auditLog(db)
-  const resetOrigin = configuredOrigin(publicOrigin)
+  const linkOrigin = configuredOrigin(publicOrigin)
 
   const nextAttempt = (key: string) => {
     const now = Date.now()
@@ -477,27 +477,42 @@ export function createApp(
   }
 
   /** Delivery failure does not invalidate the invitation. */
-  const sendInvitation = async (
+  const sendActivationLink = async (
     req: Request,
-    username: string,
+    email: string | undefined,
     invitation: ReturnType<typeof invite>,
+    compose: (recipient: string) => { subject: string; prompt: string },
   ) => {
-    const link = copyableLink(requestOrigin(req), invitation)
-    if (!mailer) return link
-    const issuer = latest()?.package.issuer.legal_name
+    const link = copyableLink(linkOrigin ?? requestOrigin(req), invitation)
+    if (!mailer || !email) return link
+    const { subject, prompt } = compose(email)
     return deliverLink(
       mailer,
       link,
-      username,
-      `Your StartEquity invitation${issuer ? ` from ${issuer}` : ''}`,
-      `${(req as Authed).user.username} invited you to see your equity${issuer ? ` in ${issuer}` : ''} on StartEquity.\n\nSet your password here before ${link.expiresAt.slice(0, 10)}:\n\n${link.inviteUrl}\n`,
+      email,
+      subject,
+      `${prompt} before ${link.expiresAt.slice(0, 10)}:\n\n${link.inviteUrl}\n`,
     )
   }
 
+  const sendInvitation = (
+    req: Request,
+    email: string | undefined,
+    invitation: ReturnType<typeof invite>,
+  ) =>
+    sendActivationLink(req, email, invitation, () => {
+      const issuer = latest()?.package.issuer.legal_name
+      const { username } = (req as Authed).user
+      return {
+        subject: `Your StartEquity invitation${issuer ? ` from ${issuer}` : ''}`,
+        prompt: `${username} invited you to see your equity${issuer ? ` in ${issuer}` : ''} on StartEquity.\n\nSet your password here`,
+      }
+    })
+
   const sendResetLink =
-    mailer && resetOrigin
+    mailer && linkOrigin
       ? (email: string, invitation: ReturnType<typeof invite>) => {
-          const link = copyableLink(resetOrigin, invitation)
+          const link = copyableLink(linkOrigin, invitation)
           const expires = link.expiresAt.slice(0, 16).replace('T', ' ')
           return deliverLink(
             mailer,
@@ -2295,7 +2310,13 @@ export function createApp(
             .json({ error: 'No user is waiting on an invitation there' })
           return
         }
-        res.json(await sendInvitation(req, issued.username, issued.invitation))
+        res.json(
+          await sendInvitation(
+            req,
+            emailAddress(issued.username),
+            issued.invitation,
+          ),
+        )
       },
     )
     .post(
@@ -2328,6 +2349,36 @@ export function createApp(
         )
       },
     )
+    .delete('/_api/users/:id/sso', authenticate, admin, async (req, res) => {
+      const { user: actor } = req as Authed
+      const id = Number(req.params['id'])
+      if (id === actor.id) {
+        res
+          .status(409)
+          .json({ error: 'You cannot turn off your own single sign-on' })
+        return
+      }
+      const unlinked = accounts.unlinkForInvitation(actor, id)
+      if (!unlinked) {
+        res.status(404).json({ error: 'No single sign-on account there' })
+        return
+      }
+      if (typeof unlinked === 'string') {
+        res.status(409).json({ error: unlinked })
+        return
+      }
+      res.json(
+        await sendActivationLink(
+          req,
+          unlinked.email,
+          unlinked.invitation,
+          email => ({
+            subject: 'Set your StartEquity password',
+            prompt: `${actor.username} turned off single sign-on for your StartEquity account. Choose a password for ${email} here`,
+          }),
+        ),
+      )
+    })
     .patch('/_api/users/:id', authenticate, admin, (req, res) => {
       const id = Number(req.params['id'])
       const { role } = req.body ?? {}

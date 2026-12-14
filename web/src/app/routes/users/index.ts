@@ -13,12 +13,12 @@ import {
 } from '@taiga-ui/core'
 import { TUI_CONFIRM, TuiBadge, TuiSkeleton } from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
-import { filter } from 'rxjs'
-import type { User } from '../../services/api.service'
+import { filter, switchMap } from 'rxjs'
+import { ApiService, type User } from '../../services/api.service'
 import { CapTableService } from '../../services/cap-table.service'
 import { SessionService } from '../../services/session.service'
 import { UsersService } from '../../services/users.service'
-import { INVITE } from './invite'
+import { INVITE, type LinkRequest } from './invite'
 
 const ROLES = { admin: 'Admin', viewer: 'Viewer', holder: 'Holder' }
 
@@ -117,6 +117,15 @@ const ROLES = { admin: 'Admin', viewer: 'Viewer', holder: 'Holder' }
                           Reset password
                         </button>
                       }
+                      @if (user.sso && user.role !== null) {
+                        <button
+                          tuiOption
+                          iconStart="@tui.unlink"
+                          (click)="unlink(user)"
+                        >
+                          Turn off single sign-on
+                        </button>
+                      }
                       @if (!user.sso && user.role === 'viewer') {
                         <button
                           tuiOption
@@ -174,6 +183,7 @@ const ROLES = { admin: 'Admin', viewer: 'Viewer', holder: 'Holder' }
   ],
 })
 export default class Users {
+  private readonly api = inject(ApiService)
   private readonly dialogs = inject(TuiDialogService)
   private readonly notifications = inject(TuiNotificationService)
 
@@ -191,14 +201,43 @@ export default class Users {
   }
 
   protected reinvite(user: User) {
-    this.dialogs
-      .open(INVITE, { data: { stakeholder: null, resend: user } })
-      .subscribe()
+    this.openLink({
+      pendingTitle: 'New invitation link',
+      label: 'Invitation link',
+      send: () => this.api.reinvite(user.id),
+    }).subscribe()
   }
 
   protected resetPassword(user: User) {
+    this.openLink({
+      pendingTitle: 'Reset password',
+      label: 'Reset link',
+      send: () => this.api.resetPassword(user.id),
+    }).subscribe()
+  }
+
+  protected unlink(user: User) {
     this.dialogs
-      .open(INVITE, { data: { stakeholder: null, reset: user } })
+      .open<boolean>(TUI_CONFIRM, {
+        label: 'Turn off single sign-on?',
+        size: 's',
+        data: {
+          content:
+            'They are signed out and get a link to set a password. Signing in through the identity provider with the same verified email turns it back on.',
+          yes: 'Turn off',
+          no: 'Keep',
+        },
+      })
+      .pipe(
+        filter(Boolean),
+        switchMap(() =>
+          this.openLink({
+            pendingTitle: 'Turn off single sign-on',
+            label: 'Password link',
+            send: () => this.api.unlinkSso(user.id),
+          }),
+        ),
+      )
       .subscribe()
   }
 
@@ -222,6 +261,10 @@ export default class Users {
       })
       .pipe(filter(Boolean))
       .subscribe(() => this.run(() => this.users.remove(user.id)))
+  }
+
+  private openLink(link: LinkRequest) {
+    return this.dialogs.open(INVITE, { data: { link } })
   }
 
   private run(action: () => Promise<void>) {

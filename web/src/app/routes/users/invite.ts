@@ -36,7 +36,6 @@ import {
   ApiService,
   type Invitation,
   type Role,
-  type User,
 } from '../../services/api.service'
 import { CapTableService } from '../../services/cap-table.service'
 import { UsersService } from '../../services/users.service'
@@ -53,25 +52,30 @@ const emailOf = ({ contact_info, primary_contact }: Stakeholder) =>
   primary_contact?.emails?.[0]?.email_address ??
   ''
 
+export interface LinkRequest {
+  pendingTitle: string
+  label: string
+  send: () => Promise<Invitation>
+}
+
+type InviteData =
+  | { stakeholder: Stakeholder | null; link?: never }
+  | { link: LinkRequest; stakeholder?: never }
+
 @Component({
   template: `
+    @let link = context.data.link;
+    @let label = link?.label ?? 'Invitation link';
     @if (sent(); as sent) {
       <header tuiHeader>
-        <h2 tuiTitle [id]="context.id">
-          {{ context.data.reset ? 'Reset link ready' : 'Invitation ready' }}
-        </h2>
+        <h2 tuiTitle [id]="context.id">{{ label }} ready</h2>
       </header>
       <form tuiForm="m" (submit.prevent)="context.completeWith(true)">
         @let until =
           'The link works once, until ' + sent.expiresAt.slice(0, 10) + '.';
         @if (sent.emailed) {
           <div tuiNotification appearance="positive">
-            Emailed to
-            {{
-              (context.data.resend ?? context.data.reset)?.username ??
-                form.controls.email.value
-            }}.
-            {{ until }}
+            Email sent. {{ until }}
           </div>
         } @else if (sent.emailError) {
           <div tuiNotification appearance="negative">
@@ -80,14 +84,11 @@ const emailOf = ({ contact_info, primary_contact }: Stakeholder) =>
           </div>
         } @else {
           <div tuiNotification>
-            Email is not set up on this server, so send them the link yourself.
-            {{ until }}
+            Send the link to the account owner. {{ until }}
           </div>
         }
         <tui-textfield>
-          <label tuiLabel>
-            {{ context.data.reset ? 'Reset link' : 'Invitation link' }}
-          </label>
+          <label tuiLabel>{{ label }}</label>
           <input tuiInput [readonly]="true" [value]="sent.inviteUrl" />
           <tui-icon tuiCopy />
         </tui-textfield>
@@ -95,11 +96,9 @@ const emailOf = ({ contact_info, primary_contact }: Stakeholder) =>
           <button tuiButton>Done</button>
         </footer>
       </form>
-    } @else if (context.data.resend || context.data.reset) {
+    } @else if (link) {
       <header tuiHeader>
-        <h2 tuiTitle [id]="context.id">
-          {{ context.data.reset ? 'Reset password' : 'New invitation link' }}
-        </h2>
+        <h2 tuiTitle [id]="context.id">{{ link.pendingTitle }}</h2>
       </header>
       @if (error(); as error) {
         <div tuiNotification appearance="negative">{{ error }}</div>
@@ -193,12 +192,7 @@ class Invite {
   private readonly capTable = inject(CapTableService)
 
   protected readonly context =
-    injectContext<
-      TuiDialogContext<
-        boolean,
-        { stakeholder: Stakeholder | null; resend?: User; reset?: User }
-      >
-    >()
+    injectContext<TuiDialogContext<boolean, InviteData>>()
   protected readonly roles = Object.keys(ROLES) as Role[]
   protected readonly role = (role: Role) => ROLES[role]
   protected readonly name = (stakeholder: Stakeholder) =>
@@ -209,7 +203,7 @@ class Invite {
   protected readonly form = inject(NonNullableFormBuilder).group({
     role: ['holder' as Role],
     stakeholder: [
-      this.context.data.stakeholder,
+      this.context.data.stakeholder ?? null,
       (control: AbstractControl<Stakeholder | null>) =>
         control.parent?.value.role === 'holder' && !control.value
           ? { required: true }
@@ -233,9 +227,8 @@ class Invite {
   )
 
   constructor() {
-    const { resend, reset } = this.context.data
-    if (resend) void this.send(() => this.api.reinvite(resend.id))
-    if (reset) void this.send(() => this.api.resetPassword(reset.id))
+    const { link } = this.context.data
+    if (link) void this.send(link.send)
     this.form.controls.stakeholder.valueChanges
       .pipe(takeUntilDestroyed())
       .subscribe(stakeholder => {

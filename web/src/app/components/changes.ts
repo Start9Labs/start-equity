@@ -7,6 +7,7 @@ import type { CapTableService } from '../services/cap-table.service'
 const ACTIONS: Record<string, string> = {
   'security.modified': 'Modified',
   'security.issued': 'Issued',
+  'security.exercised': 'Exercised',
   'security.accepted': 'Accepted',
   'security.retracted': 'Retracted',
   'security.transferred': 'Transferred',
@@ -35,6 +36,17 @@ const ACTIONS: Record<string, string> = {
   'user.activated': 'Set their password:',
   'user.password_changed': 'Changed their password:',
   'user.email_changed': 'Changed their sign-in email to',
+  'user.password_reset': 'Reset their password:',
+  'user.password_reset_issued': 'Made a password reset link for',
+  'user.password_reset_requested': 'Password reset requested for',
+  'user.sso_created': 'Joined through single sign-on:',
+  'user.sso_linked': 'Linked to single sign-on:',
+  'user.sso_unlinked': 'Turned off single sign-on for',
+  'exercise.requested': 'Requested to exercise',
+  'exercise.approved': 'Approved the exercise of',
+  'exercise.rejected': 'Rejected the exercise of',
+  'document.added': 'Added the document',
+  'document.removed': 'Removed the document',
 }
 
 export const actionLabel = (action: string) => ACTIONS[action] ?? action

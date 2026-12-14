@@ -19,6 +19,8 @@ For OpenID Connect, set `OIDC_*` from [`.env.sample`](.env.sample) in `.env` and
 
 Optional SCIM provisioning supports clients that list and send full Users and Groups resources with `externalId` equal to the OIDC subject for each user. A provider that requires filters, PATCH or a separate subject mapping needs an adapter; plain OIDC sign-in does not need SCIM.
 
+To move an account to another provider, turn off single sign-on from Users while the old grant is still available. The new provider can then link the account by verifying the same email. To recover a staff account after the old grants are gone, run `admin.js` with its exact sign-in (including `sso:…` for an account without verified email) and the local role to grant.
+
 ## Develop
 
 See [AGENTS.md](AGENTS.md).
