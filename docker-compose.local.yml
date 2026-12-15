@@ -2,21 +2,12 @@ name: start-equity
 
 services:
   start-equity:
+    extends:
+      file: docker-compose.yml
+      service: start-equity
+    image: start-equity:local
+    pull_policy: build
     build: .
-    container_name: start-equity
-    restart: unless-stopped
-    ports:
-      - '127.0.0.1:3000:3000'
-    environment:
-      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
-      SMTP_HOST: ${SMTP_HOST:-}
-      SMTP_PORT: ${SMTP_PORT:-}
-      SMTP_SECURITY: ${SMTP_SECURITY:-}
-      SMTP_USERNAME: ${SMTP_USERNAME:-}
-      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
-      SMTP_FROM: ${SMTP_FROM:-}
-    volumes:
-      - data:/data
 
 volumes:
   data:
