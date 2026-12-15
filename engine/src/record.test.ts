@@ -3,7 +3,12 @@ import { describe, test } from 'node:test'
 import { referenceOf } from './documents.ts'
 import { referenceCompany } from './fixture/reference-company.ts'
 import { acceptance } from './issue.ts'
-import { returnsToPoolByDefault, snapshot, validateLedger } from './ledger.ts'
+import {
+  returnsToPoolByDefault,
+  snapshot,
+  validateAppendedVesting,
+  validateLedger,
+} from './ledger.ts'
 import type { Transaction } from './ocf/index.ts'
 import { assertValidOcf } from './ocf/validate.testing.ts'
 import { EngineError, type Package } from './package.ts'
@@ -65,6 +70,84 @@ describe('transfers', () => {
         .vested.minus(100000)
         .toFixed(),
     )
+  })
+
+  const balancedTransfer = (
+    quantity: string,
+    remainder: string,
+    date = input.date,
+  ): Transaction[] => {
+    const [issued, transfer] = transferStock(
+      referenceCompany,
+      'sec-cs-2',
+      { ...input, date, quantity: '1' },
+      ids(),
+    )
+    assert(issued?.object_type === 'TX_STOCK_ISSUANCE')
+    assert(transfer?.object_type === 'TX_STOCK_TRANSFER')
+    return [
+      { ...issued, quantity },
+      {
+        ...issued,
+        id: 'tx-balance',
+        security_id: 'sec-balance',
+        custom_id: 'CS-9',
+        stakeholder_id: 'sh-ben',
+        quantity: remainder,
+      },
+      { ...transfer, quantity, balance_security_id: 'sec-balance' },
+    ]
+  }
+
+  test('R-APPEND-2, R-APPEND-3: a transfer with a balance moves vested shares only', () => {
+    const appended =
+      (...args: Parameters<typeof balancedTransfer>) =>
+      () => {
+        const added = balancedTransfer(...args)
+        validateAppendedVesting(
+          referenceCompany,
+          withTransactions(...added),
+          added,
+        )
+      }
+    appended('1000000', '3000000', '2027-01-16')()
+    refuses(
+      appended('2500000', '1500000'),
+      /Stock transactions exceed vested shares/,
+    )
+    refuses(
+      appended('1000000', '3000000'),
+      /still has unvested shares.*transfer without a balance certificate/,
+    )
+  })
+
+  test('R-APPEND-3: balance validation preserves pre-issuance vesting starts', () => {
+    const transfer = balancedTransfer('1000000', '3000000', '2027-01-16')
+    const previous = withTransactions(...transfer)
+    const stock = referenceCompany.transactions.find(
+      tx => tx.id === 'tx-sec-cs-2',
+    )
+    assert(stock?.object_type === 'TX_STOCK_ISSUANCE')
+    const added: Transaction[] = [
+      {
+        id: 'tx-future-vesting-start',
+        object_type: 'TX_VESTING_START',
+        security_id: 'sec-future',
+        date: '2027-01-15',
+        vesting_condition_id: 'start',
+      },
+      {
+        ...stock,
+        id: 'tx-future-issuance',
+        security_id: 'sec-future',
+        custom_id: 'CS-10',
+        date: '2027-02-01',
+        quantity: '1',
+      },
+    ]
+    const candidate = withTransactions(...transfer, ...added)
+    validateLedger(candidate, '2027-02-01')
+    validateAppendedVesting(previous, candidate, added)
   })
 
   test('a backdated transfer cannot spend vesting needed by a later transfer', () => {
