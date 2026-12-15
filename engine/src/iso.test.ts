@@ -273,6 +273,22 @@ describe('ISO treatment after termination', () => {
     assert.equal(until('INVOLUNTARY_DEATH'), undefined)
   })
 
+  test('an OCF termination sets the employment deadline without legacy metadata', () => {
+    const pkg = withTransactions(referenceCompany, [
+      {
+        id: 'termination',
+        object_type: 'CE_STAKEHOLDER_STATUS',
+        date: '2025-07-01',
+        stakeholder_id: 'sh-dev',
+        new_status: 'TERMINATION_INVOLUNTARY_DISABILITY',
+      },
+    ])
+    assert.equal(
+      isoLimit(pkg, 'sh-dev', asOf).grants[0]?.isoUntil,
+      '2026-07-01',
+    )
+  })
+
   test('a termination applies to existing grants, not new grants after rehire', () => {
     const pkg = bigGrant({ date: '2025-08-01' })
     const terminations: IsoTermination[] = [

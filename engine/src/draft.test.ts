@@ -140,3 +140,19 @@ test('a SAFE discount is written as a fraction', () => {
     '0.2',
   )
 })
+
+test('an option drafted early exercisable says so, and older drafts still open', () => {
+  const option = drafts.find(d => d.kind === 'equity_compensation')!
+  const issuance = draftIssuance(referenceCompany, 'early', {
+    ...option,
+    early_exercisable: true,
+  })
+  assert.equal(
+    'early_exercisable' in issuance && issuance.early_exercisable,
+    true,
+  )
+  const plain = draftIssuance(referenceCompany, 'plain', option)
+  assert.equal('early_exercisable' in plain, false)
+  const { early_exercisable: _, ...older } = option
+  assert.ok(isDraftValue(older))
+})

@@ -16,7 +16,7 @@ import {
   withTransactions,
   type Package,
 } from './package.ts'
-import { cancellation } from './record.ts'
+import { cancellation, transferStock } from './record.ts'
 import {
   expiredOptions,
   expireOptions,
@@ -80,7 +80,11 @@ describe('terminating a stakeholder', () => {
     ])
     assert.deepEqual(
       done.transactions.map(tx => tx.object_type),
-      ['TX_EQUITY_COMPENSATION_CANCELLATION', 'TX_STOCK_PLAN_RETURN_TO_POOL'],
+      [
+        'CE_STAKEHOLDER_STATUS',
+        'TX_EQUITY_COMPENSATION_CANCELLATION',
+        'TX_STOCK_PLAN_RETURN_TO_POOL',
+      ],
     )
     assert.equal(done.relationship?.after, 'EX_EMPLOYEE')
     const after = snapshot(done.package, '2025-07-01')
@@ -147,17 +151,67 @@ describe('terminating a stakeholder', () => {
         quantity: '50000',
       },
     ])
-    assert.deepEqual(done.transactions, [])
+    assert.deepEqual(done.transactions, [
+      {
+        id: 'new-1',
+        object_type: 'CE_STAKEHOLDER_STATUS',
+        date: '2024-06-01',
+        stakeholder_id: 'sh-cleo',
+        new_status: 'TERMINATION_VOLUNTARY_OTHER',
+      },
+    ])
+    assertValidOcf(done.package)
+    assert.equal(
+      snapshot(done.package, '2025-01-01')
+        .securities.get('sec-cs-3')!
+        .unvested.toFixed(),
+      '50000',
+    )
     refuses(
       () =>
         terminate(
-          referenceCompany,
-          'sh-ira',
-          { ...voluntary, relationship: '' },
+          done.package,
+          'sh-cleo',
+          { date: '2024-06-01', type: 'VOLUNTARY_OTHER', relationship: '' },
           today,
           ids(),
         ),
-      /changes nothing/,
+      /was terminated on 2024-06-01/,
+    )
+  })
+
+  test('a backdated termination cannot invalidate a transfer of restricted stock', () => {
+    const base = {
+      ...referenceCompany,
+      transactions: referenceCompany.transactions.filter(
+        tx => tx.date < '2024-12-01',
+      ),
+    }
+    const newId = ids()
+    const transfers = transferStock(
+      base,
+      'sec-cs-3',
+      {
+        date: '2024-11-01',
+        quantity: '75000',
+        stakeholderId: 'sh-ira',
+        price: '0.10',
+        consideration: '',
+        customId: 'CS-transfer-after-vesting',
+      },
+      newId,
+    )
+    const pkg = withTransactions(base, transfers)
+    refuses(
+      () =>
+        terminate(
+          pkg,
+          'sh-cleo',
+          { ...voluntary, date: '2024-06-01' },
+          today,
+          newId,
+        ),
+      /Stock transactions exceed vested shares on 2024-11-01/,
     )
   })
 

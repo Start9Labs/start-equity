@@ -6,6 +6,8 @@ import {
   Validators,
 } from '@angular/forms'
 import {
+  dec,
+  exerciseRequestTerms,
   isUnsignedDecimal,
   type ExerciseTerms,
   type SecurityView,
@@ -56,6 +58,13 @@ interface RequestExerciseData {
       @if (cost(); as cost) {
         <p>You will pay {{ cost }}, plus any tax the exercise brings.</p>
       }
+      @if (unvested()) {
+        <div tuiNotification appearance="warning">
+          You are exercising shares that have not vested. In the US, an 83(b)
+          election for them must be filed with the IRS within 30 days of the
+          exercise; ask a tax advisor whether to make one.
+        </div>
+      }
       @if (error(); as error) {
         <div tuiNotification appearance="negative">{{ error }}</div>
       }
@@ -93,17 +102,37 @@ class RequestExercise {
     injectContext<TuiDialogContext<void, RequestExerciseData>>()
   protected readonly security = this.context.data.security
   private readonly terms = this.context.data.terms
-  protected readonly intro = `${formatQuantity(this.security.vested)} are vested, at ${formatMoney(this.terms.price)} each. The company reviews your request and issues the shares once your payment arrives.`
+  protected readonly intro = `${formatQuantity(this.security.vested)} are vested, at ${formatMoney(this.terms.price)} each.${
+    this.security.earlyExercisable
+      ? ` The grant is early exercisable, so you can exercise up to ${formatQuantity(this.security.exercisable)}: shares exercised before they vest keep vesting on its schedule, and if you leave, the company can buy back those still unvested at your exercise price.`
+      : ''
+  } The company reviews your request and issues the shares once your payment arrives.`
   protected readonly saving = signal(false)
   protected readonly error = signal('')
   protected readonly form = inject(NonNullableFormBuilder).group({
-    quantity: [this.security.vested, Validators.required],
+    quantity: [
+      dec(this.security.vested).isZero()
+        ? this.security.exercisable
+        : this.security.vested,
+      Validators.required,
+    ],
     payment: ['', Validators.required],
   })
   private readonly quantity = toSignal(
     this.form.controls.quantity.valueChanges,
     { initialValue: this.form.controls.quantity.value },
   )
+  private readonly requestedTerms = computed(() => {
+    const quantity = this.quantity().trim()
+    return isUnsignedDecimal(quantity)
+      ? exerciseRequestTerms(
+          this.terms,
+          dec(quantity),
+          dec(this.security.vested),
+        )
+      : this.terms
+  })
+  protected readonly unvested = computed(() => !!this.requestedTerms().unvested)
   protected readonly cost = computed(() => {
     const quantity = this.quantity().trim()
     return isUnsignedDecimal(quantity)
@@ -122,7 +151,7 @@ class RequestExercise {
         this.security.id,
         quantity,
         payment,
-        this.terms,
+        this.requestedTerms(),
         this.context.data.basedOn,
       )
       this.context.$implicit.complete()

@@ -17,6 +17,7 @@ import type {
   Issuer,
   IssuerAuthorizedSharesAdjustment,
   Stakeholder,
+  StakeholderStatusChangeEvent,
   StockAcceptance,
   StockCancellation,
   StockClass,
@@ -33,6 +34,7 @@ import type {
   StockRepurchase,
   StockRetraction,
   StockTransfer,
+  TerminationWindow,
   Valuation,
   VestingAcceleration,
   ObjectVestingEventTransactionV1 as VestingEvent,
@@ -77,6 +79,8 @@ export type {
   SecurityExemption,
   Stakeholder,
   StakeholderRelationshipType,
+  StakeholderStatusChangeEvent,
+  StakeholderStatusType,
   StakeholderType,
   StockAcceptance,
   StockCancellation,
@@ -161,6 +165,7 @@ export type Transaction =
   | StockClassConversionRatioAdjustment
   | StockPlanPoolAdjustment
   | IssuerAuthorizedSharesAdjustment
+  | StakeholderStatusChangeEvent
 
 export type OcfObject =
   | Issuer
@@ -177,6 +182,16 @@ export type OcfObject =
 export const isSecurityTransaction = (
   tx: Transaction,
 ): tx is SecurityTransaction => 'security_id' in tx
+
+const TERMINATION_PREFIX = 'TERMINATION_'
+
+/** The reason for a termination status; absent for any other status. */
+export const terminationReason = (
+  status: StakeholderStatusChangeEvent['new_status'],
+): TerminationWindow['reason'] | undefined =>
+  status.startsWith(TERMINATION_PREFIX)
+    ? (status.slice(TERMINATION_PREFIX.length) as TerminationWindow['reason'])
+    : undefined
 
 /** Security IDs created by the transaction, excluding its subject. */
 export const relatedSecurityIds = (tx: SecurityTransaction): string[] => [

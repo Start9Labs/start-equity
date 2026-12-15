@@ -7,6 +7,7 @@ import {
   draftInputProblem,
   emptyDraft,
   isIsoDate,
+  isOptionType,
   isSar,
   suggestedCustomId,
   type DraftValue,
@@ -136,6 +137,16 @@ const label =
           </fieldset>
           <tui-error formControlName="expiration_date" />
           <ng-container *ngTemplateOutlet="vesting" />
+          @if (option()) {
+            <label tuiLabel>
+              <input
+                type="checkbox"
+                tuiCheckbox
+                formControlName="early_exercisable"
+              />
+              Early exercisable: exercised shares vest on the option’s schedule
+            </label>
+          }
         }
         @case ('convertible') {
           <fieldset>
@@ -399,6 +410,7 @@ export class DraftForm {
     issuance_type: [this.initial.issuance_type],
     compensation_type: [this.initial.compensation_type],
     window_days: [this.initial.window_days],
+    early_exercisable: [this.initial.early_exercisable ?? false],
     purchase_price: [this.initial.purchase_price],
     cap: [this.initial.cap],
     discount: [this.initial.discount],
@@ -428,6 +440,9 @@ export class DraftForm {
       ? suggestedCustomId(pkg, this.kind, this.fields().stock_class_id)
       : ''
   })
+  protected readonly option = computed(() =>
+    isOptionType(this.fields().compensation_type),
+  )
   protected readonly awardPriceLabel = computed(() =>
     isSar(this.fields().compensation_type) ? 'Base price' : 'Exercise price',
   )

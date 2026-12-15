@@ -7,6 +7,7 @@ import type {
   Ratio,
   SecurityIssuance,
   SecurityTransaction,
+  StakeholderStatusChangeEvent,
   StockClass,
   StockClassAuthorizedSharesAdjustment,
   StockPlan,
@@ -17,13 +18,16 @@ import type {
   VestingTransaction,
 } from './ocf/index.ts'
 import {
+  effectiveVestingTermsId,
   isEquityCompensationExercise,
   isIssuance,
+  isOption,
   isSecurityTransaction,
   isVestingTransaction,
   relatedSecurityIds,
+  terminationReason,
 } from './ocf/index.ts'
-import { EngineError, type Package } from './package.ts'
+import { EngineError, issuanceOf, type Package } from './package.ts'
 import {
   issuanceVesting,
   vestedAsOf,
@@ -76,6 +80,8 @@ export interface Security {
   schedule: Tranche[]
   /** Last date on which the security can vest. */
   vestingStopped?: IsoDate
+  /** Early-exercised stock: the grant whose schedule vests it. */
+  vestsWith?: string
   vested: Decimal
   unvested: Decimal
   transactions: SecurityTransaction[]
@@ -196,6 +202,17 @@ const approvedBy = (
 /** The plan's stock classes, including the deprecated single-class form. */
 export const planStockClassIds = (plan: StockPlan): readonly string[] =>
   plan.stock_class_ids ?? (plan.stock_class_id ? [plan.stock_class_id] : [])
+
+/** The option's explicit class, or the sole class named by its plan. */
+export function optionStockClass(
+  stockPlans: readonly StockPlan[],
+  { stockClassId, stockPlanId }: Pick<Security, 'stockClassId' | 'stockPlanId'>,
+): string | undefined {
+  if (stockClassId) return stockClassId
+  const plan = stockPlans.find(p => p.id === stockPlanId)
+  const classes = plan ? planStockClassIds(plan) : []
+  return classes.length === 1 ? classes[0] : undefined
+}
 
 /** Whether a split on this date applies to the plan's reserve. */
 export const planIncludesClassOn = (
@@ -437,6 +454,7 @@ function* replayDays(
   }
   const securities = new Map<string, Security>()
   const poolMovements = new Map<string, PoolMovement>()
+  const stockSource = new Map<string, string>()
   const capacities = new Map<string, EffectiveCapacity>()
   const splitFractions = new Map<string, FractionalBalances>()
 
@@ -508,6 +526,16 @@ function* replayDays(
 
   const security = (tx: { id: string; security_id: string }): Security =>
     securityById(tx.security_id, tx.id)
+
+  const recordOutput = (id: string, txId: string) => {
+    const result = securityById(id, txId)
+    if (result.vestsWith) {
+      throw new EngineError(`${txId}: ${id} already resulted from an exercise`)
+    }
+    if (result.kind === 'stock' && !stockSource.has(id)) {
+      stockSource.set(id, txId)
+    }
+  }
 
   const stockClass = (id: string, txId: string): ClassState => {
     const found = stockClasses.get(id)
@@ -637,6 +665,50 @@ function* replayDays(
     sec.vestingStopped ??= date
   }
 
+  const applyStatus = (tx: StakeholderStatusChangeEvent) => {
+    if (!stakeholders.has(tx.stakeholder_id)) {
+      throw new EngineError(`${tx.id}: no stakeholder ${tx.stakeholder_id}`)
+    }
+    if (tx.new_status === 'LEAVE_OF_ABSENCE') {
+      throw new EngineError(`${tx.id}: a leave of absence is not supported`)
+    }
+    if (!terminationReason(tx.new_status)) return
+    for (const sec of securities.values()) {
+      if (sec.stakeholderId === tx.stakeholder_id) stopVesting(sec, tx.date)
+    }
+  }
+
+  const linkExerciseStock = (
+    tx: { id: string; date: IsoDate },
+    grant: Security,
+    results: Security[],
+    quantity: Decimal,
+  ) => {
+    if (!sum(results.map(stock => stock.quantity)).eq(quantity)) {
+      throw new EngineError(
+        `${tx.id}: exercise stock must match the option quantity`,
+      )
+    }
+    const stockClassId = optionStockClass(pkg.stockPlans, grant)
+    for (const stock of results) {
+      if (
+        stock.date !== tx.date ||
+        stock.stakeholderId !== grant.stakeholderId ||
+        stock.stockClassId !== stockClassId
+      ) {
+        throw new EngineError(
+          `${tx.id}: exercise stock must match the option holder, class and exercise date`,
+        )
+      }
+      if (stockSource.get(stock.id) !== tx.id) {
+        throw new EngineError(
+          `${tx.id}: ${stock.id} already resulted from another transaction`,
+        )
+      }
+      stock.vestsWith = grant.id
+    }
+  }
+
   const issue = (tx: SecurityIssuance) => {
     if (securities.has(tx.security_id)) {
       throw new EngineError(
@@ -705,7 +777,7 @@ function* replayDays(
       }
     }
     if ('balance_security_id' in tx && tx.balance_security_id) {
-      securityById(tx.balance_security_id, tx.id)
+      recordOutput(tx.balance_security_id, tx.id)
     }
     if ('resulting_security_ids' in tx) {
       const ids = new Set<string>()
@@ -716,7 +788,7 @@ function* replayDays(
         if ('balance_security_id' in tx && tx.balance_security_id === id) {
           throw new EngineError(`${tx.id}: ${id} is both resulting and balance`)
         }
-        securityById(id, tx.id)
+        recordOutput(id, tx.id)
         ids.add(id)
       }
     }
@@ -725,6 +797,8 @@ function* replayDays(
       case 'TX_VESTING_EVENT':
       case 'TX_VESTING_ACCELERATION':
         return
+      case 'CE_STAKEHOLDER_STATUS':
+        return applyStatus(tx)
       case 'TX_STOCK_ACCEPTANCE':
       case 'TX_EQUITY_COMPENSATION_ACCEPTANCE':
       case 'TX_PLAN_SECURITY_ACCEPTANCE':
@@ -813,16 +887,22 @@ function* replayDays(
       case 'TX_EQUITY_COMPENSATION_RELEASE':
       case 'TX_PLAN_SECURITY_RELEASE': {
         const sec = security(tx)
-        for (const resulting of resultingOfKind(tx, 'stock')) {
-          inheritPlan(sec, resulting, tx.id)
+        const results = resultingOfKind(tx, 'stock')
+        const quantity = dec(tx.quantity)
+        if (
+          isEquityCompensationExercise(tx) &&
+          isEarlyExercisable(sec.issuance)
+        ) {
+          linkExerciseStock(tx, sec, results, quantity)
         }
+        for (const resulting of results) inheritPlan(sec, resulting, tx.id)
         const release =
           tx.object_type === 'TX_EQUITY_COMPENSATION_RELEASE' ||
           tx.object_type === 'TX_PLAN_SECURITY_RELEASE'
         return consume(
           sec,
           tx,
-          dec(tx.quantity),
+          quantity,
           release ? 'released' : 'exercised',
           'exercised',
           undefined,
@@ -1033,8 +1113,11 @@ function* replayDays(
   }
   // Vesting starts can predate their issuances.
   for (const tx of transactions) {
-    if (isVestingTransaction(tx))
-      securities.get(tx.security_id)?.transactions.push(tx)
+    if (!isVestingTransaction(tx)) continue
+    const sec = securities.get(tx.security_id)
+    if (!sec) continue
+    requireOwnVesting(sec, securities)
+    sec.transactions.push(tx)
   }
   return { ...balances, issuerAuthorized, terms, poolMovements, orderById }
 }
@@ -1217,6 +1300,17 @@ function scheduleFor(
   orderById: ReadonlyMap<string, number>,
 ) {
   const { issuance } = sec
+  if (sec.vestsWith) {
+    if (
+      effectiveVestingTermsId(issuance) ||
+      ('vestings' in issuance && issuance.vestings)
+    ) {
+      throw new EngineError(
+        `${sec.customId} cannot have a separate vesting schedule`,
+      )
+    }
+    return []
+  }
   const inputs = issuanceVesting(issuance, terms)
   const scaled = (amount: Numeric, tx: { date: IsoDate; id: string }) =>
     numeric(
@@ -1270,10 +1364,204 @@ const vestedThrough = (sec: Security, schedule: Tranche[], asOf: IsoDate) =>
 const vestedSpent = (sec: Security) =>
   sec.transferred.plus(sec.exercised).plus(sec.converted)
 
+const isEarlyExercisable = (issuance: SecurityIssuance | undefined) =>
+  isOption(issuance) && !!issuance.early_exercisable
+
+/**
+ * OCF's early exercise: the grant's schedule decides when the company's right to
+ * repurchase the exercised stock lapses. Shares exercised ahead of it are unvested,
+ * the latest exercised first. A transfer or removal on one certificate cannot
+ * change which shares are restricted on another certificate.
+ */
+function earlyExercisedVesting(
+  securities: ReadonlyMap<string, Security>,
+  asOf: IsoDate,
+) {
+  const missing = new Map<string, Decimal>()
+  /** Each stock's share of the grant's unvested exercises, before its own removals. */
+  const restricted = new Map<string, Decimal>()
+  for (const grant of securities.values()) {
+    if (!isEarlyExercisable(grant.issuance)) continue
+    const stocks = exercisedStock(grant, securities)
+    let unallocated = Decimal.max(
+      ZERO,
+      vestedSpent(grant).minus(vestedThrough(grant, grant.schedule, asOf)),
+    )
+    for (const stock of stocks.reverse()) {
+      const allocated = Decimal.min(stock.quantity, unallocated)
+      unallocated = unallocated.minus(allocated)
+      restricted.set(stock.id, allocated)
+      const remaining = Decimal.max(
+        ZERO,
+        allocated.minus(stock.cancelled).minus(stock.repurchased),
+      )
+      stock.unvested = Decimal.min(remaining, stock.outstanding)
+      stock.vested = stock.outstanding.minus(stock.unvested)
+      if (remaining.gt(stock.outstanding)) {
+        missing.set(stock.id, remaining.minus(stock.outstanding))
+      }
+    }
+    if (unallocated.gt(0)) missing.set(grant.id, unallocated)
+  }
+  return { missing, restricted }
+}
+
+/** The stock an option's exercises produced, in exercise order. */
+const exercisedStock = (
+  grant: Security,
+  securities: ReadonlyMap<string, Security>,
+) =>
+  grant.transactions
+    .filter(isEquityCompensationExercise)
+    .flatMap(tx => tx.resulting_security_ids)
+    .map(id => securities.get(id))
+    .filter(stock => stock?.kind === 'stock') as Security[]
+
+/** Throws when vesting belongs to the originating grant. */
+export function requireOwnVesting(
+  sec: Security,
+  securities: ReadonlyMap<string, Security>,
+): void {
+  if (!sec.vestsWith) return
+  const grant = securities.get(sec.vestsWith)!
+  throw new EngineError(
+    `${sec.customId} vests with ${grant.customId}: accelerate that grant`,
+  )
+}
+
+/** Shares that can vest early through this security on the snapshot date. */
+export function accelerable(
+  sec: Security,
+  { asOf, securities }: Pick<Snapshot, 'asOf' | 'securities'>,
+): Decimal {
+  if (sec.vestsWith || (sec.vestingStopped && sec.vestingStopped < asOf))
+    return ZERO
+  if (!isEarlyExercisable(sec.issuance)) return sec.unvested
+  return exercisedStock(sec, securities).reduce(
+    (total, stock) => total.plus(stock.unvested),
+    sec.unvested,
+  )
+}
+
+function earlyExerciseState(pkg: Package, date: IsoDate) {
+  const { securities, terms, orderById } = replay(pkg, date)
+  for (const grant of securities.values()) {
+    if (isEarlyExercisable(grant.issuance)) {
+      grant.schedule = scheduleFor(grant, terms, orderById)
+    }
+  }
+  return { securities, ...earlyExercisedVesting(securities, date) }
+}
+
+type EarlyExerciseState = ReturnType<typeof earlyExerciseState>
+type ShareLimit = { shares: Decimal; total: Decimal }
+
+function shareLimit(
+  state: EarlyExerciseState,
+  shares: ReadonlyMap<string, Decimal>,
+  id: string,
+): ShareLimit | undefined {
+  const security = state.securities.get(id)
+  return (
+    security && { shares: shares.get(id) ?? ZERO, total: security.quantity }
+  )
+}
+
+const exceeds = (shares: Decimal, total: Decimal, limit: ShareLimit) =>
+  shares.mul(limit.total).gt(limit.shares.mul(total))
+
+/** A split changes the units of a restriction, not the amount consent covers. */
+function* increasedRestrictions(
+  before: EarlyExerciseState,
+  after: EarlyExerciseState,
+) {
+  for (const [id, shares] of after.restricted) {
+    const stock = after.securities.get(id)!
+    const prior = shareLimit(before, before.restricted, id)
+    if (prior && exceeds(shares, stock.quantity, prior)) {
+      yield { stock, shares, prior }
+    }
+  }
+}
+
+const restrictionMessage = (
+  stock: Security,
+  shares: Decimal,
+  limit: ShareLimit,
+  date: IsoDate,
+) =>
+  `${stock.customId} would have ${shares.toFixed()} unvested shares on ${date}, more than the ${limit.shares.mul(stock.quantity).div(limit.total).toFixed()} its holder agreed to`
+
+/** The original restriction reconstructed from the ledger as recorded, when available. */
+function recordedRestriction(
+  pkg: Package,
+  stock: Security,
+): ShareLimit | undefined {
+  const last = pkg.transactions.findLastIndex(
+    tx =>
+      (isIssuance(tx) && tx.security_id === stock.id) ||
+      (isEquityCompensationExercise(tx) &&
+        tx.resulting_security_ids.includes(stock.id)),
+  )
+  try {
+    const then = earlyExerciseState(
+      { ...pkg, transactions: pkg.transactions.slice(0, last + 1) },
+      stock.date,
+    )
+    return shareLimit(then, then.restricted, stock.id)
+  } catch (error) {
+    // Imported transactions need not be in recording order.
+    if (!(error instanceof EngineError)) throw error
+  }
+}
+
+/** A grant's modification cannot leave its early-exercised stock more restricted on any date. */
+export function validateGrantRestrictions(
+  previous: Package,
+  candidate: Package,
+  grantId: string,
+): void {
+  const exercises = previous.transactions.filter(
+    tx => isEquityCompensationExercise(tx) && tx.security_id === grantId,
+  )
+  if (
+    !exercises.length ||
+    (!isEarlyExercisable(issuanceOf(previous, grantId)) &&
+      !isEarlyExercisable(issuanceOf(candidate, grantId)))
+  )
+    return
+  const from = exercises.map(tx => tx.date).sort()[0]!
+  const last = [...previous.transactions, ...candidate.transactions]
+    .map(tx => tx.date)
+    .sort()
+    .at(-1)!
+  const tranches = (pkg: Package) =>
+    earlyExerciseState(pkg, last)
+      .securities.get(grantId)
+      ?.schedule.map(t => t.date) ?? []
+  const dates = new Set([
+    ...candidate.transactions.map(tx => tx.date),
+    ...tranches(previous),
+    ...tranches(candidate),
+  ])
+  for (const date of [...dates].sort()) {
+    if (date < from) continue
+    const before = earlyExerciseState(previous, date)
+    const after = earlyExerciseState(candidate, date)
+    for (const { stock, shares, prior } of increasedRestrictions(
+      before,
+      after,
+    )) {
+      throw new EngineError(restrictionMessage(stock, shares, prior, date))
+    }
+  }
+}
+
 function vestedShortfall(pkg: Package, securityId: string, date: IsoDate) {
   const { securities, terms, orderById } = replay(pkg, date)
   const sec = securities.get(securityId)
   if (sec?.kind !== 'stock' && sec?.kind !== 'equity_compensation') return ZERO
+  if (sec.vestsWith) return ZERO
   const spent = vestedSpent(sec)
   if (spent.isZero()) return ZERO
   const vested = vestedThrough(sec, scheduleFor(sec, terms, orderById), date)
@@ -1291,6 +1579,80 @@ const isVestingCheckpoint = (tx: Transaction): tx is SecurityTransaction =>
     tx.object_type === 'TX_VESTING_START' ||
     tx.object_type === 'TX_VESTING_EVENT')
 
+const missingRestriction = (securityId: string, date: IsoDate) =>
+  new EngineError(
+    `Unvested shares must stay with the stock until they vest or are repurchased (${securityId}, ${date})`,
+  )
+
+/** Issued stock cannot gain restrictions beyond its holder's consent (DGCL § 202(b)). */
+function validateEarlyExerciseAppends(
+  previous: Package,
+  candidate: Package,
+  added: readonly Transaction[],
+): void {
+  const from = added.map(tx => tx.date).sort()[0]
+  if (
+    !from ||
+    !candidate.transactions.some(tx => isIssuance(tx) && isEarlyExercisable(tx))
+  )
+    return
+  const dates = new Set(candidate.transactions.map(tx => tx.date))
+  const agreements = new Map<string, ShareLimit | undefined>()
+  for (const date of [...dates].sort()) {
+    if (date < from) continue
+    const after = earlyExerciseState(candidate, date)
+    if (
+      !after.missing.size &&
+      ![...after.restricted.values()].some(shares => shares.gt(0))
+    )
+      continue
+    const before = earlyExerciseState(previous, date)
+    for (const { stock, shares, prior } of increasedRestrictions(
+      before,
+      after,
+    )) {
+      if (!agreements.has(stock.id)) {
+        agreements.set(stock.id, recordedRestriction(previous, stock))
+      }
+      const cap = agreements.get(stock.id)
+      if (cap && !exceeds(shares, stock.quantity, cap)) continue
+      const limit = cap && exceeds(cap.shares, cap.total, prior) ? cap : prior
+      const grant = after.securities.get(stock.vestsWith!)!.customId
+      throw new EngineError(
+        `${restrictionMessage(stock, shares, limit, date)}. To keep those terms, accelerate ${grant} first`,
+      )
+    }
+    for (const [securityId, shares] of after.missing) {
+      const prior = shareLimit(before, before.missing, securityId)
+      if (
+        !prior ||
+        exceeds(shares, after.securities.get(securityId)!.quantity, prior)
+      ) {
+        throw missingRestriction(securityId, date)
+      }
+    }
+  }
+}
+
+function vestingAffectedBy(pkg: Package, tx: Transaction): string[] {
+  if (
+    tx.object_type === 'CE_STAKEHOLDER_STATUS' &&
+    terminationReason(tx.new_status)
+  ) {
+    return pkg.transactions.flatMap(entry =>
+      isIssuance(entry) &&
+      entry.stakeholder_id === tx.stakeholder_id &&
+      entry.date <= tx.date
+        ? [entry.security_id]
+        : [],
+    )
+  }
+  return isVestingCheckpoint(tx) &&
+    !(tx.object_type === 'TX_STOCK_TRANSFER' && tx.balance_security_id)
+    ? [tx.security_id]
+    : []
+}
+
 /** Appends cannot increase a vested-share shortfall for transfers, conversions, or exercises. */
 export function validateAppendedVesting(
   previous: Package,
@@ -1299,18 +1661,15 @@ export function validateAppendedVesting(
 ): void {
   const fromBySecurity = new Map<string, IsoDate>()
   for (const tx of added) {
-    if (
-      isVestingCheckpoint(tx) &&
-      !(tx.object_type === 'TX_STOCK_TRANSFER' && tx.balance_security_id)
-    ) {
-      const from = fromBySecurity.get(tx.security_id)
+    for (const securityId of vestingAffectedBy(candidate, tx)) {
       fromBySecurity.set(
-        tx.security_id,
-        from ? earliest(from, tx.date) : tx.date,
+        securityId,
+        earliest(fromBySecurity.get(securityId) ?? tx.date, tx.date),
       )
     }
   }
   for (const [securityId, from] of fromBySecurity) {
+    if (isEarlyExercisable(issuanceOf(candidate, securityId))) continue
     const events = candidate.transactions.filter(
       tx => isVestingCheckpoint(tx) && tx.security_id === securityId,
     )
@@ -1329,6 +1688,7 @@ export function validateAppendedVesting(
       }
     }
   }
+  validateEarlyExerciseAppends(previous, candidate, added)
 }
 
 type PlanUsage = Pick<PlanState, 'awards' | 'issued' | 'retired'>
@@ -1563,6 +1923,9 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
     )
     sec.unvested = sec.outstanding.minus(sec.vested)
   }
+  const { missing } = earlyExercisedVesting(securities, asOf)
+  const lost = missing.keys().next().value
+  if (lost !== undefined) throw missingRestriction(lost, asOf)
 
   const holdings = new Map<string, Holding>(
     pkg.stakeholders.map(s => [

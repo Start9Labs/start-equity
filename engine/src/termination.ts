@@ -3,6 +3,7 @@ import { pastExpiration } from './exercise.ts'
 import {
   returnsToPoolByDefault,
   snapshot,
+  validateAppendedVesting,
   validateLedger,
   validateShareChange,
   type Security,
@@ -12,6 +13,7 @@ import { saveObject } from './objects.ts'
 import {
   isEquityCompensationExercise,
   isOption,
+  terminationReason,
   type IsoDate,
   type StakeholderRelationshipType,
   type TerminationWindow,
@@ -152,7 +154,7 @@ function applyExerciseWindow(
 /**
  * The effects of a termination in one package. The current relationship changes immediately;
  * future terminations are not schedulable. An automatic window cannot newly contradict a
- * recorded exercise. Unvested awards are cancelled; unvested stock remains for repurchase.
+ * recorded exercise. Every vesting stops; unvested awards are cancelled and unvested stock remains for repurchase.
  */
 export function terminate(
   pkg: Package,
@@ -167,8 +169,29 @@ export function terminate(
   }
   const stakeholder = pkg.stakeholders.find(s => s.id === stakeholderId)
   if (!stakeholder) throw new EngineError(`No stakeholder ${stakeholderId}`)
+  if (
+    pkg.transactions.some(
+      tx =>
+        tx.object_type === 'CE_STAKEHOLDER_STATUS' &&
+        tx.stakeholder_id === stakeholderId &&
+        tx.date === date &&
+        terminationReason(tx.new_status),
+    )
+  ) {
+    throw new EngineError(
+      `${stakeholder.name.legal_name} was terminated on ${date}`,
+    )
+  }
   const effects: TerminationEffect[] = []
-  const transactions: Transaction[] = []
+  const transactions: Transaction[] = [
+    {
+      id: newId(),
+      object_type: 'CE_STAKEHOLDER_STATUS',
+      date,
+      stakeholder_id: stakeholderId,
+      new_status: `TERMINATION_${input.type}`,
+    },
+  ]
   let next = pkg
   const label = TERMINATION_TYPES[input.type]
   for (const sec of snapshot(pkg, date).securities.values()) {
@@ -216,15 +239,9 @@ export function terminate(
     next = saved.package
     relationship = saved.changes[0]
   }
-  if (next === pkg && !transactions.length) {
-    throw new EngineError('The termination changes nothing on this date')
-  }
-  return {
-    package: withTransactions(next, transactions),
-    transactions,
-    effects,
-    relationship,
-  }
+  const candidate = withTransactions(next, transactions)
+  validateAppendedVesting(pkg, candidate, transactions)
+  return { package: candidate, transactions, effects, relationship }
 }
 
 interface ExpiredOption {

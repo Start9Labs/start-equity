@@ -13,6 +13,8 @@ import {
 import { customIdTaken, isAcceptance, isRetraction } from './issue.ts'
 import {
   issuanceKind,
+  snapshot,
+  validateGrantRestrictions,
   validateLedger,
   validateSecurityVesting,
   validateShareChange,
@@ -20,7 +22,10 @@ import {
 } from './ledger.ts'
 import {
   exercisePriceKey,
+  isEquityCompensationExercise,
   isIssuance,
+  isOption,
+  isOptionType,
   type IsoDate,
   type SecurityIssuance,
 } from './ocf/index.ts'
@@ -51,6 +56,7 @@ export type FieldType =
   | 'vestingTerms'
   | 'issuanceType'
   | 'compensationType'
+  | 'yesNo'
 
 /** One editable field of an issued security. Values are text; empty means none. */
 export interface IssuanceField {
@@ -253,6 +259,19 @@ const LENSES: Lens[] = [
       tx['expiration_date'] = value || null
     },
   },
+  {
+    key: 'early_exercisable',
+    label: 'Early exercisable',
+    type: 'yesNo',
+    kinds: ['equity_compensation'],
+    optional: false,
+    supports: tx => isOptionType(tx['compensation_type']),
+    get: tx => (tx['early_exercisable'] ? 'yes' : 'no'),
+    set: (tx, value) => {
+      if (value === 'yes') tx['early_exercisable'] = true
+      else delete tx['early_exercisable']
+    },
+  },
   field('warrant_expiration_date', 'Expires', 'date', ['warrant'], true),
   field('board_approval_date', 'Board approval', 'date', ALL, true),
   field('consideration_text', 'Consideration', 'text', ALL, true),
@@ -318,6 +337,21 @@ export function modifyIssuance(
   if (!changed.length) throw new EngineError('Nothing changed')
   const modified = after as unknown as SecurityIssuance
   if (
+    isOption(before) &&
+    before.early_exercisable &&
+    !(isOption(modified) && modified.early_exercisable) &&
+    pkg.transactions.some(tx => {
+      if (!isEquityCompensationExercise(tx) || tx.security_id !== securityId)
+        return false
+      const { securities } = snapshot(pkg, tx.date)
+      return tx.resulting_security_ids.some(id =>
+        securities.get(id)?.unvested.gt(0),
+      )
+    })
+  ) {
+    throw new EngineError('This grant determines vesting for an early exercise')
+  }
+  if (
     modified.custom_id !== before.custom_id &&
     customIdTaken(pkg, modified.custom_id)
   ) {
@@ -340,6 +374,7 @@ export function modifyIssuance(
       i === index ? modified : tx,
     ),
   }
+  validateGrantRestrictions(pkg, next, securityId)
   const retraction = pkg.transactions.find(
     tx =>
       isRetraction(tx) && 'security_id' in tx && tx.security_id === securityId,

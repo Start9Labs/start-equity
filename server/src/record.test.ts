@@ -4,6 +4,7 @@ import { after, before, describe, test } from 'node:test'
 import {
   cancellation,
   classSplit,
+  exercise,
   snapshot,
   transferStock,
   type Package,
@@ -156,6 +157,54 @@ describe('recording against a security', () => {
     assert.deepEqual(
       changes.map((e: { action: string }) => e.action),
       ['security.reversed'],
+    )
+  })
+
+  test('an early exercise appended directly leaves its unvested shares on the stock', async () => {
+    const admin = await signIn('admin')
+    const pkg: Package = {
+      ...referenceCompany,
+      transactions: referenceCompany.transactions.map(tx =>
+        tx.object_type === 'TX_EQUITY_COMPENSATION_ISSUANCE' &&
+        tx.security_id === 'sec-opt-1'
+          ? { ...tx, early_exercisable: true }
+          : tx,
+      ),
+    }
+    assert.equal(
+      (await call('PUT', '/package', { package: pkg, note: 'Imported' }, admin))
+        .status,
+      200,
+    )
+    const { seq: basedOn } = await latest(admin)
+    let n = 0
+    const { transactions } = exercise(
+      pkg,
+      'sec-opt-1',
+      {
+        date: '2025-07-01',
+        quantity: '70000',
+        customId: 'CS-EARLY',
+        consideration: '',
+      },
+      () => `early-${++n}`,
+    )
+    const append = (entries: unknown[]) =>
+      call(
+        'POST',
+        '/transactions',
+        { basedOn, transactions: entries, note: 'Exercised' },
+        admin,
+      )
+    assert.equal((await append(transactions)).status, 200)
+    const stock = transactions.find(
+      tx => tx.object_type === 'TX_STOCK_ISSUANCE',
+    )
+    const id = stock && 'security_id' in stock ? stock.security_id : ''
+    const saved = (await latest(admin)).package
+    assert.equal(
+      snapshot(saved, '2025-09-15').securities.get(id)!.unvested.toFixed(),
+      '5000',
     )
   })
 
@@ -508,6 +557,6 @@ describe('recording against a security', () => {
     assert.equal(reversed.status, 200)
     const restored = await (await report('2025-07-01')).json()
     assert.equal(restored.grants[0].isoUntil, '2025-10-01')
-    assert.equal(restored.grants[0].iso, '65000')
+    assert.equal(restored.grants[0].iso, '72500')
   })
 })

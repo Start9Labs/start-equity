@@ -84,6 +84,34 @@ describe('modifying an issued security', () => {
     assert.equal(s.securities.get('sec-opt-1')?.outstanding.toFixed(), '100000')
   })
 
+  test('an option can be made early exercisable, and back', () => {
+    const value = (id: string) =>
+      issuanceFields(issuance(id)).find(f => f.key === 'early_exercisable')
+        ?.value
+    assert.equal(value('sec-opt-1'), 'no')
+    assert.equal(value('sec-cs-1'), undefined)
+    const { package: pkg, changes } = modifyIssuance(
+      referenceCompany,
+      'sec-opt-1',
+      { early_exercisable: 'yes' },
+    )
+    assertValidOcf(pkg)
+    assert.deepEqual(changes, [
+      {
+        key: 'early_exercisable',
+        label: 'Early exercisable',
+        before: 'no',
+        after: 'yes',
+      },
+    ])
+    assert.throws(
+      () => modifyIssuance(pkg, 'sec-opt-1', { early_exercisable: 'invalid' }),
+      /Early exercisable must be yes or no/,
+    )
+    const back = modifyIssuance(pkg, 'sec-opt-1', { early_exercisable: 'no' })
+    assert.equal('early_exercisable' in back.after, false)
+  })
+
   test('keeps SAFE terms it doesn’t model', () => {
     const { after } = modifyIssuance(referenceCompany, 'sec-safe-1', {
       cap: '6000000',

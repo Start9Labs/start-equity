@@ -3,6 +3,7 @@ import { documentName, documentsForHolder } from './documents.ts'
 import { exercisableAt } from './exercise.ts'
 import { awaitingAcceptanceIds } from './issue.ts'
 import {
+  accelerable,
   snapshot,
   type Holding,
   type Security,
@@ -11,6 +12,7 @@ import {
 import {
   exercisePriceKey,
   isIsoOption,
+  isOption,
   relatedSecurityIds,
   type IsoDate,
   type Monetary,
@@ -59,7 +61,7 @@ function securityView(
   security: Security,
   visible: ReadonlyMap<string, Security>,
   stockPlans: readonly StockPlan[],
-  state: Pick<Snapshot, 'asOf' | 'stockClasses'>,
+  state: Pick<Snapshot, 'asOf' | 'stockClasses' | 'securities'>,
   awaitingAcceptance: boolean,
 ) {
   const {
@@ -81,6 +83,7 @@ function securityView(
           ? issuance.exercise_price
           : undefined
   const available = exercisableAt(stockPlans, state, security)
+  const grant = security.vestsWith ? visible.get(security.vestsWith) : undefined
   return {
     id,
     kind,
@@ -97,6 +100,9 @@ function securityView(
     stockPlanId: security.stockPlanId,
     price: price && money(price),
     exerciseTerms: 'terms' in available ? available.terms : undefined,
+    /** What can be exercised now, including scheduled vesting for an early exercisable option. */
+    exercisable: 'quantity' in available ? available.quantity.toFixed() : '0',
+    earlyExercisable: !!(isOption(issuance) && issuance.early_exercisable),
     quantity: security.quantity.toFixed(),
     outstanding: security.outstanding.toFixed(),
     transferred: security.transferred.toFixed(),
@@ -105,6 +111,8 @@ function securityView(
     exercised: security.exercised.toFixed(),
     vested: security.vested.toFixed(),
     unvested: security.unvested.toFixed(),
+    accelerable: accelerable(security, state).toFixed(),
+    vestsWith: grant && { id: grant.id, customId: grant.customId },
     schedule: security.schedule.map(({ date, quantity }) => ({
       date,
       quantity: quantity.toFixed(),
