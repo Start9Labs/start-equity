@@ -2,6 +2,7 @@ import { earliest } from './dates.ts'
 import { dec, Decimal, numeric, scaleByRatio, sum, ZERO } from './decimal.ts'
 import type {
   IsoDate,
+  IssuerAuthorizedSharesAdjustment,
   Numeric,
   Ratio,
   SecurityIssuance,
@@ -317,11 +318,46 @@ export function ledgerEnd(pkg: Package, asOf: IsoDate): IsoDate {
   )
 }
 
+function requireSupportedOcf(pkg: Package): void {
+  const refuseFields = (
+    object: { id: string },
+    feature: string,
+    fields: readonly string[],
+  ) => {
+    const field = fields.find(key => key in object)
+    if (field) {
+      throw new EngineError(
+        `${object.id}: ${feature} (${field}) is not supported`,
+      )
+    }
+  }
+
+  // Stakeholder edits maintain only the singular relationship.
+  const stakeholderFields = ['current_relationships', 'current_status']
+  for (const stakeholder of pkg.stakeholders) {
+    refuseFields(stakeholder, 'OCF 1.2.1 stakeholder state', stakeholderFields)
+  }
+
+  const vestingV2 = "OCF's experimental v2 vesting"
+  for (const terms of pkg.vestingTerms) {
+    refuseFields(terms, vestingV2, ['statements'])
+  }
+  const vestingFields = [
+    'event_id',
+    'vesting_template_id',
+    'vesting_start_date',
+  ]
+  for (const tx of pkg.transactions) {
+    refuseFields(tx, vestingV2, vestingFields)
+  }
+}
+
 function* replayDays(
   pkg: Package,
   asOf: IsoDate,
   checkpoints: readonly IsoDate[] = [],
 ) {
+  requireSupportedOcf(pkg)
   const uniqueMap = <T extends { id: string }>(
     values: T[],
     label: string,
@@ -901,8 +937,10 @@ function* replayDays(
         )
         return
       case 'TX_ISSUER_AUTHORIZED_SHARES_ADJUSTMENT':
-        if (tx.issuer_id && tx.issuer_id !== pkg.issuer.id) {
-          throw new EngineError(`${tx.id}: no issuer ${tx.issuer_id}`)
+        if (tx.issuer_id !== pkg.issuer.id) {
+          throw new EngineError(
+            `${tx.id}: no issuer ${tx.issuer_id || '(empty ID)'}`,
+          )
         }
         issuerAuthorized = nonNegative(
           dec(tx.new_shares_authorized),
@@ -1301,10 +1339,12 @@ const usedShares = ({ awards, issued, retired }: PlanUsage) =>
 function shareUsage(securities: Iterable<Security>) {
   const outstanding = new Map<string, Decimal>()
   const pools = new Map<string, PlanUsage>()
+  let totalOutstanding = ZERO
   for (const sec of securities) {
     if (sec.kind === 'stock') {
       const id = sec.stockClassId!
       outstanding.set(id, (outstanding.get(id) ?? ZERO).plus(sec.outstanding))
+      totalOutstanding = totalOutstanding.plus(sec.outstanding)
     }
     if (!sec.stockPlanId) continue
     const usage = pools.get(sec.stockPlanId) ?? { ...unusedPlan }
@@ -1314,7 +1354,7 @@ function shareUsage(securities: Iterable<Security>) {
       usage.awards = usage.awards.plus(sec.outstanding)
     pools.set(sec.stockPlanId, usage)
   }
-  return { outstanding, pools }
+  return { outstanding, pools, totalOutstanding }
 }
 
 /** Closing issuances require approved classes with enough authorization through the last ledger date. */
@@ -1410,18 +1450,28 @@ function firstChangedDate(
 const inCommonUnits = (amount: Decimal, units: Ratio, other: Ratio) =>
   amount.mul(units.denominator).mul(other.numerator)
 
-/** Ledger edits cannot introduce fractional split balances or worsen an adjusted capacity shortfall. */
+/**
+ * Ledger edits cannot introduce fractional split balances or worsen a class or plan adjustment's shortfall.
+ * A new issuer authorization covers outstanding shares on its date without constraining issuance.
+ */
 export function validateShareChange(before: Package, after: Package): void {
+  const original = new Set(before.transactions.map(tx => tx.id))
+  const isNewIssuerAdjustment = (
+    tx: Transaction,
+  ): tx is IssuerAuthorizedSharesAdjustment =>
+    tx.object_type === 'TX_ISSUER_AUTHORIZED_SHARES_ADJUSTMENT' &&
+    !original.has(tx.id)
   if (
     !after.transactions.some(
       tx =>
-        isCapacityAdjustment(tx) || tx.object_type === 'TX_STOCK_CLASS_SPLIT',
+        isCapacityAdjustment(tx) ||
+        tx.object_type === 'TX_STOCK_CLASS_SPLIT' ||
+        isNewIssuerAdjustment(tx),
     )
   )
     return
   const from = firstChangedDate(before, after)
   if (!from) return
-  const original = new Set(before.transactions.map(tx => tx.id))
   const checkpoints = before.transactions
     .filter(tx => tx.date >= from)
     .map(tx => tx.date)
@@ -1450,8 +1500,17 @@ export function validateShareChange(before: Package, after: Package): void {
         )
       }
     }
-    if (!day.capacities.size) continue
+    const issuerAdjustments = day.transactions.filter(isNewIssuerAdjustment)
+    if (!day.capacities.size && !issuerAdjustments.length) continue
     const usage = shareUsage(day.securities.values())
+    for (const { new_shares_authorized } of issuerAdjustments) {
+      const limit = dec(new_shares_authorized)
+      if (usage.totalOutstanding.gt(limit)) {
+        throw new EngineError(
+          `The company has ${usage.totalOutstanding.toFixed()} shares outstanding on ${day.date}, above ${limit.toFixed()} authorized shares`,
+        )
+      }
+    }
     let priorUsage: typeof usage | undefined
     for (const { adjustment } of day.capacities.values()) {
       const { used, limit, description, units } = capacityOf(
@@ -1615,7 +1674,7 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
     stockClasses,
     stockPlans,
     totals: {
-      outstanding: byKind('stock'),
+      outstanding: usage.totalOutstanding,
       asConverted,
       equityCompensation,
       warrants,

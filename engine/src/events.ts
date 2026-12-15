@@ -8,6 +8,7 @@ import {
   type Snapshot,
 } from './ledger.ts'
 import type {
+  IssuerAuthorizedSharesAdjustment,
   StockClassAuthorizedSharesAdjustment,
   StockClassSplit,
   StockPlanPoolAdjustment,
@@ -138,6 +139,27 @@ export function classAuthorization(
     object_type: 'TX_STOCK_CLASS_AUTHORIZED_SHARES_ADJUSTMENT',
     date,
     stock_class_id: stockClassId,
+    new_shares_authorized: wholeShares(
+      input.shares,
+      'Authorized shares',
+    ).toFixed(),
+    ...approvals(input),
+  }
+  validateShareChange(pkg, withTransactions(pkg, [tx]))
+  return tx
+}
+
+/** A new issuer authorization, at least the outstanding shares on its date. */
+export function issuerAuthorization(
+  pkg: Package,
+  input: SharesInput,
+  newId: NewId,
+): IssuerAuthorizedSharesAdjustment {
+  const tx: IssuerAuthorizedSharesAdjustment = {
+    id: newId(),
+    object_type: 'TX_ISSUER_AUTHORIZED_SHARES_ADJUSTMENT',
+    date: dateOf(input.date),
+    issuer_id: pkg.issuer.id,
     new_shares_authorized: wholeShares(
       input.shares,
       'Authorized shares',

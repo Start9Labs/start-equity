@@ -23,11 +23,16 @@ for (const entry of readdirSync(new URL('./ocf/', import.meta.url), {
   if (type) files.set(type, schema)
 }
 
+// A version dispatcher names its object type only in the versions it chooses between.
+const objectType = schema =>
+  schema.properties?.object_type ??
+  schema.anyOf?.map(({ $ref }) => objectType(schemas.get($ref))).find(Boolean)
+
 for (const [fileType, file] of files) {
   const choice = file.properties.items?.items ?? file.properties.issuer
   const validators = new Map()
   for (const { $ref } of choice.oneOf ?? [choice]) {
-    const type = schemas.get($ref).properties.object_type
+    const type = objectType(schemas.get($ref))
     for (const value of type.enum ?? [type.const]) validators.set(value, $ref)
   }
   objects.set(fileType, validators)

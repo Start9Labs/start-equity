@@ -9,6 +9,7 @@ import {
   classAuthorization,
   classConversionRatio,
   classSplit,
+  issuerAuthorization,
   poolAdjustment,
   poolReturn,
   retiredShares,
@@ -39,11 +40,12 @@ import { formatQuantity } from '../pipes/format'
 import { CapTableService } from '../services/cap-table.service'
 import { newEntityId } from '../services/entity-id'
 
-export type EventKind = 'split' | 'ratio' | 'authorized' | 'reserved' | 'return'
+export type EventKind =
+  'split' | 'ratio' | 'authorized' | 'issuer' | 'reserved' | 'return'
 
 export interface EventData {
   kind: EventKind
-  /** The stock class, or for `reserved` and `return` the plan. */
+  /** The stock class, for `reserved` and `return` the plan, and for `issuer` the issuer. */
   id: string
   name: string
   /** The figure the event replaces, as of the date on screen. */
@@ -54,6 +56,7 @@ const TITLES: Record<EventKind, string> = {
   split: 'Split',
   ratio: 'Change the conversion ratio of',
   authorized: 'Change the authorized shares of',
+  issuer: 'Change the authorized shares of',
   reserved: 'Change the reserve of',
   return: 'Return retired shares to',
 }
@@ -65,13 +68,14 @@ const EXPLANATIONS: Record<EventKind, string> = {
     'How many shares of the class it converts into a share becomes, from this date.',
   authorized:
     'The most shares of the class the company may issue, from this date.',
+  issuer:
+    'The most shares the company may issue across all its classes, from this date, as its charter states.',
   reserved:
     "The plan's whole reserve from this date, including what it has already granted or issued.",
   return:
     'Shares a cancellation or repurchase took out of the plan go back into its pool.',
 }
 
-/** Records a split, conversion ratio or authorization change on a class, or a reserve change or pool return on a plan. */
 @Component({
   template: `
     <header tuiHeader>
@@ -192,7 +196,7 @@ class CapTableEvent {
   protected readonly sharesLabel =
     this.data.kind === 'reserved'
       ? 'Reserved shares'
-      : this.data.kind === 'authorized'
+      : this.data.kind === 'authorized' || this.data.kind === 'issuer'
         ? 'Authorized shares'
         : 'Shares'
   private readonly initiallyRetired =
@@ -287,8 +291,11 @@ class CapTableEvent {
           `Set the conversion ratio of ${name} to ${value.numerator} for ${value.denominator}`,
         ]
       case 'authorized':
+      case 'issuer':
         return [
-          classAuthorization(this.pkg, id, shares, newEntityId),
+          this.data.kind === 'issuer'
+            ? issuerAuthorization(this.pkg, shares, newEntityId)
+            : classAuthorization(this.pkg, id, shares, newEntityId),
           `Set the authorized shares of ${name} to ${count()}`,
         ]
       case 'reserved':

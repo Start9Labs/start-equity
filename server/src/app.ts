@@ -166,6 +166,7 @@ const auditActions: Partial<Record<Transaction['object_type'], string>> = {
   TX_CONVERTIBLE_CONVERSION: 'security.converted',
   TX_STOCK_CLASS_SPLIT: 'stock_class.split',
   TX_STOCK_CLASS_AUTHORIZED_SHARES_ADJUSTMENT: 'stock_class.authorized',
+  TX_ISSUER_AUTHORIZED_SHARES_ADJUSTMENT: 'issuer.authorized',
   TX_STOCK_CLASS_CONVERSION_RATIO_ADJUSTMENT: 'stock_class.ratio',
   TX_STOCK_PLAN_POOL_ADJUSTMENT: 'stock_plan.reserved',
 }
@@ -194,6 +195,9 @@ function auditSubject(pkg: Package, tx: Transaction) {
   if ('stock_plan_id' in tx) {
     const plan = pkg.stockPlans.find(p => p.id === tx.stock_plan_id)
     return { subject: tx.stock_plan_id, label: plan?.plan_name }
+  }
+  if ('issuer_id' in tx) {
+    return { subject: tx.issuer_id, label: pkg.issuer.legal_name }
   }
   return {}
 }

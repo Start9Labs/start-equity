@@ -569,6 +569,32 @@ describe('recorded share limits', () => {
     })
   }
 
+  test('issuer authorization does not constrain later issuance', () => {
+    const first = stock('first', '2024-01-01', '75')
+    const later = stock('later', '2024-04-01', '50')
+    const adjustment = {
+      id: 'issuer-authorization',
+      object_type: 'TX_ISSUER_AUTHORIZED_SHARES_ADJUSTMENT',
+      date: '2024-03-01',
+      issuer_id: 'issuer',
+      new_shares_authorized: '75',
+    } satisfies Transaction
+    const alreadyIssued = company(first, later)
+    assert.doesNotThrow(() =>
+      validateShareChange(
+        alreadyIssued,
+        withTransactions(alreadyIssued, [adjustment]),
+      ),
+    )
+    const alreadyAuthorized = company(first, adjustment)
+    assert.doesNotThrow(() =>
+      validateShareChange(
+        alreadyAuthorized,
+        withTransactions(alreadyAuthorized, [later]),
+      ),
+    )
+  })
+
   test('a backdated issuance cannot turn a whole-share split into a fractional one', () => {
     const before = company(
       stock('original', '2024-01-01', '300'),

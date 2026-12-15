@@ -3,6 +3,7 @@ import { describe, test } from 'node:test'
 import {
   classAuthorization,
   classConversionRatio,
+  issuerAuthorization,
   classSplit,
   poolAdjustment,
   poolReturn,
@@ -175,6 +176,23 @@ describe('stock class events', () => {
     assert.equal(
       String(after.stockClasses.get('cls-seed')!.authorized),
       '2000000',
+    )
+  })
+
+  test('the company’s authorized shares never go below what is outstanding', () => {
+    const authorize = (shares: string) =>
+      issuerAuthorization(
+        referenceCompany,
+        { date: '2025-07-01', shares, ...approvals },
+        ids(),
+      )
+    refuses(() => authorize('1000000'), /shares outstanding on 2025-07-01/)
+    const tx = authorize('20000000')
+    const after = snapshot(valid(withTransactions(tx)), '2025-07-01')
+    assert.equal(String(after.issuerAuthorized), '20000000')
+    assert.equal(
+      String(snapshot(referenceCompany, '2025-07-01').issuerAuthorized),
+      referenceCompany.issuer.initial_shares_authorized,
     )
   })
 

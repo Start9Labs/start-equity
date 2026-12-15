@@ -135,32 +135,78 @@ describe('api', () => {
     )
   })
 
-  test('a transaction excluded by the export file schema cannot be saved', async () => {
+  test('an issuer authorized shares adjustment saves, and an object its file cannot hold does not', async () => {
     const auth = await signedIn('admin')
-    const transaction = {
-      id: 'increase',
-      object_type: 'TX_ISSUER_AUTHORIZED_SHARES_ADJUSTMENT',
-      issuer_id: referenceCompany.issuer.id,
-      date: '2026-01-01',
-      new_shares_authorized: '22000000',
-    }
-    const res = await call(
+    const save = (transactions: unknown[]) =>
+      call(
+        'PUT',
+        '/package',
+        {
+          package: {
+            ...referenceCompany,
+            transactions: [...referenceCompany.transactions, ...transactions],
+          },
+          note: 'x',
+        },
+        auth,
+      )
+    const raised = await save([
+      {
+        id: 'increase',
+        object_type: 'TX_ISSUER_AUTHORIZED_SHARES_ADJUSTMENT',
+        issuer_id: referenceCompany.issuer.id,
+        date: '2026-01-01',
+        new_shares_authorized: '22000000',
+      },
+    ])
+    assert.equal(raised.status, 200)
+    const misfiled = await save([referenceCompany.stakeholders[0]])
+    assert.equal(misfiled.status, 422)
+    assert.match(
+      (await misfiled.json()).error,
+      /OCF_TRANSACTIONS_FILE cannot hold STAKEHOLDER/,
+    )
+  })
+
+  test('an issuer adjustment must name the issuer and cover its shares', async () => {
+    const auth = await signedIn('admin')
+    const saved = await call(
       'PUT',
       '/package',
-      {
-        package: {
-          ...referenceCompany,
-          transactions: [...referenceCompany.transactions, transaction],
-        },
-        note: 'x',
-      },
+      { package: referenceCompany, note: 'Imported' },
       auth,
     )
-    assert.equal(res.status, 422)
+    assert.equal(saved.status, 200)
+    const { seq } = await saved.json()
+    const append = (shares: string, issuerId = referenceCompany.issuer.id) =>
+      call(
+        'POST',
+        '/transactions',
+        {
+          basedOn: seq,
+          transactions: [
+            {
+              id: 'adjustment',
+              object_type: 'TX_ISSUER_AUTHORIZED_SHARES_ADJUSTMENT',
+              issuer_id: issuerId,
+              date: '2026-01-01',
+              new_shares_authorized: shares,
+            },
+          ],
+          note: 'Adjusted authorized shares',
+        },
+        auth,
+      )
+    const missingIssuer = await append('12000000', '')
+    assert.equal(missingIssuer.status, 422)
+    assert.match((await missingIssuer.json()).error, /no issuer \(empty ID\)/)
+    const rejected = await append('10500000')
+    assert.equal(rejected.status, 422)
     assert.match(
-      (await res.json()).error,
-      /OCF_TRANSACTIONS_FILE cannot hold TX_ISSUER_AUTHORIZED_SHARES_ADJUSTMENT/,
+      (await rejected.json()).error,
+      /10921500 shares outstanding on 2026-01-01/,
     )
+    assert.equal((await append('12000000')).status, 200)
   })
 
   test('an invalid future event cannot be saved as part of the ledger', async () => {

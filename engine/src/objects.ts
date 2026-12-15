@@ -179,6 +179,12 @@ const OBJECTS = {
         'text',
         true,
       ),
+      field(
+        'country_subdivision_name_of_formation',
+        'State or province (name, if no code)',
+        'text',
+        true,
+      ),
       {
         ...field('email', 'Email', 'email', true),
         get: object =>

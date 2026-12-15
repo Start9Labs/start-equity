@@ -633,6 +633,20 @@ describe('note interest', () => {
     )
   })
 
+  test('Actual/360 counts calendar days, including leap day', () => {
+    assert.equal(
+      fixed(
+        noteInterest(
+          note({ day_count_convention: 'ACTUAL_360' }),
+          dec(360000),
+          '2024-07-01',
+          'N-1',
+        ),
+      ),
+      '9100',
+    )
+  })
+
   test('each rate runs to its end date or the next rate', () => {
     const rates = note({
       interest_rates: [

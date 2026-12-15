@@ -21,6 +21,28 @@ const valid = (pkg: Package) => {
   return pkg
 }
 
+describe('issuer', () => {
+  test('the formation subdivision can switch between code and name', () => {
+    const { id } = referenceCompany.issuer
+    const named = valid(
+      saveObject(referenceCompany, 'issuer', id, {
+        country_subdivision_of_formation: '',
+        country_subdivision_name_of_formation: 'Delaware',
+      }).package,
+    )
+    assert.equal(named.issuer.country_subdivision_of_formation, undefined)
+    assert.equal(named.issuer.country_subdivision_name_of_formation, 'Delaware')
+    const coded = valid(
+      saveObject(named, 'issuer', id, {
+        country_subdivision_of_formation: 'DE',
+        country_subdivision_name_of_formation: '',
+      }).package,
+    )
+    assert.equal(coded.issuer.country_subdivision_of_formation, 'DE')
+    assert.equal(coded.issuer.country_subdivision_name_of_formation, undefined)
+  })
+})
+
 describe('stakeholders', () => {
   test('a new stakeholder starts from defaults and is added', () => {
     const fields = objectFields(referenceCompany, 'stakeholder')

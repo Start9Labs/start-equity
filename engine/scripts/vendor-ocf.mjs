@@ -1,10 +1,18 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync, cpSync, existsSync } from 'node:fs'
+import {
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+  cpSync,
+  existsSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-const tag = process.argv[2] ?? 'v1.2.0'
 const dest = new URL('../schema/ocf/', import.meta.url).pathname
+const tag =
+  process.argv[2] ?? readFileSync(join(dest, 'VERSION'), 'utf8').trim()
 const tmp = mkdtempSync(join(tmpdir(), 'ocf-'))
 
 const res = await fetch(
