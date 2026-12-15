@@ -26,8 +26,10 @@ export type Role = 'admin' | 'viewer' | 'holder'
 export interface SessionUser {
   username: string
   role: Role
-  /** The stakeholder a holder is. */
+  /** The stakeholder this account is in the current cap table; a holder keeps an earlier one. */
   stakeholderId: string | null
+  /** Replacement version that owns the stakeholder ID. */
+  stakeholderLineage: number | null
 }
 
 /** The signed-in user's own settings. */
@@ -44,9 +46,11 @@ export interface EmailPreferences {
   exerciseRequests: boolean
 }
 
-export interface User extends SessionUser {
+export interface User extends Pick<SessionUser, 'username' | 'role'> {
   id: number
-  /** False for a holder invited before the cap table was last replaced. */
+  /** The recorded stakeholder ID, including an earlier cap table's link. */
+  stakeholderId: string | null
+  /** False when the stakeholder link predates the last replacement of the cap table. */
   current: boolean
   createdAt: string
   /** Waiting to set a password. */
@@ -159,7 +163,13 @@ interface CapTableVersion {
 
 /** No package or version before the first save. */
 export type CapTable = ImportState &
-  (CapTableVersion | { package: null; seq: null })
+  (
+    | (CapTableVersion & { lineage: number })
+    | { package: null; seq: null; lineage: null }
+  )
+
+/** A stakeholder's view at the ledger version that supplied it. */
+export type MyEquity = HolderEquity & { seq: number }
 
 export interface SavedPackage extends ImportState {
   seq: number
@@ -183,7 +193,7 @@ export abstract class ApiService {
   abstract myEquity(
     asOf: IsoDate,
     signal: AbortSignal,
-  ): Promise<HolderEquity | null>
+  ): Promise<MyEquity | null>
   /** Saves the package and ends the import at the observed revision. */
   abstract finishImport(
     pkg: Package,
@@ -244,17 +254,22 @@ export abstract class ApiService {
   abstract documentUrl(id: string): string
   /** File bytes from the package version being exported. */
   abstract documentFile(id: string, basedOn: number): Promise<ArrayBuffer>
-  /** Records the signed-in holder's acceptance of one of their securities, dated today. */
-  abstract acceptMine(securityId: string): Promise<{ seq: number }>
+  /** Records the stakeholder's acceptance at the version they reviewed. */
+  abstract acceptMine(
+    securityId: string,
+    basedOn: number,
+  ): Promise<{ seq: number; transactions: Transaction[] }>
   /** Every request in the current cap table; admins and viewers. */
   abstract exercises(): Promise<ExerciseRequest[]>
-  /** The signed-in holder's own requests. */
+  /** The signed-in account's own requests. */
   abstract myExercises(): Promise<ExerciseRequest[]>
+  /** Requests an exercise in the cap table that supplied its terms. */
   abstract requestExercise(
     securityId: string,
     quantity: string,
     payment: string,
     termsKey: string,
+    basedOn: number,
   ): Promise<{ id: number }>
   /** Records the exercise at version `basedOn`; refused when another save came first. */
   abstract approveExercise(
@@ -308,7 +323,13 @@ export abstract class ApiService {
   abstract invite(request: InvitationRequest): Promise<Invitation>
   /** Replaces the invitation of a user who has not set a password. */
   abstract reinvite(id: number): Promise<Invitation>
-  abstract setRole(id: number, role: 'admin' | 'viewer'): Promise<User[]>
+  abstract setRole(id: number, role: Role): Promise<User[]>
+  abstract linkStakeholder(
+    id: number,
+    stakeholderId: string,
+    packageSeq: number,
+  ): Promise<User[]>
+  abstract unlinkStakeholder(id: number): Promise<User[]>
   abstract removeUser(id: number): Promise<User[]>
   /** The email an unexpired invitation is for. */
   abstract invitation(
@@ -361,7 +382,7 @@ export class LiveApiService implements ApiService {
     return this.call('GET', '/_api/package')
   }
 
-  myEquity(asOf: IsoDate, signal: AbortSignal): Promise<HolderEquity | null> {
+  myEquity(asOf: IsoDate, signal: AbortSignal): Promise<MyEquity | null> {
     return this.call(
       'GET',
       `/_api/my-equity?${new URLSearchParams({ asOf })}`,
@@ -461,8 +482,14 @@ export class LiveApiService implements ApiService {
     return this.call('GET', '/_api/activity')
   }
 
-  acceptMine(securityId: string): Promise<{ seq: number }> {
-    return this.call('POST', '/_api/my-equity/acceptances', { securityId })
+  acceptMine(
+    securityId: string,
+    basedOn: number,
+  ): Promise<{ seq: number; transactions: Transaction[] }> {
+    return this.call('POST', '/_api/my-equity/acceptances', {
+      securityId,
+      basedOn,
+    })
   }
 
   drafts(): Promise<Draft[]> {
@@ -489,12 +516,14 @@ export class LiveApiService implements ApiService {
     quantity: string,
     payment: string,
     termsKey: string,
+    basedOn: number,
   ): Promise<{ id: number }> {
     return this.call('POST', '/_api/my-equity/exercises', {
       securityId,
       quantity,
       payment,
       termsKey,
+      basedOn,
     })
   }
 
@@ -627,7 +656,22 @@ export class LiveApiService implements ApiService {
     return this.call('POST', `/_api/users/${id}/invitation`)
   }
 
-  setRole(id: number, role: 'admin' | 'viewer'): Promise<User[]> {
+  linkStakeholder(
+    id: number,
+    stakeholderId: string,
+    packageSeq: number,
+  ): Promise<User[]> {
+    return this.call('PUT', `/_api/users/${id}/stakeholder`, {
+      stakeholderId,
+      packageSeq,
+    })
+  }
+
+  unlinkStakeholder(id: number): Promise<User[]> {
+    return this.call('DELETE', `/_api/users/${id}/stakeholder`)
+  }
+
+  setRole(id: number, role: Role): Promise<User[]> {
     return this.call('PATCH', `/_api/users/${id}`, { role })
   }
 

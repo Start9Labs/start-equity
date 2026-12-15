@@ -9,8 +9,12 @@ import { auditLog, userSubject, type AuditRecord } from './audit.ts'
 import { transact } from './db.ts'
 
 export type User = { id: number; username: string } & (
-  | { role: 'admin' | 'viewer'; stakeholderId: null; holderPackageSeq: null }
-  | { role: 'holder'; stakeholderId: string; holderPackageSeq: number }
+  | {
+      role: 'admin' | 'viewer' | 'holder'
+      stakeholderId: string
+      stakeholderLineage: number
+    }
+  | { role: 'admin' | 'viewer'; stakeholderId: null; stakeholderLineage: null }
 )
 
 const SESSION_DAYS = 7
@@ -89,8 +93,8 @@ export function setUser(
   })
 }
 
-const USER = `user.id, user.username, user.role, user.stakeholder_id AS stakeholderId,
-  user.holder_package_seq AS holderPackageSeq`
+export const USER_COLUMNS = `user.id, user.username, user.role, user.stakeholder_id AS stakeholderId,
+  user.stakeholder_lineage AS stakeholderLineage`
 
 const startSession = (db: DatabaseSync, userId: number): string => {
   const token = randomBytes(32).toString('base64url')
@@ -113,7 +117,9 @@ export function signIn(
   password: string,
 ): { token: string; user: User } | undefined {
   const row = db
-    .prepare(`SELECT ${USER}, password_hash FROM user WHERE username = ?`)
+    .prepare(
+      `SELECT ${USER_COLUMNS}, password_hash FROM user WHERE username = ?`,
+    )
     .get(username.trim().toLowerCase()) as
     (User & { password_hash: string | null }) | undefined
   if (!row || !verifyPassword(password, row.password_hash)) return undefined
@@ -127,7 +133,7 @@ export const userForToken = (
 ): User | undefined =>
   db
     .prepare(
-      `SELECT ${USER} FROM session JOIN user ON user.id = session.user_id
+      `SELECT ${USER_COLUMNS} FROM session JOIN user ON user.id = session.user_id
        WHERE session.token_hash = ? AND session.expires_at > ?`,
     )
     .get(tokenHash(token), new Date().toISOString()) as User | undefined
@@ -162,7 +168,7 @@ export function invite(
 export function invitedUser(db: DatabaseSync, token: string) {
   const row = db
     .prepare(
-      `SELECT ${USER}, user.password_hash IS NOT NULL AS reset
+      `SELECT ${USER_COLUMNS}, user.password_hash IS NOT NULL AS reset
        FROM invitation JOIN user ON user.id = invitation.user_id
        WHERE invitation.token_hash = ? AND invitation.expires_at > ?`,
     )

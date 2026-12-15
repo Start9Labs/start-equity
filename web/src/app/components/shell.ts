@@ -317,15 +317,21 @@ export default class Shell {
   protected readonly day = computed(() => TuiDay.jsonParse(this.service.asOf()))
   protected readonly routes = computed(() => {
     const user = this.session.user()
-    return user?.role === 'holder' && user.stakeholderId !== null
-      ? [
-          {
-            name: 'My equity',
-            icon: '@tui.wallet',
-            link: ['stakeholders', user.stakeholderId],
-          },
-        ]
-      : this.capTableRoutes()
+    const stakeholderId =
+      user?.role === 'holder'
+        ? user.stakeholderId
+        : this.service.ownStakeholder()
+    const mine =
+      stakeholderId === null
+        ? []
+        : [
+            {
+              name: 'My equity',
+              icon: '@tui.wallet',
+              link: ['stakeholders', stakeholderId],
+            },
+          ]
+    return user?.role === 'holder' ? mine : [...mine, ...this.capTableRoutes()]
   })
 
   private readonly capTableRoutes = computed(() => [

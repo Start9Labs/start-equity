@@ -86,12 +86,13 @@ const MENU: [MenuAction, string][] = [
         </hgroup>
         @let pending = security.status === 'outstanding' && !security.accepted;
         @let admin = session.user()?.role === 'admin';
-        @let mine = session.user()?.role === 'holder';
+        @let mine = service.ownStakeholder() === security.stakeholderId;
         @let canExercise =
           mine &&
           exercises.latest(security.id)?.status !== 'pending' &&
           security.exerciseTerms;
-        @if (admin || (mine && (pending || canExercise))) {
+        @let ownAction = mine && (pending || canExercise);
+        @if (admin || ownAction) {
           <aside tuiAccessories>
             @if (admin) {
               <a
@@ -121,7 +122,25 @@ const MENU: [MenuAction, string][] = [
                   </tui-data-list>
                 </button>
               }
-            } @else if (service.asOf() !== today) {
+            }
+            @let basedOn = service.viewSeq();
+            @if (ownAction && service.asOf() === today && basedOn != null) {
+              @if (canExercise) {
+                <button
+                  tuiButton
+                  appearance="secondary"
+                  size="s"
+                  (click)="requestExercise(security, canExercise, basedOn)"
+                >
+                  Exercise
+                </button>
+              }
+              @if (pending) {
+                <button tuiButton size="s" (click)="accept(security, basedOn)">
+                  Accept
+                </button>
+              }
+            } @else if (ownAction && !admin) {
               <a
                 tuiButton
                 size="s"
@@ -130,22 +149,6 @@ const MENU: [MenuAction, string][] = [
               >
                 View today
               </a>
-            } @else {
-              @if (canExercise) {
-                <button
-                  tuiButton
-                  appearance="secondary"
-                  size="s"
-                  (click)="requestExercise(security, canExercise)"
-                >
-                  Exercise
-                </button>
-              }
-              @if (pending) {
-                <button tuiButton size="s" (click)="accept(security)">
-                  Accept
-                </button>
-              }
             }
           </aside>
         }
@@ -554,9 +557,10 @@ export default class SecurityDetail {
   protected requestExercise(
     security: SecurityView,
     terms: NonNullable<SecurityView['exerciseTerms']>,
+    basedOn: number,
   ) {
     this.dialogs
-      .open(REQUEST_EXERCISE, { data: { security, terms } })
+      .open(REQUEST_EXERCISE, { data: { security, terms, basedOn } })
       .subscribe()
   }
 
@@ -583,7 +587,7 @@ export default class SecurityDetail {
       .subscribe()
   }
 
-  protected accept(security: SecurityView) {
+  protected accept(security: SecurityView, basedOn: number) {
     this.dialogs
       .open<boolean>(TUI_CONFIRM, {
         label: 'Accept this security?',
@@ -598,7 +602,7 @@ export default class SecurityDetail {
       .pipe(filter(Boolean))
       .subscribe(() =>
         this.service
-          .acceptMine(security.id)
+          .acceptMine(security.id, basedOn)
           .catch((error: Error) =>
             this.notifications
               .open(error.message, { appearance: 'negative', label: 'Failed' })

@@ -31,9 +31,9 @@ import { ExercisesService } from '../../services/exercises.service'
 interface RequestExerciseData {
   security: SecurityView
   terms: ExerciseTerms
+  basedOn: number
 }
 
-/** A holder asks the company to exercise some of their vested options. */
 @Component({
   template: `
     <header tuiHeader>
@@ -123,6 +123,7 @@ class RequestExercise {
         quantity,
         payment,
         this.terms,
+        this.context.data.basedOn,
       )
       this.context.$implicit.complete()
     } catch (error) {

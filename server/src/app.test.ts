@@ -65,6 +65,7 @@ describe('api', () => {
       await (await call('GET', '/package', undefined, auth)).json(),
       {
         seq: null,
+        lineage: null,
         savedAt: null,
         package: null,
         importRevision: 0,
@@ -80,6 +81,7 @@ describe('api', () => {
     assert.equal(put.status, 200)
     const got = await (await call('GET', '/package', undefined, auth)).json()
     assert.equal(got.seq, (await put.json()).seq)
+    assert.equal(got.lineage, got.seq)
     assert.deepEqual(got.package, referenceCompany)
   })
 

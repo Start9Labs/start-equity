@@ -14,11 +14,12 @@ import {
 import { TUI_CONFIRM, TuiBadge, TuiSkeleton } from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
 import { filter } from 'rxjs'
-import type { User } from '../../services/api.service'
+import type { Role, User } from '../../services/api.service'
 import { CapTableService } from '../../services/cap-table.service'
 import { SessionService } from '../../services/session.service'
 import { UsersService } from '../../services/users.service'
 import { INVITE } from './invite'
+import { LINK } from './link'
 
 const ROLES = { admin: 'Admin', viewer: 'Viewer', holder: 'Holder' }
 
@@ -46,19 +47,18 @@ const ROLES = { admin: 'Admin', viewer: 'Viewer', holder: 'Holder' }
         </thead>
         <tbody>
           @for (user of users.users(); track user.id) {
-            @let previous = !user.current;
+            @let previous = !user.current && user.role === 'holder';
+            @let self = user.username === session.user()?.username;
+            @let stakeholderId = user.current ? user.stakeholderId : null;
             <tr>
               <td tuiTd>{{ user.username }}</td>
               <td tuiTd data-label="Role">{{ roles[user.role] }}</td>
               <td tuiTd data-label="Stakeholder">
-                @if (user.stakeholderId !== null && user.current) {
-                  <a
-                    tuiLink
-                    [routerLink]="['/stakeholders', user.stakeholderId]"
-                  >
+                @if (stakeholderId !== null) {
+                  <a tuiLink [routerLink]="['/stakeholders', stakeholderId]">
                     {{
-                      capTable.stakeholders().get(user.stakeholderId)?.name
-                        ?.legal_name ?? user.stakeholderId
+                      capTable.stakeholders().get(stakeholderId)?.name
+                        ?.legal_name ?? stakeholderId
                     }}
                   </a>
                 }
@@ -76,7 +76,7 @@ const ROLES = { admin: 'Admin', viewer: 'Viewer', holder: 'Holder' }
                 }
               </td>
               <td tuiTd>
-                @if (user.username !== session.user()?.username) {
+                @if (!self || stakeholderId !== null || capTable.package()) {
                   <button
                     tuiIconButton
                     size="xs"
@@ -92,7 +92,7 @@ const ROLES = { admin: 'Admin', viewer: 'Viewer', holder: 'Holder' }
                       size="s"
                       (click)="close()"
                     >
-                      @if (user.invited && !previous) {
+                      @if (!self && user.invited && !previous) {
                         <button
                           tuiOption
                           iconStart="@tui.mail"
@@ -101,7 +101,7 @@ const ROLES = { admin: 'Admin', viewer: 'Viewer', holder: 'Holder' }
                           New invitation link
                         </button>
                       }
-                      @if (!user.invited && user.current) {
+                      @if (!self && !user.invited && !previous) {
                         <button
                           tuiOption
                           iconStart="@tui.key-round"
@@ -110,30 +110,61 @@ const ROLES = { admin: 'Admin', viewer: 'Viewer', holder: 'Holder' }
                           Reset password
                         </button>
                       }
-                      @if (user.role === 'viewer') {
+                      @if (user.role !== 'holder') {
+                        @if (stakeholderId !== null) {
+                          <button
+                            tuiOption
+                            iconStart="@tui.unlink"
+                            (click)="unlink(user)"
+                          >
+                            Unlink stakeholder
+                          </button>
+                        } @else if (capTable.package()) {
+                          <button
+                            tuiOption
+                            iconStart="@tui.link"
+                            (click)="link(user)"
+                          >
+                            Link to a stakeholder
+                          </button>
+                        }
+                      }
+                      @if (!self) {
+                        @if (user.role !== 'admin') {
+                          <button
+                            tuiOption
+                            iconStart="@tui.shield-user"
+                            (click)="setRole(user, 'admin')"
+                          >
+                            Make admin
+                          </button>
+                        }
+                        @if (user.role !== 'viewer') {
+                          <button
+                            tuiOption
+                            iconStart="@tui.eye"
+                            (click)="setRole(user, 'viewer')"
+                          >
+                            Make viewer
+                          </button>
+                        }
+                        @if (user.role !== 'holder' && stakeholderId !== null) {
+                          <button
+                            tuiOption
+                            iconStart="@tui.wallet"
+                            (click)="setRole(user, 'holder')"
+                          >
+                            Make holder
+                          </button>
+                        }
                         <button
                           tuiOption
-                          iconStart="@tui.shield-user"
-                          (click)="setRole(user, 'admin')"
+                          iconStart="@tui.trash"
+                          (click)="remove(user)"
                         >
-                          Make admin
-                        </button>
-                      } @else if (user.role === 'admin') {
-                        <button
-                          tuiOption
-                          iconStart="@tui.eye"
-                          (click)="setRole(user, 'viewer')"
-                        >
-                          Make viewer
+                          Remove
                         </button>
                       }
-                      <button
-                        tuiOption
-                        iconStart="@tui.trash"
-                        (click)="remove(user)"
-                      >
-                        Remove
-                      </button>
                     </tui-data-list>
                   </button>
                 }
@@ -195,8 +226,16 @@ export default class Users {
       .subscribe()
   }
 
-  protected setRole(user: User, role: 'admin' | 'viewer') {
+  protected setRole(user: User, role: Role) {
     this.run(() => this.users.setRole(user.id, role))
+  }
+
+  protected link(user: User) {
+    this.dialogs.open(LINK, { data: user }).subscribe()
+  }
+
+  protected unlink(user: User) {
+    this.run(() => this.users.unlink(user))
   }
 
   protected remove(user: User) {

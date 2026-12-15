@@ -71,7 +71,7 @@ export class ImportService {
   finish(pkg: Package, note: string): Promise<boolean> {
     return this.end(async revision => {
       const state = await this.api.finishImport(pkg, note, revision)
-      this.capTable.acceptPackage(pkg, state.seq)
+      this.capTable.acceptReplacement(pkg, state.seq)
       return state
     })
   }

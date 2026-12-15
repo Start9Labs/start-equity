@@ -65,7 +65,7 @@ export class CapTableService {
   private readonly importState = signal<ImportState | undefined>(undefined)
 
   private readonly ledger = signal<
-    Pick<CapTable, 'package' | 'seq'> | undefined
+    Pick<CapTable, 'package' | 'seq' | 'lineage'> | undefined
   >(undefined)
 
   /** Undefined while loading, null before anything is saved. */
@@ -88,6 +88,19 @@ export class CapTableService {
   })
   private readonly equity = computed(() =>
     this.holderResource.hasValue() ? this.holderResource.value() : undefined,
+  )
+
+  /** The stakeholder link in the same lineage as the displayed cap table. */
+  readonly ownStakeholder = computed(() => {
+    if (this.holder()) return this.equity()?.stakeholder.id ?? null
+    const user = this.session.user()
+    return user && user.stakeholderLineage === this.ledger()?.lineage
+      ? user.stakeholderId
+      : null
+  })
+
+  readonly viewSeq = computed(() =>
+    this.holder() ? this.equity()?.seq : this.packageSeq(),
   )
 
   private readonly state = computed(() => {
@@ -338,10 +351,12 @@ export class CapTableService {
     this.acceptPackage(withTransactions(pkg, transactions), seq)
   }
 
-  /** The signed-in holder accepts one of their securities. */
-  async acceptMine(securityId: string): Promise<void> {
-    await this.api.acceptMine(securityId)
-    this.holderResource.reload()
+  /** Accepts a security from the version the stakeholder reviewed. */
+  async acceptMine(securityId: string, basedOn: number): Promise<void> {
+    const ledger = this.holder() ? undefined : this.loadedLedger(basedOn)
+    const { seq, transactions } = await this.api.acceptMine(securityId, basedOn)
+    if (ledger) this.observeAppend(ledger.package, seq, transactions)
+    else this.holderResource.reload()
   }
 
   /** Approves against the ledger version shown when review began. */
@@ -374,15 +389,26 @@ export class CapTableService {
     if (seq > (this.packageSeq() ?? 0)) this.acceptPackage(pkg, seq)
   }
 
+  /** Observes an append in the displayed lineage. */
   acceptPackage(pkg: Package, seq: number): void {
-    this.ledger.set({ package: pkg, seq })
+    const lineage = this.ledger()?.lineage
+    if (lineage != null) this.observePackage(pkg, seq, lineage)
+  }
+
+  acceptReplacement(pkg: Package, seq: number): void {
+    this.observePackage(pkg, seq, seq)
+  }
+
+  private observePackage(pkg: Package, seq: number, lineage: number): void {
+    if (seq <= (this.packageSeq() ?? 0)) return
+    this.ledger.set({ package: pkg, seq, lineage })
     this.loadError.set(undefined)
   }
 
   private async load(): Promise<void> {
     try {
-      const { package: pkg, seq, ...state } = await this.api.capTable()
-      if (!this.ledger()) this.ledger.set({ package: pkg, seq })
+      const { package: pkg, seq, lineage, ...state } = await this.api.capTable()
+      if (!this.ledger()) this.ledger.set({ package: pkg, seq, lineage })
       this.observeImport(state)
     } catch (error) {
       if (!this.ledger()) this.loadError.set(error)
