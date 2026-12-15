@@ -542,6 +542,15 @@ class RecordTransaction {
                 amount: input.price,
                 currency: this.currency,
               },
+              ...(this.right?.shares === 'vested' && {
+                vestedOnly: {
+                  balanceCustomId: suggestedCustomId(
+                    this.pkg,
+                    'stock',
+                    this.security.stockClassId ?? '',
+                  ),
+                },
+              }),
             },
             newEntityId,
           ),

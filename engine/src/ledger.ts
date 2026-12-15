@@ -13,6 +13,7 @@ import type {
   StockPlan,
   StockPlanPoolAdjustment,
   StockPlanReturnToPool,
+  StockRepurchase,
   Transaction,
   VestingTerms,
   VestingTransaction,
@@ -28,6 +29,10 @@ import {
   terminationReason,
 } from './ocf/index.ts'
 import { EngineError, issuanceOf, type Package } from './package.ts'
+import {
+  calculateVestedBalance,
+  type VestedRepurchaseBalance,
+} from './stock-balance.ts'
 import {
   issuanceVesting,
   vestedAsOf,
@@ -1196,6 +1201,80 @@ export const returnsToPoolByDefault = (plan: StockPlan): boolean =>
 const POOL_RETURN_PREFIX = 'start-equity:pool-return:'
 const poolReturnId = (removalId: string) => `${POOL_RETURN_PREFIX}${removalId}`
 
+const VESTED_BALANCE_PREFIX = 'start-equity:vested-balance:'
+
+/** The issuance ID of the balance a repurchase of vested shares alone names. */
+export const vestedBalanceId = (removalId: string) =>
+  `${VESTED_BALANCE_PREFIX}${removalId}`
+
+const sameBalance = (
+  issuance: SecurityIssuance,
+  expected: VestedRepurchaseBalance,
+) =>
+  issuance.object_type === 'TX_STOCK_ISSUANCE' &&
+  dec(issuance.quantity).eq(expected.quantity) &&
+  issuance.share_price.currency === expected.share_price.currency &&
+  dec(issuance.share_price.amount).eq(expected.share_price.amount) &&
+  issuance.vestings?.length === expected.vestings.length &&
+  expected.vestings.every(
+    (v, i) =>
+      issuance.vestings![i]!.date === v.date &&
+      dec(issuance.vestings![i]!.amount).eq(v.amount),
+  )
+
+function* staleVestedRepurchases(pkg: Package): Generator<StockRepurchase> {
+  for (const [order, tx] of pkg.transactions.entries()) {
+    if (tx.object_type !== 'TX_STOCK_REPURCHASE' || !tx.balance_security_id)
+      continue
+    const balance = issuanceOf(pkg, tx.balance_security_id)
+    if (!balance || balance.id !== vestedBalanceId(tx.id)) continue
+    const prefix = {
+      ...pkg,
+      transactions: pkg.transactions.filter(
+        (other, index) =>
+          other.date < tx.date ||
+          (other.date === tx.date && (index < order || isIssuance(other))),
+      ),
+    }
+    const { securities, terms, orderById } = replay(prefix, tx.date)
+    const source = securities.get(tx.security_id)
+    if (source?.issuance.object_type !== 'TX_STOCK_ISSUANCE') {
+      yield tx
+      continue
+    }
+    applySecurityVesting(source, terms, orderById, tx.date)
+    const expected = calculateVestedBalance(
+      source,
+      source.issuance.share_price,
+      dec(tx.quantity),
+      tx.date,
+    )
+    if ('problem' in expected || !sameBalance(balance, expected)) yield tx
+  }
+}
+
+/**
+ * An edit cannot change which shares a recorded repurchase of vested shares alone took
+ * (R-APPEND-14): its balance must still be the one the ledger gives on that date.
+ */
+export function validateVestedRepurchases(before: Package, after: Package) {
+  if (
+    !after.transactions.some(
+      tx => isIssuance(tx) && tx.id.startsWith(VESTED_BALANCE_PREFIX),
+    )
+  )
+    return
+  let already: Set<string> | undefined
+  for (const tx of staleVestedRepurchases(after)) {
+    already ??= new Set(Array.from(staleVestedRepurchases(before), tx => tx.id))
+    if (already.has(tx.id)) continue
+    const label = issuanceOf(after, tx.security_id)?.custom_id ?? tx.security_id
+    throw new EngineError(
+      `This changes which shares were vested when ${label} had vested shares repurchased on ${tx.date}`,
+    )
+  }
+}
+
 export function poolReturnTransaction(
   { date, quantity, security_id }: Omit<PlanRemoval, 'id'>,
   stock_plan_id: string,
@@ -1381,6 +1460,18 @@ const vestedThrough = (sec: Security, schedule: Tranche[], asOf: IsoDate) =>
 
 const vestedSpent = (sec: Security) =>
   sec.transferred.plus(sec.exercised).plus(sec.converted)
+
+function applySecurityVesting(
+  sec: Security,
+  terms: ReadonlyMap<string, VestingTerms>,
+  orderById: ReadonlyMap<string, number>,
+  asOf: IsoDate,
+) {
+  sec.schedule = scheduleFor(sec, terms, orderById)
+  const vested = vestedThrough(sec, sec.schedule, asOf).minus(vestedSpent(sec))
+  sec.vested = Decimal.max(ZERO, Decimal.min(vested, sec.outstanding))
+  sec.unvested = sec.outstanding.minus(sec.vested)
+}
 
 const isEarlyExercisable = (issuance: SecurityIssuance | undefined) =>
   isOption(issuance) && !!issuance.early_exercisable
@@ -1707,6 +1798,7 @@ export function validateAppendedVesting(
     }
   }
   validateEarlyExerciseAppends(previous, candidate, added)
+  validateVestedRepurchases(previous, candidate)
 }
 
 type PlanUsage = Pick<PlanState, 'awards' | 'issued' | 'retired'>
@@ -1932,14 +2024,7 @@ export function snapshot(pkg: Package, asOf: IsoDate): Snapshot {
 
   for (const sec of securities.values()) {
     if (sec.kind === 'convertible' || sec.status === 'retracted') continue
-    sec.schedule = scheduleFor(sec, terms, orderById)
-    const vestedRaw = vestedThrough(sec, sec.schedule, asOf)
-    const spent = vestedSpent(sec)
-    sec.vested = Decimal.max(
-      ZERO,
-      Decimal.min(vestedRaw.minus(spent), sec.outstanding),
-    )
-    sec.unvested = sec.outstanding.minus(sec.vested)
+    applySecurityVesting(sec, terms, orderById, asOf)
   }
   const { missing } = earlyExercisedVesting(securities, asOf)
   const lost = missing.keys().next().value

@@ -188,6 +188,7 @@ export {
   validateAppendedVesting,
   validateLedger,
   validateShareChange,
+  validateVestedRepurchases,
   type ClassState,
   type Holding,
   type PlanState,

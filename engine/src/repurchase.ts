@@ -15,6 +15,7 @@ import {
   type TerminationWindow,
 } from './ocf/index.ts'
 import type { Package } from './package.ts'
+import { vestedRepurchaseBalance } from './stock-balance.ts'
 import { splitsSinceValuation, valuationAt } from './valuation.ts'
 
 export type PeriodType = TerminationWindow['period_type']
@@ -198,7 +199,7 @@ export type OpenRepurchaseRight = RightQuote & {
   terminated: IsoDate
   shares: 'unvested' | 'vested'
   quantity: string
-  /** Why a removal without a balance cannot record this tranche. */
+  /** Why this tranche cannot be recorded at the quoted date, apart from price. */
   recordProblem?: string
   /** The last day the company can act. */
   deadline: IsoDate
@@ -351,6 +352,16 @@ export function repurchaseRights(
       if (!right || quantity.isZero()) continue
       const deadline = addPeriod(from, right.period, right.period_type)
       if (deadline < asOf) continue
+      const balance =
+        shares === 'vested' && !sec.unvested.isZero()
+          ? vestedRepurchaseBalance(
+              pkg,
+              sec,
+              issuance.share_price,
+              quantity,
+              asOf,
+            )
+          : undefined
       rights.push({
         securityId: sec.id,
         customId: sec.customId,
@@ -361,9 +372,9 @@ export function repurchaseRights(
         quantity: quantity.toFixed(),
         ...priceFor(pkg, issuance, sec.splits, right.price, terminated, asOf),
         recordProblem:
-          shares === 'vested' && !sec.unvested.isZero()
-            ? 'A repurchase on this certificate takes unvested shares first'
-            : quantity.decimalPlaces() > NUMERIC_DECIMAL_PLACES
+          balance && 'problem' in balance
+            ? balance.problem
+            : !balance && quantity.decimalPlaces() > NUMERIC_DECIMAL_PLACES
               ? 'The share quantity is not exact in OCF'
               : undefined,
         deadline,

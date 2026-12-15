@@ -1,9 +1,15 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { classSplit } from './events.ts'
+import { classSplit, poolReturn } from './events.ts'
 import { referenceCompany } from './fixture/reference-company.ts'
-import { snapshot } from './ledger.ts'
-import { withTransactions, type Package } from './package.ts'
+import { snapshot, validateAppendedVesting, validateLedger } from './ledger.ts'
+import {
+  isIssuance,
+  isVestingTransaction,
+  type VestingTerms,
+} from './ocf/index.ts'
+import { assertValidOcf } from './ocf/validate.testing.ts'
+import { EngineError, withTransactions, type Package } from './package.ts'
 import { repurchase } from './record.ts'
 import {
   repurchaseRights,
@@ -18,6 +24,12 @@ const ids = (prefix = 'new') => {
   return () => `${prefix}-${++n}`
 }
 
+const refuses = (run: () => unknown, message: RegExp) =>
+  assert.throws(
+    run,
+    (e: unknown) => e instanceof EngineError && message.test(e.message),
+  )
+
 const planTerms: RepurchaseTerms = {
   unvested: { price: 'COST', period: 90, period_type: 'DAYS' },
   vested: { price: 'FMV', period: 6, period_type: 'MONTHS' },
@@ -26,6 +38,20 @@ const book = (
   terms: RepurchaseTerms = planTerms,
   securities: RepurchaseTermsBook['securities'] = {},
 ): RepurchaseTermsBook => ({ plans: { 'plan-2023': terms }, securities })
+
+/** The reference company's ledger through a date, without vesting for later issuances. */
+const fixtureThrough = (date: string): Package => {
+  const kept = referenceCompany.transactions.filter(tx => tx.date <= date)
+  const issued = new Set(
+    kept.flatMap(tx => (isIssuance(tx) ? [tx.security_id] : [])),
+  )
+  return {
+    ...referenceCompany,
+    transactions: kept.filter(
+      tx => !isVestingTransaction(tx) || issued.has(tx.security_id),
+    ),
+  }
+}
 
 /** Cleo, holding RSA CS-3 (100,000 at $0.001, half vested), leaves on June 1, 2024. */
 const departed = (pkg: Package = referenceCompany) =>
@@ -115,7 +141,7 @@ describe('repurchase rights', () => {
     )
     const [unvested, vested] = rightsOn(pkg, book(), '2024-07-01')
     assert.equal(unvested?.recordProblem, undefined)
-    assert.match(vested?.recordProblem ?? '', /takes unvested shares first/)
+    assert.match(vested?.recordProblem ?? '', /later entry on 2025-02-28/)
     const bought = withTransactions(
       pkg,
       repurchase(
@@ -135,6 +161,276 @@ describe('repurchase rights', () => {
     assert.equal(remaining?.shares, 'vested')
     assert.equal(remaining?.quantity, '50000')
     assert.equal(remaining?.recordProblem, undefined)
+  })
+
+  test('R-APPEND-13: a vested-only repurchase keeps the unvested shares on a balance', () => {
+    const date = '2024-07-01'
+    const pkg = departed(fixtureThrough(date))
+    const transactions = repurchase(
+      pkg,
+      'sec-cs-3',
+      {
+        date,
+        quantity: '50000',
+        price: { amount: '0.1', currency: 'USD' },
+        consideration: '',
+        returnToPool: false,
+        vestedOnly: { balanceCustomId: 'CS-9' },
+      },
+      ids('vested'),
+    )
+    const bought = withTransactions(pkg, transactions)
+    assertValidOcf(bought)
+    validateLedger(bought, '2025-01-01')
+    const balance = transactions.find(
+      tx => tx.object_type === 'TX_STOCK_ISSUANCE',
+    )!
+    assert.ok('vestings' in balance)
+    assert.deepEqual(balance.vestings, [
+      { date: '2024-10-01', amount: '25000' },
+      { date: '2025-04-01', amount: '25000' },
+    ])
+    const later = snapshot(bought, '2025-01-01').securities
+    assert.equal(later.get('sec-cs-3')!.outstanding.toFixed(), '0')
+    const kept = [...later.values()].find(s => s.customId === 'CS-9')!
+    assert.equal(kept.unvested.toFixed(), '50000')
+    assert.equal(kept.vested.toFixed(), '0')
+    assert.deepEqual(
+      summary(bought, book(), '2024-07-01').map(r => [
+        r.id,
+        r.shares,
+        r.quantity,
+        r.price,
+      ]),
+      [['CS-9', 'unvested', '50000', '0.001']],
+    )
+    refuses(
+      () =>
+        repurchase(
+          pkg,
+          'sec-cs-3',
+          {
+            date: '2024-07-01',
+            quantity: '50001',
+            price: { amount: '0.1', currency: 'USD' },
+            consideration: '',
+            returnToPool: false,
+            vestedOnly: { balanceCustomId: 'CS-9' },
+          },
+          ids('vested'),
+        ),
+      /Only 50000 vested shares are outstanding/,
+    )
+  })
+
+  test('R-REPO-7 and R-APPEND-13: a vested repurchase cannot replace a source with a subsequent removal', () => {
+    const pkg = departed()
+    const right = rightsOn(pkg, book(), '2024-07-01').find(
+      r => r.shares === 'vested',
+    )
+    assert.ok(right?.pricePerShare && right.recordProblem)
+    const { pricePerShare: price, recordProblem } = right
+    assert.throws(
+      () =>
+        repurchase(
+          pkg,
+          right.securityId,
+          {
+            date: right.asOf,
+            quantity: right.quantity,
+            price,
+            consideration: '',
+            returnToPool: false,
+            vestedOnly: { balanceCustomId: 'CS-9' },
+          },
+          ids('vested'),
+        ),
+      (e: unknown) => e instanceof EngineError && e.message === recordProblem,
+    )
+  })
+
+  test('R-APPEND-13: the balance cannot round fractional vesting amounts', () => {
+    const condition = (id: string, date: string, denominator: string) => ({
+      id,
+      portion: { numerator: '1', denominator },
+      trigger: { type: 'VESTING_SCHEDULE_ABSOLUTE' as const, date },
+      next_condition_ids: [],
+    })
+    const terms: VestingTerms = {
+      id: 'fractional',
+      object_type: 'VESTING_TERMS',
+      name: 'Fractional',
+      description: 'Half vests first, then a third and the remaining sixth.',
+      allocation_type: 'FRACTIONAL',
+      vesting_conditions: [
+        condition('half', '2024-04-01', '2'),
+        condition('third', '2024-10-01', '3'),
+        condition('sixth', '2025-04-01', '6'),
+      ],
+    }
+    const through = fixtureThrough('2024-07-01')
+    const pkg: Package = {
+      ...through,
+      vestingTerms: [...through.vestingTerms, terms],
+      transactions: through.transactions.map(tx =>
+        tx.object_type === 'TX_STOCK_ISSUANCE' && tx.security_id === 'sec-cs-3'
+          ? { ...tx, vesting_terms_id: terms.id, vestings: undefined }
+          : tx,
+      ),
+    }
+    refuses(
+      () =>
+        repurchase(
+          pkg,
+          'sec-cs-3',
+          {
+            date: '2024-07-01',
+            quantity: '50000',
+            price: { amount: '0.1', currency: 'USD' },
+            consideration: '',
+            returnToPool: false,
+            vestedOnly: { balanceCustomId: 'CS-9' },
+          },
+          ids('vested'),
+        ),
+      /vesting amounts are not exact in OCF/,
+    )
+  })
+
+  test('R-APPEND-13: a balance of a holder who stays keeps vesting on the source schedule', () => {
+    const transactions = repurchase(
+      referenceCompany,
+      'sec-cs-2',
+      {
+        date: '2025-01-15',
+        quantity: '500000',
+        price: { amount: '0.35', currency: 'USD' },
+        consideration: '',
+        returnToPool: false,
+        vestedOnly: { balanceCustomId: 'CS-9' },
+      },
+      ids('vested'),
+    )
+    const bought = withTransactions(referenceCompany, transactions)
+    assertValidOcf(bought)
+    const balanceOn = (date: string) =>
+      [...snapshot(bought, date).securities.values()].find(
+        s => s.customId === 'CS-9',
+      )!
+    assert.equal(balanceOn('2025-01-15').vested.toFixed(), '1500000')
+    assert.equal(balanceOn('2025-01-15').unvested.toFixed(), '2000000')
+    assert.equal(balanceOn('2027-01-15').vested.toFixed(), '3500000')
+  })
+
+  test('R-APPEND-14: a later edit cannot change which shares a vested repurchase took', () => {
+    const transactions = repurchase(
+      referenceCompany,
+      'sec-cs-2',
+      {
+        date: '2025-01-15',
+        quantity: '500000',
+        price: { amount: '0.35', currency: 'USD' },
+        consideration: '',
+        returnToPool: false,
+        vestedOnly: { balanceCustomId: 'CS-9' },
+      },
+      ids('vested'),
+    )
+    const bought = withTransactions(referenceCompany, transactions)
+    const leaves = (date: string) =>
+      terminate(
+        bought,
+        'sh-ben',
+        { date, type: 'VOLUNTARY_OTHER', relationship: '' },
+        '2026-01-01',
+        ids('leaves'),
+      )
+    refuses(
+      () => leaves('2024-01-15'),
+      /This changes which shares were vested when CS-2 had vested shares repurchased on 2025-01-15/,
+    )
+    const after = leaves('2025-06-01').package
+    validateLedger(after, '2026-01-01')
+    const balance = [...snapshot(after, '2026-01-01').securities.values()].find(
+      s => s.customId === 'CS-9',
+    )!
+    assert.equal(balance.vested.toFixed(), '1833333')
+  })
+
+  test('R-APPEND-14: a split later in ledger order on the same day does not invalidate a repurchase', () => {
+    const date = '2025-01-15'
+    const pkg = fixtureThrough(date)
+    const bought = withTransactions(
+      pkg,
+      repurchase(
+        pkg,
+        'sec-cs-2',
+        {
+          date,
+          quantity: '500000',
+          price: { amount: '0.35', currency: 'USD' },
+          consideration: '',
+          returnToPool: false,
+          vestedOnly: { balanceCustomId: 'CS-9' },
+        },
+        ids('vested'),
+      ),
+    )
+    const split = classSplit(
+      bought,
+      'cls-common',
+      { date, numerator: '2', denominator: '1' },
+      () => 'split',
+    )
+    const after = withTransactions(bought, [split])
+    validateAppendedVesting(bought, after, [split])
+    const balance = [...snapshot(after, date).securities.values()].find(
+      s => s.customId === 'CS-9',
+    )!
+    assert.equal(balance.vested.toFixed(), '3000000')
+    assert.equal(balance.unvested.toFixed(), '4000000')
+  })
+
+  test('R-APPEND-14: a pool return can include shares from several removals', () => {
+    const pkg = withTransactions(departed(fixtureThrough('2024-07-01')), [
+      {
+        id: 'imported-removal',
+        object_type: 'TX_STOCK_REPURCHASE',
+        security_id: 'sec-cs-3',
+        date: '2024-06-15',
+        quantity: '10000',
+        price: { amount: '0.001', currency: 'USD' },
+      },
+    ])
+    const bought = withTransactions(
+      pkg,
+      repurchase(
+        pkg,
+        'sec-cs-3',
+        {
+          date: '2024-07-01',
+          quantity: '50000',
+          price: { amount: '0.1', currency: 'USD' },
+          consideration: '',
+          returnToPool: false,
+          vestedOnly: { balanceCustomId: 'CS-9' },
+        },
+        ids('vested'),
+      ),
+    )
+    const date = '2024-07-02'
+    const returned = poolReturn(
+      bought,
+      'plan-2023',
+      { date, securityId: 'sec-cs-3', quantity: '60000' },
+      () => 'return',
+    )
+    const after = withTransactions(bought, [returned])
+    validateAppendedVesting(bought, after, [returned])
+    assert.equal(
+      snapshot(after, date).securities.get('sec-cs-3')!.returnable.toFixed(),
+      '0',
+    )
   })
 
   test('prices follow a later split, and a missing valuation is named', () => {
@@ -232,7 +528,7 @@ describe('repurchase rights', () => {
         () => 'split',
       ),
     ])
-    const [right] = rightsOn(
+    const [unvested, vested] = rightsOn(
       after,
       {
         plans: {},
@@ -243,16 +539,20 @@ describe('repurchase rights', () => {
               period: 90,
               period_type: 'DAYS',
             },
-            vested: null,
+            vested: planTerms.vested,
           },
         },
       },
       '2025-09-01',
     )
-    assert.deepEqual(right?.pricePerShare, {
-      amount: '0.00001',
-      currency: 'USD',
-    })
+    const exactPrice = { amount: '0.00001', currency: 'USD' }
+    assert.deepEqual(unvested?.pricePerShare, exactPrice)
+    assert.equal(unvested?.recordProblem, undefined)
+    assert.deepEqual(vested?.pricePerShare, exactPrice)
+    assert.match(
+      vested?.recordProblem ?? '',
+      /balance purchase price.*not exact/,
+    )
   })
 
   test('a repurchase can record a quote in the valuation currency', () => {
