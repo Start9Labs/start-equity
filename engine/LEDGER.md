@@ -69,8 +69,9 @@ continues. Edits that introduce one are refused by R-CAP-4.
 (`replayDays`, ledger.ts)
 
 **R-FOLD-7.** A stock class or plan that is not approved on the snapshot date
-does not exist in that snapshot, and the fold refuses any transaction that
-names it there. (`replayDays`, ledger.ts)
+does not exist in that snapshot. The fold refuses any transaction dated before
+the approval of a class or plan it names, regardless of the snapshot date.
+(`requireStockApproval`, `replayDays`, ledger.ts)
 
 **R-FOLD-8.** Fully diluted is as-converted stock plus outstanding awards plus
 outstanding warrants plus every plan's available shares. Outstanding
@@ -287,17 +288,17 @@ exercise.ts)
 stay out of the pool until a `TX_STOCK_PLAN_RETURN_TO_POOL` returns them. The
 fold ignores the plan's `default_cancellation_behavior`. (`retire`, ledger.ts)
 
-**R-PLAN-2.** A return must name the security's own plan, which must be
-approved on its date, and a positive quantity no greater than the security's
-retired shares. The fold refuses otherwise. (`apply`, ledger.ts)
+**R-PLAN-2.** A return must name the security's own plan (subject to R-FOLD-7)
+and a positive quantity no greater than the security's retired shares. The fold
+refuses otherwise. (`apply`, ledger.ts)
 
 **R-PLAN-3.** A plan's used shares are its outstanding awards, its outstanding
 stock and its retired shares, in the snapshot's units; available is the reserve
 less used. The fold reports a negative available without refusing.
 (`shareUsage`, `snapshot`, ledger.ts)
 
-**R-PLAN-4.** A pool adjustment sets the reserve from its date; one dated before
-the plan's approval is refused. (`apply`, ledger.ts)
+**R-PLAN-4.** A pool adjustment sets the reserve from its date (R-FOLD-7 refuses
+one dated before the plan's approval). (`apply`, ledger.ts)
 
 **R-PLAN-5.** For each plan whose default is `RETURN_TO_POOL`, `returnToPool`
 adds a full return beside each removal of a security that has no return on
@@ -317,8 +318,9 @@ ledger.ts)
 ## 9. Authorization and capacity (CAP)
 
 **R-CAP-1.** A class's authorized shares are its initial figure, then its
-latest authorized shares adjustment; one dated before the class's approval is
-refused. `UNLIMITED` and `NOT APPLICABLE` set no limit. (`apply`, ledger.ts)
+latest authorized shares adjustment (R-FOLD-7 refuses one dated before the
+class's approval). `UNLIMITED` and `NOT APPLICABLE` set no limit. (`apply`,
+ledger.ts)
 
 **R-CAP-2.** The issuer's authorized shares are its initial figure, then its
 latest adjustment, which must name the package's issuer. The fold only reports
