@@ -39,12 +39,14 @@ export class ExercisesService {
     quantity: string,
     payment: string,
     terms: ExerciseTerms,
+    basedOn: number,
   ) {
     await this.api.requestExercise(
       securityId,
       quantity,
       payment,
       exerciseTermsKey(terms),
+      basedOn,
     )
     this.list.reload()
   }

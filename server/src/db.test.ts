@@ -103,6 +103,43 @@ test('users, their sessions and what they saved survive the accounts migration',
   assert.equal(db.prepare('SELECT count(*) AS n FROM session').get()?.['n'], 0)
 })
 
+test('upgrading stakeholder links keeps their lineage and never reuses account IDs', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'start-equity-'))
+  const before = migratedThrough(dir, 13)
+  before.exec(`
+    INSERT INTO package_version (seq, package, note, replaces) VALUES
+      (1, '{}', 'imported', 1), (2, '{}', 'appended', 0),
+      (3, '{}', 'replaced', 1), (4, '{}', 'appended', 0);
+    INSERT INTO user (id, username, role, stakeholder_id, holder_package_seq) VALUES
+      (7, 'old@example.com', 'holder', 'sh-dev', 2),
+      (8, 'current@example.com', 'holder', 'sh-dev', 4);
+    INSERT INTO user (id, username, role) VALUES (10, 'retired', 'viewer');
+    DELETE FROM user WHERE id = 10;
+  `)
+  before.close()
+
+  const db = openDatabase(dir)
+  assert.deepEqual(
+    db
+      .prepare('SELECT stakeholder_lineage FROM user ORDER BY id')
+      .all()
+      .map(row => row['stakeholder_lineage']),
+    [1, 3],
+  )
+  assert.throws(() =>
+    db
+      .prepare(
+        "INSERT INTO user (username, role, stakeholder_id, stakeholder_lineage) VALUES ('duplicate', 'viewer', 'sh-dev', 3)",
+      )
+      .run(),
+  )
+  const { lastInsertRowid } = db
+    .prepare("INSERT INTO user (username, role) VALUES ('new', 'viewer')")
+    .run()
+  assert.ok(Number(lastInsertRowid) > 10)
+  db.close()
+})
+
 test('a recorded termination keeps its effective date and original lineage on upgrade', () => {
   const dir = mkdtempSync(join(tmpdir(), 'start-equity-'))
   const before = migratedThrough(dir, 7)

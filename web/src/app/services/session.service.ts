@@ -32,7 +32,12 @@ export class SessionService {
     )
   }
 
-  private start(user: SessionUser) {
+  /** Rereads the signed-in account after an admin changed it. */
+  async refresh(): Promise<void> {
+    this.start(await this.api.session())
+  }
+
+  private start(user: SessionUser | null) {
     this.checked = Promise.resolve(user)
     this.user.set(user)
   }

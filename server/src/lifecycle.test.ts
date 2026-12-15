@@ -241,56 +241,23 @@ describe('security lifecycle', () => {
     const view = async () =>
       (await (
         await call('GET', '/my-equity?asOf=2026-01-01', undefined, eve)
-      ).json()) as HolderEquity | null
+      ).json()) as (HolderEquity & { seq: number }) | null
+    const accept = async (securityId: string) =>
+      call(
+        'POST',
+        '/my-equity/acceptances',
+        { securityId, basedOn: (await view())?.seq ?? 0 },
+        eve,
+      )
 
     assert.equal(
       (await view())?.securities.find(s => s.id === 'sec-cs-7')?.accepted,
       null,
     )
-    assert.equal(
-      (
-        await call(
-          'POST',
-          '/my-equity/acceptances',
-          { securityId: 'sec-cs-1' },
-          eve,
-        )
-      ).status,
-      404,
-    )
-    assert.equal(
-      (
-        await call(
-          'POST',
-          '/my-equity/acceptances',
-          { securityId: 'sec-opt-2' },
-          eve,
-        )
-      ).status,
-      404,
-    )
-    assert.equal(
-      (
-        await call(
-          'POST',
-          '/my-equity/acceptances',
-          { securityId: 'sec-cs-7' },
-          eve,
-        )
-      ).status,
-      200,
-    )
-    assert.equal(
-      (
-        await call(
-          'POST',
-          '/my-equity/acceptances',
-          { securityId: 'sec-cs-7' },
-          eve,
-        )
-      ).status,
-      409,
-    )
+    assert.equal((await accept('sec-cs-1')).status, 404)
+    assert.equal((await accept('sec-opt-2')).status, 404)
+    assert.equal((await accept('sec-cs-7')).status, 200)
+    assert.equal((await accept('sec-cs-7')).status, 409)
     const after = (await (
       await call('GET', `/my-equity?asOf=${today}`, undefined, eve)
     ).json()) as HolderEquity
@@ -337,17 +304,7 @@ describe('security lifecycle', () => {
       200,
     )
     assert.equal(await view(), null)
-    assert.equal(
-      (
-        await call(
-          'POST',
-          '/my-equity/acceptances',
-          { securityId: 'sec-cs-7' },
-          eve,
-        )
-      ).status,
-      403,
-    )
+    assert.equal((await accept('sec-cs-7')).status, 403)
     assert.equal(
       (await users()).find(u => u.username === 'eve@example.com')?.current,
       false,

@@ -79,6 +79,7 @@ import {
   signOut,
   signOutOthers,
   takeEmailChange,
+  USER_COLUMNS,
   userForToken,
   type EmailPreference,
   type User,
@@ -118,12 +119,6 @@ const isPackage = (value: unknown): value is Package => {
     OCF_COLLECTIONS.every(([collection]) => Array.isArray(pkg[collection]))
   )
 }
-
-const sessionUser = ({ username, role, stakeholderId }: User) => ({
-  username,
-  role,
-  stakeholderId,
-})
 
 const EXERCISE_ALREADY_DECIDED = Symbol('exercise already decided')
 
@@ -385,6 +380,49 @@ export function createApp(
     seq >= row.lineage &&
     seq <= row.seq
 
+  const ownStakeholder = (user: User, lineage = lineageStart()) =>
+    user.stakeholderLineage === lineage ? user.stakeholderId : null
+
+  /** Holders retain their original route even after their link expires. */
+  const sessionUser = (user: User) => {
+    const stakeholderId =
+      user.role === 'holder' ? user.stakeholderId : ownStakeholder(user)
+    return {
+      username: user.username,
+      role: user.role,
+      stakeholderId,
+      stakeholderLineage:
+        stakeholderId === null ? null : user.stakeholderLineage,
+    }
+  }
+
+  const observedStakeholder = (
+    id: string,
+    packageSeq: unknown,
+    res: Response,
+  ) => {
+    const row = latest()
+    if (!row || !inCurrentLineage(row, packageSeq)) {
+      capTableConflict(res)
+      return undefined
+    }
+    const stakeholder = row.package.stakeholders.find(s => s.id === id)
+    if (!stakeholder) {
+      res.status(400).json({ error: 'No such stakeholder' })
+      return undefined
+    }
+    return { stakeholder, lineage: row.lineage }
+  }
+
+  const linkedAccountId = (lineage: number, stakeholderId: string) => {
+    const account = db
+      .prepare(
+        'SELECT id FROM user WHERE stakeholder_lineage = ? AND stakeholder_id = ?',
+      )
+      .get(lineage, stakeholderId) as { id: number } | undefined
+    return account?.id
+  }
+
   const observedVersion = (basedOn: unknown, res: Response) => {
     const row = latest()
     if (row && row.seq === basedOn) return row
@@ -396,7 +434,7 @@ export function createApp(
     db
       .prepare(
         `SELECT user.id, user.username, user.role, user.stakeholder_id AS stakeholderId,
-           user.holder_package_seq >= ? AS current,
+           COALESCE(user.stakeholder_lineage = ?, 1) AS current,
            user.created_at AS createdAt,
            user.password_hash IS NULL AS invited,
            invitation.expires_at AS invitationExpiresAt
@@ -407,7 +445,7 @@ export function createApp(
       .map(({ invited, current, ...user }) => ({
         ...user,
         invited: !!invited,
-        current: user['role'] !== 'holder' || !!current,
+        current: !!current,
       }))
 
   /** An undeliverable notification does not undo a recorded request. */
@@ -608,7 +646,7 @@ export function createApp(
   }
 
   const append = (
-    req: Request,
+    user: User,
     res: Response,
     pkg: Package,
     transactions: Transaction[],
@@ -617,13 +655,11 @@ export function createApp(
     const prepared = prepareAppend(pkg, transactions, utcToday())
     if ('problem' in prepared) {
       res.status(422).json({ error: prepared.problem })
-      return
+      return undefined
     }
-    const { user } = req as Authed
-    const seq = audit.write(record =>
+    return audit.write(record =>
       saveAppend(prepared.pkg, transactions, note, user, record),
     )
-    res.json({ seq })
   }
 
   const setSession = (req: Request, res: Response, token: string) =>
@@ -741,7 +777,9 @@ export function createApp(
       if (!emailed) discardInvitation(db, link.token)
     })
     .get('/_api/session', authenticate, (req, res) => {
-      res.json(sessionUser((req as Authed).user))
+      res
+        .set('Cache-Control', 'no-store')
+        .json(sessionUser((req as Authed).user))
     })
     .delete('/_api/session', authenticate, (req, res) => {
       signOut(db, (req as Authed).token)
@@ -898,6 +936,7 @@ export function createApp(
       const row = latest()
       res.set('Cache-Control', 'no-store').json({
         seq: row?.seq ?? null,
+        lineage: row?.lineage ?? null,
         savedAt: row?.created_at ?? null,
         package: row?.package ?? null,
         ...importState(),
@@ -905,8 +944,10 @@ export function createApp(
     })
     .get('/_api/my-equity', authenticate, (req, res) => {
       const { user } = req as Authed
-      if (user.role !== 'holder') {
-        res.status(403).json({ error: 'Only a holder can read this view' })
+      if (user.stakeholderId === null) {
+        res.status(403).json({
+          error: 'Only an account linked to a stakeholder has this view',
+        })
         return
       }
       const { asOf } = req.query
@@ -916,11 +957,12 @@ export function createApp(
       }
       try {
         const row = latest()
+        const own = row && ownStakeholder(user, row.lineage)
         const view =
-          row && inCurrentLineage(row, user.holderPackageSeq)
-            ? holderEquity(row.package, user.stakeholderId, asOf)
-            : null
-        res.set('Cache-Control', 'no-store').json(view)
+          row && own != null ? holderEquity(row.package, own, asOf) : null
+        res
+          .set('Cache-Control', 'no-store')
+          .json(row && view ? { ...view, seq: row.seq } : null)
       } catch {
         res
           .status(422)
@@ -978,18 +1020,23 @@ export function createApp(
       }
       const row = observedVersion(basedOn, res)
       if (!row) return
-      append(req, res, row.package, transactions, note.trim())
+      const { user } = req as Authed
+      const seq = append(user, res, row.package, transactions, note.trim())
+      if (seq !== undefined) res.json({ seq })
     })
     .post('/_api/my-equity/acceptances', authenticate, (req, res) => {
       const { user } = req as Authed
-      const { securityId } = req.body ?? {}
+      const { securityId, basedOn } = req.body ?? {}
       const row = latest()
-      if (
-        user.role !== 'holder' ||
-        !row ||
-        !inCurrentLineage(row, user.holderPackageSeq)
-      ) {
-        res.status(403).json({ error: 'Only a holder can accept a security' })
+      const own = row && ownStakeholder(user, row.lineage)
+      if (!row || own == null) {
+        res
+          .status(403)
+          .json({ error: 'Only the security’s stakeholder can accept it' })
+        return
+      }
+      if (basedOn !== row.seq) {
+        capTableConflict(res)
         return
       }
       const today = utcToday()
@@ -999,7 +1046,7 @@ export function createApp(
           : undefined
       if (
         !security ||
-        security.stakeholderId !== user.stakeholderId ||
+        security.stakeholderId !== own ||
         security.status !== 'outstanding'
       ) {
         res.status(404).json({ error: 'No such security of yours' })
@@ -1009,38 +1056,38 @@ export function createApp(
         res.status(409).json({ error: 'You have already accepted it' })
         return
       }
-      append(
-        req,
+      const transactions = [acceptance(security, randomUUID(), today)]
+      const seq = append(
+        user,
         res,
         row.package,
-        [acceptance(security, randomUUID(), today)],
+        transactions,
         `${security.customId} accepted by ${user.username}`,
       )
+      if (seq !== undefined) res.json({ seq, transactions })
     })
     .get('/_api/my-equity/exercises', authenticate, (req, res) => {
       const { user } = req as Authed
       const row = latest()
-      res.set('Cache-Control', 'no-store')
-      if (
-        user.role !== 'holder' ||
-        !row ||
-        !inCurrentLineage(row, user.holderPackageSeq)
-      ) {
-        res.json([])
-        return
-      }
-      res.json(exercises.list(row.lineage, user.stakeholderId ?? ''))
+      const own = row && ownStakeholder(user, row.lineage)
+      res
+        .set('Cache-Control', 'no-store')
+        .json(row && own != null ? exercises.list(row.lineage, own) : [])
     })
     .post('/_api/my-equity/exercises', authenticate, (req, res) => {
       const { user } = req as Authed
-      const { securityId, quantity, payment, termsKey } = req.body ?? {}
+      const { securityId, quantity, payment, termsKey, basedOn } =
+        req.body ?? {}
       const row = latest()
-      if (
-        user.role !== 'holder' ||
-        !row ||
-        !inCurrentLineage(row, user.holderPackageSeq)
-      ) {
-        res.status(403).json({ error: 'Only a holder can request an exercise' })
+      const own = row && ownStakeholder(user, row.lineage)
+      if (!row || own == null) {
+        res.status(403).json({
+          error: 'Only the option’s stakeholder can request an exercise',
+        })
+        return
+      }
+      if (!inCurrentLineage(row, basedOn)) {
+        capTableConflict(res)
         return
       }
       const paymentMethod = typeof payment === 'string' ? payment.trim() : ''
@@ -1060,7 +1107,7 @@ export function createApp(
       const issuance = issuanceOf(row.package, securityId)
       if (
         !issuance ||
-        issuance.stakeholder_id !== user.stakeholderId ||
+        issuance.stakeholder_id !== own ||
         issuance.date > today
       ) {
         res.status(404).json({ error: 'No such security of yours' })
@@ -1504,9 +1551,7 @@ export function createApp(
       const row = latest()
       if (
         !row ||
-        (user.role === 'holder' &&
-          (user.stakeholderId !== id ||
-            !inCurrentLineage(row, user.holderPackageSeq)))
+        (user.role === 'holder' && ownStakeholder(user, row.lineage) !== id)
       ) {
         res.status(404).json({ error: 'No such stakeholder of yours' })
         return
@@ -1560,7 +1605,7 @@ export function createApp(
       if (
         user.role === 'holder' &&
         (!row ||
-          !inCurrentLineage(row, user.holderPackageSeq) ||
+          ownStakeholder(user, row.lineage) === null ||
           !row.package.transactions.some(
             tx =>
               isIssuance(tx) &&
@@ -1672,7 +1717,7 @@ export function createApp(
       }
       const doc =
         user.role === 'holder'
-          ? row && inCurrentLineage(row, user.holderPackageSeq)
+          ? row && ownStakeholder(user, row.lineage) !== null
             ? documentsForHolder(row.package, user.stakeholderId).find(
                 ({ doc }) => doc.id === id,
               )?.doc
@@ -2037,51 +2082,36 @@ export function createApp(
           .json({ error: 'A holder, and only a holder, names a stakeholder' })
         return
       }
-      const version = holder ? latest() : undefined
-      if (holder && (!version || !inCurrentLineage(version, packageSeq))) {
-        res.status(409).json({
-          error: 'The cap table has changed. Reload before inviting a holder.',
-        })
+      const link =
+        typeof stakeholderId === 'string'
+          ? observedStakeholder(stakeholderId, packageSeq, res)
+          : undefined
+      if (holder && !link) return
+      if (db.prepare('SELECT 1 FROM user WHERE username = ?').get(username)) {
+        res.status(409).json({ error: 'That email already has an account' })
         return
       }
       if (
-        version &&
-        !version.package.stakeholders.some(s => s.id === stakeholderId)
+        link &&
+        linkedAccountId(link.lineage, link.stakeholder.id) !== undefined
       ) {
-        res.status(400).json({ error: 'No such stakeholder' })
-        return
-      }
-      const taken = db
-        .prepare(
-          `SELECT username FROM user WHERE username = ?
-             OR (holder_package_seq >= ? AND stakeholder_id = ?)`,
-        )
-        .get(
-          username,
-          version?.lineage ?? null,
-          holder ? stakeholderId : null,
-        ) as { username: string } | undefined
-      if (taken) {
-        res.status(409).json({
-          error:
-            taken.username === username
-              ? 'That email already has an account'
-              : 'That stakeholder already has an account',
-        })
+        res
+          .status(409)
+          .json({ error: 'That stakeholder already has an account' })
         return
       }
       const { user: actor } = req as Authed
       const { id, invitation } = audit.write(record => {
         const { lastInsertRowid } = db
           .prepare(
-            `INSERT INTO user (username, role, stakeholder_id, holder_package_seq)
+            `INSERT INTO user (username, role, stakeholder_id, stakeholder_lineage)
              VALUES (?, ?, ?, ?)`,
           )
           .run(
             username,
             role,
-            holder ? stakeholderId : null,
-            version?.seq ?? null,
+            link?.stakeholder.id ?? null,
+            link?.lineage ?? null,
           )
         const id = Number(lastInsertRowid)
         const invitation = invite(db, id, actor.id)
@@ -2089,7 +2119,7 @@ export function createApp(
           action: 'user.invited',
           subject: userSubject(id),
           label: username,
-          note: holder ? `${role} for ${stakeholderId}` : role,
+          note: link ? `${role} for ${link.stakeholder.id}` : role,
         })
         return { id, invitation }
       })
@@ -2162,8 +2192,8 @@ export function createApp(
     .patch('/_api/users/:id', authenticate, admin, (req, res) => {
       const id = Number(req.params['id'])
       const { role } = req.body ?? {}
-      if (role !== 'admin' && role !== 'viewer') {
-        res.status(400).json({ error: 'Expected admin or viewer' })
+      if (role !== 'admin' && role !== 'viewer' && role !== 'holder') {
+        res.status(400).json({ error: 'Expected admin, viewer or holder' })
         return
       }
       const { user: actor } = req as Authed
@@ -2173,11 +2203,11 @@ export function createApp(
       }
       const updated = audit.write(record => {
         const target = db
-          .prepare(
-            "SELECT username, role FROM user WHERE id = ? AND role IN ('admin', 'viewer')",
-          )
-          .get(id) as { username: string; role: string } | undefined
-        if (!target) return false
+          .prepare(`SELECT ${USER_COLUMNS} FROM user WHERE id = ?`)
+          .get(id) as User | undefined
+        if (!target) return 'missing'
+        if (role === 'holder' && ownStakeholder(target) === null)
+          return 'unlinked'
         db.prepare('UPDATE user SET role = ? WHERE id = ?').run(role, id)
         db.prepare('DELETE FROM session WHERE user_id = ?').run(id)
         if (target.role !== role) {
@@ -2190,10 +2220,90 @@ export function createApp(
             ],
           })
         }
+        return 'updated'
+      })
+      if (updated === 'missing') {
+        res.status(404).json({ error: 'No such user' })
+        return
+      }
+      if (updated === 'unlinked') {
+        res.status(409).json({
+          error: 'Link the account to a stakeholder before making it a holder',
+        })
+        return
+      }
+      res.json(users())
+    })
+    .put('/_api/users/:id/stakeholder', authenticate, admin, (req, res) => {
+      const id = Number(req.params['id'])
+      const { stakeholderId, packageSeq } = req.body ?? {}
+      if (typeof stakeholderId !== 'string') {
+        res.status(400).json({ error: 'Expected a stakeholder' })
+        return
+      }
+      const link = observedStakeholder(stakeholderId, packageSeq, res)
+      if (!link) return
+      const { stakeholder, lineage } = link
+      const { user: actor } = req as Authed
+      const linked = audit.write(record => {
+        const target = db
+          .prepare(`SELECT ${USER_COLUMNS} FROM user WHERE id = ?`)
+          .get(id) as User | undefined
+        if (!target) return 'missing'
+        if (target.role === 'holder') return 'holder'
+        const other = linkedAccountId(lineage, stakeholderId)
+        if (other !== undefined && other !== id) return 'taken'
+        db.prepare(
+          'UPDATE user SET stakeholder_id = ?, stakeholder_lineage = ? WHERE id = ?',
+        ).run(stakeholderId, lineage, id)
+        record(actor, {
+          action: 'user.stakeholder_linked',
+          subject: userSubject(id),
+          label: target.username,
+          note: stakeholder.name.legal_name,
+        })
+        return 'linked'
+      })
+      if (linked === 'missing') {
+        res.status(404).json({ error: 'No such user' })
+        return
+      }
+      if (linked !== 'linked') {
+        res.status(409).json({
+          error:
+            linked === 'holder'
+              ? 'A holder’s stakeholder is set by their invitation'
+              : 'That stakeholder already has an account',
+        })
+        return
+      }
+      res.json(users())
+    })
+    .delete('/_api/users/:id/stakeholder', authenticate, admin, (req, res) => {
+      const id = Number(req.params['id'])
+      const { user: actor } = req as Authed
+      const unlinked = audit.write(record => {
+        const target = db
+          .prepare(
+            `SELECT username FROM user
+             WHERE id = ? AND role <> 'holder' AND stakeholder_id IS NOT NULL`,
+          )
+          .get(id) as { username: string } | undefined
+        if (!target) return false
+        db.prepare(
+          'UPDATE user SET stakeholder_id = NULL, stakeholder_lineage = NULL WHERE id = ?',
+        ).run(id)
+        record(actor, {
+          action: 'user.stakeholder_unlinked',
+          subject: userSubject(id),
+          label: target.username,
+        })
         return true
       })
-      if (!updated) {
-        res.status(404).json({ error: 'No admin or viewer there' })
+      if (!unlinked) {
+        res
+          .status(404)
+          .json({ error: 'No admin or viewer linked to a stakeholder there' })
         return
       }
       res.json(users())

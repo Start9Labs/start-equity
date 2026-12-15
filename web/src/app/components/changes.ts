@@ -35,6 +35,17 @@ const ACTIONS: Record<string, string> = {
   'user.activated': 'Set their password:',
   'user.password_changed': 'Changed their password:',
   'user.email_changed': 'Changed their sign-in email to',
+  'user.password_reset': 'Reset their password:',
+  'user.password_reset_issued': 'Made a password reset link for',
+  'user.password_reset_requested': 'Password reset requested for',
+  'user.stakeholder_linked': 'Linked a stakeholder to',
+  'user.stakeholder_unlinked': 'Unlinked the stakeholder of',
+  'exercise.requested': 'Requested to exercise',
+  'exercise.approved': 'Approved the exercise of',
+  'exercise.rejected': 'Rejected the exercise of',
+  'security.exercised': 'Recorded an exercise of',
+  'document.added': 'Added the document',
+  'document.removed': 'Removed the document',
 }
 
 export const actionLabel = (action: string) => ACTIONS[action] ?? action

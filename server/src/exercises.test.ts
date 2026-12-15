@@ -57,6 +57,14 @@ const latest = async (auth: { cookie: string }) =>
 
 type Session = Awaited<ReturnType<typeof signIn>>
 
+/** The version a holder's equity view shows. */
+const viewed = async (holder: Session) =>
+  (
+    (await (
+      await call('GET', `/my-equity?asOf=${today()}`, undefined, holder)
+    ).json()) as { seq: number }
+  ).seq
+
 const today = () => new Date().toISOString().slice(0, 10)
 
 const replace = async (admin: Session) => {
@@ -131,8 +139,9 @@ describe('exercise requests', () => {
     await call('POST', `/invitations/${boss.inviteUrl.split('/invite/')[1]}`, {
       password: 'a long admin password',
     })
+    const basedOn = await viewed(dev)
     const request = (body: object) =>
-      call('POST', '/my-equity/exercises', body, dev)
+      call('POST', '/my-equity/exercises', { basedOn, ...body }, dev)
     const ask = requestData()
 
     assert.equal((await request({ ...ask, payment: ' ' })).status, 400)
@@ -226,6 +235,37 @@ describe('exercise requests', () => {
     )
   })
 
+  test('a linked viewer requests an exercise only for the cap table they observed', async () => {
+    const admin = await signIn('admin')
+    const viewer = await signIn('viewer')
+    const observed = await replace(admin)
+    const seq = await replace(admin)
+    const account = db
+      .prepare("SELECT id FROM user WHERE username = 'viewer'")
+      .get()
+    assert.ok(account)
+    const link = await call(
+      'PUT',
+      `/users/${account['id']}/stakeholder`,
+      { stakeholderId: 'sh-dev', packageSeq: seq },
+      admin,
+    )
+    assert.equal(link.status, 200)
+    const request = (basedOn: number) =>
+      call(
+        'POST',
+        '/my-equity/exercises',
+        { ...requestData(), basedOn },
+        viewer,
+      )
+    assert.equal((await request(observed)).status, 409)
+    assert.equal((await request(seq)).status, 200)
+    const own = await call('GET', '/my-equity/exercises', undefined, viewer)
+    const entries = await own.json()
+    assert.equal(entries.length, 1)
+    assert.equal(entries[0].status, 'pending')
+  })
+
   test('a pending request does not reserve the same ID in a replacement', async () => {
     const admin = await signIn('admin')
     const old = await inviteHolder(
@@ -233,7 +273,7 @@ describe('exercise requests', () => {
       'old-holder@example.com',
       await replace(admin),
     )
-    const ask = requestData()
+    const ask = { ...requestData(), basedOn: await viewed(old) }
     const made = await call('POST', '/my-equity/exercises', ask, old)
     assert.equal(made.status, 200)
     const { id } = await made.json()
@@ -245,12 +285,17 @@ describe('exercise requests', () => {
       (await call('POST', '/my-equity/exercises', ask, old)).status,
       403,
     )
+    const fresh = { ...ask, basedOn: seq }
     assert.equal(
       (await call('POST', '/my-equity/exercises', ask, holder)).status,
+      409,
+    )
+    assert.equal(
+      (await call('POST', '/my-equity/exercises', fresh, holder)).status,
       200,
     )
     assert.equal(
-      (await call('POST', '/my-equity/exercises', ask, holder)).status,
+      (await call('POST', '/my-equity/exercises', fresh, holder)).status,
       409,
     )
   })
@@ -262,7 +307,7 @@ describe('exercise requests', () => {
       'original-holder@example.com',
       await replace(admin),
     )
-    const ask = requestData()
+    const ask = { ...requestData(), basedOn: await viewed(holder) }
     const made = await call('POST', '/my-equity/exercises', ask, holder)
     assert.equal(made.status, 200)
     const { id } = await made.json()

@@ -102,6 +102,7 @@ describe('accounts', () => {
       username: 'dev@example.com',
       role: 'holder',
       stakeholderId: 'sh-dev',
+      stakeholderLineage: packageSeq,
     })
     assert.equal(
       (await call('GET', `/invitations/${token(inviteUrl)}`)).status,
@@ -255,17 +256,19 @@ describe('accounts', () => {
       (await call('DELETE', `/users/${id('admin')}`, undefined, admin)).status,
       409,
     )
-    assert.equal(
-      (
-        await call(
-          'PATCH',
-          `/users/${id('dev@example.com')}`,
-          { role: 'admin' },
-          admin,
-        )
-      ).status,
-      404,
-    )
+    for (const role of ['viewer', 'holder']) {
+      assert.equal(
+        (
+          await call(
+            'PATCH',
+            `/users/${id('dev@example.com')}`,
+            { role },
+            admin,
+          )
+        ).status,
+        200,
+      )
+    }
     const promoted = await call(
       'PATCH',
       `/users/${id('reader')}`,

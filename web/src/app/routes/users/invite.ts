@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal } from '@angular/core'
+import { Component, inject, signal } from '@angular/core'
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop'
 import {
   type AbstractControl,
@@ -127,7 +127,7 @@ const emailOf = ({ contact_info, primary_contact }: Stakeholder) =>
               <input tuiComboBox formControlName="stakeholder" />
               <tui-data-list-wrapper
                 *tuiDropdown
-                [items]="stakeholders() | tuiFilterByInput"
+                [items]="users.unlinkedStakeholders() | tuiFilterByInput"
               />
             </tui-textfield>
             <tui-error formControlName="stakeholder" />
@@ -189,9 +189,9 @@ const emailOf = ({ contact_info, primary_contact }: Stakeholder) =>
 })
 class Invite {
   private readonly api = inject(ApiService)
-  private readonly users = inject(UsersService)
   private readonly capTable = inject(CapTableService)
 
+  protected readonly users = inject(UsersService)
   protected readonly context =
     injectContext<
       TuiDialogContext<
@@ -225,11 +225,6 @@ class Invite {
   protected readonly holder = toSignal(
     this.form.controls.role.valueChanges.pipe(map(role => role === 'holder')),
     { initialValue: true },
-  )
-  protected readonly stakeholders = computed(() =>
-    (this.capTable.package()?.stakeholders ?? []).filter(
-      s => !this.users.byStakeholder().has(s.id),
-    ),
   )
 
   constructor() {
