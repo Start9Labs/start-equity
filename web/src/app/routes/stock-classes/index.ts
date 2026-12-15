@@ -130,6 +130,45 @@ import { SessionService } from '../../services/session.service'
               </tr>
             }
           </tbody>
+          @if (s.issuerAuthorized !== undefined || admin()) {
+            @let company = service.package()!.issuer;
+            <tfoot>
+              <tr>
+                <td tuiTd colspan="2">All classes</td>
+                <td tuiTd class="g-num" data-label="Authorized">
+                  @if (s.issuerAuthorized === undefined) {
+                    –
+                  } @else {
+                    {{ s.issuerAuthorized | authorized }}
+                  }
+                </td>
+                <td tuiTd class="g-num" data-label="Outstanding">
+                  {{ s.totals.outstanding | quantity }}
+                </td>
+                <td tuiTd></td>
+                @if (admin()) {
+                  <td tuiTd class="g-num">
+                    <button
+                      tuiIconButton
+                      size="xs"
+                      appearance="flat-grayscale"
+                      iconStart="@tui.pencil"
+                      (click)="
+                        record(
+                          'issuer',
+                          company.id,
+                          company.legal_name,
+                          s.issuerAuthorized
+                        )
+                      "
+                    >
+                      Change the company's authorized shares
+                    </button>
+                  </td>
+                }
+              </tr>
+            </tfoot>
+          }
         </table>
       </div>
       <div tuiCardLarge="compact" appearance="floating">

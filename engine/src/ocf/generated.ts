@@ -1,9 +1,9 @@
-// Generated from the OCF 1.2.0 JSON Schemas by scripts/generate-ocf-types.mjs. Do not edit.
+// Generated from the OCF 1.2.1 JSON Schemas by scripts/generate-ocf-types.mjs. Do not edit.
 // Copyright © 2024 Open Cap Table Coalition. This software includes material derived from
-// https://github.com/Open-Cap-Table-Coalition/Open-Cap-Format-OCF/tree/v1.2.0/schema — see NOTICE.
+// https://github.com/Open-Cap-Table-Coalition/Open-Cap-Format-OCF/tree/v1.2.1/schema — see NOTICE.
 
 /**
- * JSON containing file type identifier and list of document objects
+ * JSON file schema defining a list of documents. Each object includes either a relative file path (within a ZIP archive) or a URI, an MD5 hash for integrity, and optional references to related OCF objects. This schema links unstructured legal files to structured cap table data.
  */
 export type DocumentsFile = File & {
   /**
@@ -59,6 +59,8 @@ export type ObjectType =
   | 'VESTING_TERMS'
   | 'FINANCING'
   | 'DOCUMENT'
+  | 'CE_STAKEHOLDER_RELATIONSHIP'
+  | 'CE_STAKEHOLDER_STATUS'
   | 'TX_ISSUER_AUTHORIZED_SHARES_ADJUSTMENT'
   | 'TX_STOCK_CLASS_CONVERSION_RATIO_ADJUSTMENT'
   | 'TX_STOCK_CLASS_AUTHORIZED_SHARES_ADJUSTMENT'
@@ -78,6 +80,7 @@ export type ObjectType =
   | 'TX_EQUITY_COMPENSATION_RELEASE'
   | 'TX_EQUITY_COMPENSATION_RETRACTION'
   | 'TX_EQUITY_COMPENSATION_TRANSFER'
+  | 'TX_EQUITY_COMPENSATION_REPRICING'
   | 'TX_PLAN_SECURITY_ACCEPTANCE'
   | 'TX_PLAN_SECURITY_CANCELLATION'
   | 'TX_PLAN_SECURITY_EXERCISE'
@@ -90,6 +93,7 @@ export type ObjectType =
   | 'TX_STOCK_CONVERSION'
   | 'TX_STOCK_ISSUANCE'
   | 'TX_STOCK_REISSUANCE'
+  | 'TX_STOCK_CONSOLIDATION'
   | 'TX_STOCK_REPURCHASE'
   | 'TX_STOCK_RETRACTION'
   | 'TX_STOCK_TRANSFER'
@@ -111,7 +115,7 @@ export type DocumentRelatedObjectsArray = ObjectReference[]
  */
 export type Md5 = string
 /**
- * JSON containing file type identifier and list of financings
+ * JSON file schema defining a list of financings. Each object represents a financing round, identified by name, date, and associated issuance IDs. Used to group and reference multiple issuances under a single financing event.
  */
 export type FinancingsFile = File & {
   /**
@@ -144,13 +148,13 @@ export type Financing = Object & {
  */
 export type Date = string
 /**
- * Top-level schema describing the OCF Manifest, which holds issuer information and references ocf files containing transactions, stakeholders, stock classes, etc.
+ * Top-level schema for an OCF package. Contains issuer metadata and references to all structured data files—stakeholders, stock classes, plans, valuations, vesting terms, transactions, documents, and financings. Also includes as_of and generated_at timestamps to ensure consistency and traceability across cap table snapshots.
  */
 export type OCFManifestFile = File & {
   /**
    * OCF Version Identifier -- the current semantic version (https://semver.org/spec/v2.0.0.html)
    */
-  ocf_version: '1.2.0'
+  ocf_version: '1.2.1'
   file_type: 'OCF_MANIFEST_FILE'
   issuer: Issuer
   as_of: Date
@@ -173,6 +177,8 @@ export type OCFManifestFile = File & {
  * Object describing the issuer of the cap table (the company whose cap table this is)
  */
 export type Issuer = Object & {
+  [k: string]: unknown | undefined
+} & {
   object_type?: 'ISSUER'
   /**
    * Legal name of the issuer
@@ -185,6 +191,10 @@ export type Issuer = Object & {
   formation_date: Date
   country_of_formation: CountryCode
   country_subdivision_of_formation?: CountrySubdivisionCode
+  /**
+   * The text name of state, province, or subdivision where the issuer company was legally formed if the code is not available
+   */
+  country_subdivision_name_of_formation?: string
   tax_ids?: IssuerTaxIDArray
   email?: Email
   phone?: Phone
@@ -201,7 +211,7 @@ export type Issuer = Object & {
  */
 export type CountryCode = string
 /**
- * Type representation of the second part of an ISO 3166-2 country subdivision code
+ * State, province, or equivalent identifier required for an address in this country
  */
 export type CountrySubdivisionCode = string
 /**
@@ -269,7 +279,7 @@ export type CapTableFinancingFileSArray = File1[]
  */
 export type CapTableDocumentFileSArray = File1[]
 /**
- * JSON containing file type identifier and list of stakeholders
+ * JSON file schema defining a list of stakeholders. Each object includes personal or institutional information, relationship to the issuer, contact info, tax IDs, addresses, and current status (e.g. ACTIVE, TERMINATED). Supports both individuals and institutions with rich, structured identity and role metadata.
  */
 export type StakeholdersFile = File & {
   /**
@@ -290,6 +300,8 @@ export type Stakeholder = Object & {
    */
   issuer_assigned_id?: string
   current_relationship?: StakeholderRelationshipType
+  current_relationships?: StakeholderRelationshipsArray
+  current_status?: StakeholderStatusType
   primary_contact?: ContactInfo
   contact_info?: ContactInfoWithoutName
   addresses?: StakeholderAddressArray
@@ -318,6 +330,23 @@ export type StakeholderRelationshipType =
   | 'NON_US_EMPLOYEE'
   | 'OFFICER'
   | 'OTHER'
+/**
+ * What is/are the current relationship(s) of the stakeholder to the issuer?
+ */
+export type StakeholderRelationshipsArray = StakeholderRelationshipType[]
+/**
+ * Enumeration of types of activity statuses for a stakeholder
+ */
+export type StakeholderStatusType =
+  | 'ACTIVE'
+  | 'LEAVE_OF_ABSENCE'
+  | 'TERMINATION_VOLUNTARY_OTHER'
+  | 'TERMINATION_VOLUNTARY_GOOD_CAUSE'
+  | 'TERMINATION_VOLUNTARY_RETIREMENT'
+  | 'TERMINATION_INVOLUNTARY_OTHER'
+  | 'TERMINATION_INVOLUNTARY_DEATH'
+  | 'TERMINATION_INVOLUNTARY_DISABILITY'
+  | 'TERMINATION_INVOLUNTARY_WITH_CAUSE'
 /**
  * Type representation of a primary contact person for a stakeholder (e.g. a fund)
  */
@@ -362,7 +391,7 @@ export type StakeholderAddressArray = Address[]
  */
 export type StakeholderTaxIDArray = TaxID[]
 /**
- * JSON containing file type identifier and list of stock classes
+ * JSON file schema defining a list of stock classes issued by the company. Each object includes metadata such as name, type (Common or Preferred), share authorization, par value, voting rights, and optional conversion rights into other stock classes.
  */
 export type StockClassesFile = File & {
   /**
@@ -492,9 +521,9 @@ export type NoteConversionMechanism = ConversionMechanism & {
  */
 export type NoteConversionMechanismInterestRatesArray = InterestRate[]
 /**
- * Enumeration of how the number of days are determined per period
+ * Enumeration of how the number of days are determined per period. `ACTUAL_360` counts the actual calendar days elapsed and divides by a 360-day year (Actual/360).
  */
-export type DayCountType = 'ACTUAL_365' | '30_360'
+export type DayCountType = 'ACTUAL_365' | '30_360' | 'ACTUAL_360'
 /**
  * Enumeration of interest payout types (e.g. deferred or cash payment)
  */
@@ -606,7 +635,7 @@ export type SharePriceBasedConversionMechanism = ConversionMechanism & {
 export type StockClassStockClassConversionRightsArray =
   StockClassConversionRight[]
 /**
- * JSON containing file type identifier and list of stock legend templates
+ * JSON file schema defining a list of stock legend templates. Each object includes a name and full legend text, used to annotate stock certificates with regulatory or contractual restrictions.
  */
 export type StockLegendTemplatesFile = File & {
   /**
@@ -632,7 +661,7 @@ export type StockLegendTemplate = Object & {
   comments?: unknown
 }
 /**
- * JSON containing file type identifier and list of stock plans
+ * JSON file schema defining a list of stock plans. Each plan includes metadata like name, approval dates, reserved shares, and associated stock class IDs. Supports both stock_class_id (deprecated) and stock_class_ids.
  */
 export type StockPlansFile = File & {
   /**
@@ -703,6 +732,7 @@ export type TransactionsFile = File & {
     | StockIssuance
     | WarrantIssuance
     | StockReissuance
+    | StockConsolidation
     | StockRepurchase
     | EquityCompensationRelease
     | ConvertibleRetraction
@@ -721,11 +751,15 @@ export type TransactionsFile = File & {
     | VestingStart
     | VestingEvent
     | StockPlanPoolAdjustment
+    | IssuerAuthorizedSharesAdjustment
+    | EquityCompensationRepricing
+    | StakeholderRelationshipChangeEvent
+    | StakeholderStatusChangeEvent
   )[]
   file_type: 'OCF_TRANSACTIONS_FILE'
 }
 /**
- * Object describing a convertible acceptance transaction
+ * Captures the formal acceptance of a convertible security by the stakeholder, recording the security ID, acceptance date, and optional comments.
  */
 export type ConvertibleAcceptance = Object &
   Transaction &
@@ -755,7 +789,7 @@ export type EquityCompensationAcceptance = Object &
     date?: unknown
   }
 /**
- * Object describing a stock acceptance transaction
+ * Records the acceptance of a stock security by a stakeholder, including the date and security ID, signaling the stakeholder’s acknowledgment or execution of rights under the stock instrument.
  */
 export type StockAcceptance = Object &
   Transaction &
@@ -768,7 +802,7 @@ export type StockAcceptance = Object &
     date?: unknown
   }
 /**
- * Object describing a warrant acceptance transaction
+ * Object schema describing the acceptance of a warrant security by a stakeholder. Records the date and security ID, signaling the stakeholder’s acknowledgment or execution of rights under the warrant instrument.
  */
 export type WarrantAcceptance = Object &
   Transaction &
@@ -781,7 +815,7 @@ export type WarrantAcceptance = Object &
     date?: unknown
   }
 /**
- * Object describing a cancellation of a convertible security
+ * Describes the cancellation of a convertible security, including the amount voided, reason for cancellation, and optional reference to a remaining balance security.
  */
 export type ConvertibleCancellation = Object &
   Transaction &
@@ -817,7 +851,7 @@ export type EquityCompensationCancellation = Object &
     reason_text?: unknown
   }
 /**
- * Object describing a cancellation of a stock security
+ * Records the cancellation of a stock security, including the quantity cancelled, effective date, reason for cancellation, and reference to the affected security. Used to reduce or nullify previously issued stock holdings.
  */
 export type StockCancellation = Object &
   Transaction &
@@ -833,7 +867,7 @@ export type StockCancellation = Object &
     reason_text?: unknown
   }
 /**
- * Object describing a cancellation of a warrant security
+ * Object schema describing the cancellation of a warrant security. Specifies the quantity canceled, reason for cancellation, and optionally a balance_security_id for tracking remaining shares. Used to reduce or eliminate a previously issued warrant.
  */
 export type WarrantCancellation = Object &
   Transaction &
@@ -849,7 +883,7 @@ export type WarrantCancellation = Object &
     reason_text?: unknown
   }
 /**
- * Object describing a conversion of a convertible security
+ * Records the conversion of an existing stock security into one or more new securities, specifying the quantity converted and resulting security identifiers.
  */
 export type ConvertibleConversion = Object &
   Transaction &
@@ -881,7 +915,7 @@ export type ConvertibleConversion = Object &
  */
 export type SecurityConversionResultingSecurityIDArray = string[]
 /**
- * Object describing a conversion of stock
+ * Records the conversion of an existing stock security into one or more new securities, specifying the quantity converted and resulting security identifiers.
  */
 export type StockConversion = Object &
   Transaction &
@@ -924,7 +958,7 @@ export type EquityCompensationExercise = Object &
  */
 export type SecurityExerciseResultingSecurityIDArray = string[]
 /**
- * Object describing a warrant exercise transaction
+ * Object schema describing a warrant exercise transaction. Captures the trigger that caused the exercise, the resulting security IDs, and optional consideration text. Used to convert warrant rights into actual equity holdings.
  */
 export type WarrantExercise = Object &
   Transaction &
@@ -1113,9 +1147,15 @@ export type UnspecifiedConversionTrigger = ConversionTrigger & {
   conversion_right: unknown
 }
 /**
+ * Version dispatcher for the equity-compensation issuance transaction. The stable public `$id` accepts either the current shape (v1, which references vesting via `vesting_terms_id`) or the forward-looking shape (v2, which references a v2 vesting template via `vesting_template_id` and carries the per-grant `vesting_start_date`) during the transition window.
+ */
+export type EquityCompensationIssuance =
+  | ObjectEquityCompensationIssuanceTransactionV1
+  | ObjectEquityCompensationIssuanceTransactionV2
+/**
  * Object describing securities issuance transaction by the issuer and held by a stakeholder as a form of compensation (as noted elsewhere, RSAs are not included here intentionally and should be modelled using Stock Issuances).
  */
-export type EquityCompensationIssuance = Object &
+export type ObjectEquityCompensationIssuanceTransactionV1 = Object &
   Transaction &
   SecurityTransaction &
   Issuance &
@@ -1225,7 +1265,104 @@ export type PeriodType = 'DAYS' | 'MONTHS' | 'YEARS'
  */
 export type PlanSecurityTerminationWindowArray = TerminationWindow[]
 /**
- * Object describing a stock issuance transaction by the issuer and held by a stakeholder
+ * Forward-looking equity-compensation issuance. Field-for-field equivalent to v1 except that the DAG-based `vesting_terms_id` is replaced with `vesting_template_id` (refs a v2 vesting template) and the per-grant vesting commencement date is carried here as `vesting_start_date` (absorbing the role of the now-planned-for-deprecation vesting-start transaction). Self-contained (no `allOf` inheritance) per the version-shape convention.
+ */
+export type ObjectEquityCompensationIssuanceTransactionV2 = (
+  | {
+      compensation_type?: 'OPTION'
+    }
+  | {
+      compensation_type?: 'OPTION_NSO'
+    }
+  | {
+      compensation_type?: 'OPTION_ISO'
+    }
+  | {
+      compensation_type?: 'RSU'
+    }
+  | {
+      compensation_type?: 'CSAR'
+    }
+  | {
+      compensation_type?: 'SSAR'
+    }
+) & {
+  /**
+   * Identifier for this transaction.
+   */
+  id: string
+  /**
+   * Unstructured text comments related to and stored for the object.
+   */
+  comments?: string[]
+  /**
+   * This is done to avoid a breaking change as we work towards a bigger restructure of the equity types in v2.0.0. `TX_PLAN_SECURITY_ISSUANCE` will be deprecated in v2.0.0
+   */
+  object_type: 'TX_PLAN_SECURITY_ISSUANCE' | 'TX_EQUITY_COMPENSATION_ISSUANCE'
+  date: Date
+  /**
+   * Identifier for the security created by this issuance. Other transactions (vesting event, exercise, cancellation, etc.) reference this id.
+   */
+  security_id: string
+  /**
+   * Human-readable identifier for the security (e.g. 'CN-1').
+   */
+  custom_id: string
+  /**
+   * Identifier of the stakeholder holding legal title to the security.
+   */
+  stakeholder_id: string
+  board_approval_date?: Date
+  stockholder_approval_date?: Date
+  /**
+   * Unstructured text description of consideration provided in exchange for the issuance.
+   */
+  consideration_text?: string
+  /**
+   * Security law exemptions (and applicable jurisdictions) for this security.
+   */
+  security_law_exemptions: SecurityExemption[]
+  /**
+   * If the security was issued from a stock plan, the plan's id. Plan-less options are valid and omit this field.
+   */
+  stock_plan_id?: string
+  /**
+   * The stock class the security exercises/settles into. Important for plan-less options and plans that support multiple share classes.
+   */
+  stock_class_id?: string
+  compensation_type: CompensationType
+  option_grant_type?: OptionType
+  quantity: Numeric
+  exercise_price?: Monetary
+  base_price?: Monetary
+  /**
+   * If true, the security is exercisable prior to completion of vesting; the schedule then governs a right-of-repurchase lapse rather than the right-to-exercise.
+   */
+  early_exercisable?: boolean
+  vesting_start_date?: Date
+  /**
+   * Identifier of the v2 vesting template the security is subject to. If neither `vesting_template_id` nor `vestings` is present, the security is fully vested at issuance. The template's statements anchor to `vesting_start_date` (carried on this same transaction); a statement may additionally carry an `event_condition` whose firing is recorded by a v2 vesting-event transaction.
+   */
+  vesting_template_id?: string
+  vestings?: EquityCompensationIssuanceVestingsArray1
+  /**
+   * Expiration date of the security, or null if it does not expire.
+   */
+  expiration_date: null | Date
+  termination_exercise_windows: PlanSecurityTerminationWindowArray1
+}
+/**
+ * Optional materialized projection of exact vesting dates and amounts. A grant may be described by the declarative template (`vesting_template_id`), by this imperative event list, or by both; when both are present an external tool confirms they agree.
+ *
+ * @minItems 1
+ */
+export type EquityCompensationIssuanceVestingsArray1 = [Vesting, ...Vesting[]]
+/**
+ * Exercise periods applicable after a termination, by reason.
+ */
+export type PlanSecurityTerminationWindowArray1 = TerminationWindow[]
+/**
+ * Describes the issuance of stock, including the date, quantity, per-share issuance price, and related security.
  */
 export type StockIssuance = Object &
   Transaction &
@@ -1337,7 +1474,7 @@ export type QuantitySourceType =
   | 'INSTRUMENT_MAX'
   | 'INSTRUMENT_MIN'
 /**
- * Object describing a re-issuance of stock
+ * Describes a stock reissuance transaction, including date, quantity, per-share reissuance price, and related security.
  */
 export type StockReissuance = Object &
   Transaction &
@@ -1365,7 +1502,31 @@ export type IdOfStockClassSplitTransaction = string
  */
 export type ReasonForStockReissuance = string
 /**
- * Object describing a stock repurchase transaction
+ * Describes a stock consolidation, where multiple shares are combined into a single share, with an optional ratio of shares to be consolidated.
+ */
+export type StockConsolidation = Object &
+  Transaction &
+  Consolidation & {
+    object_type?: 'TX_STOCK_CONSOLIDATION'
+    id?: unknown
+    comments?: unknown
+    security_ids?: unknown
+    date?: unknown
+    resulting_security_id?: unknown
+    reason_text?: unknown
+  }
+/**
+ * Array of identifiers for the security (or securities) being consolidation as a result of the transaction
+ *
+ * @minItems 1
+ */
+export type ConsolidationSecurityIDsArray = [string, ...string[]]
+/**
+ * Free-form human-readable reason for stock consolidation
+ */
+export type ReasonForStockConsolidation = string
+/**
+ * Object describing the repurchase of a stock security, including date, quantity, per-share repurchase price, and related security.
  */
 export type StockRepurchase = Object &
   Transaction &
@@ -1407,7 +1568,7 @@ export type EquityCompensationRelease = Object &
  */
 export type SecurityReleaseResultingSecurityIDArray = string[]
 /**
- * Object describing a retraction of a convertible security
+ * Describes the retraction (i.e. cancellation or withdrawal) of a convertible security, including the date, the reason, and the security being retracted.
  */
 export type ConvertibleRetraction = Object &
   Transaction &
@@ -1439,7 +1600,7 @@ export type EquityCompensationRetraction = Object &
     reason_text?: unknown
   }
 /**
- * Object describing a retraction of a stock security
+ * Object schema describing the retraction (i.e., nullification or undoing) of a stock security, including date, reason, and reference to the affected security.
  */
 export type StockRetraction = Object &
   Transaction &
@@ -1453,7 +1614,7 @@ export type StockRetraction = Object &
     reason_text?: unknown
   }
 /**
- * Object describing a retraction of a warrant security
+ * Object schema describing the retraction of a warrant. Records the transaction date, associated security, and reason for the retraction. Used to remove or void warrant securities from the cap table.
  */
 export type WarrantRetraction = Object &
   Transaction &
@@ -1467,7 +1628,7 @@ export type WarrantRetraction = Object &
     reason_text?: unknown
   }
 /**
- * Object describing which stock plan pool a particular security's shares were returned to upon cancellation.
+ * Describes the return of cancelled shares to a specific stock plan pool, including the quantity returned, the stock plan and security involved, and the reason for the return.
  */
 export type StockPlanReturnToPool = Object &
   Transaction &
@@ -1484,7 +1645,7 @@ export type StockPlanReturnToPool = Object &
     stock_plan_id?: unknown
   }
 /**
- * Object describing a split of a stock class
+ * Records a stock split event, specifying the split ratio and resulting security IDs.
  */
 export type StockClassSplit = Object &
   Transaction &
@@ -1497,7 +1658,7 @@ export type StockClassSplit = Object &
     split_ratio: Ratio
   }
 /**
- * Object describing the conversion ratio adjustment of a stock class that has a RatioConversionMechanism conversion mechanism where there was an actual repricing due to a down-round. The actual determination of the new conversion ratio / conversion price is calculated outside of OCF, so the specific mechanism - e.g. broad-based weighted-average anti-dilution protection vs. full ratchet anti-dilution protection.
+ * Records a change in the conversion ratio adjustment of a stock class (typically due to anti-dilution protection / repricing due to a down-round) by specifying a new RATIO_CONVERSION mechanism, with updated price, ratio, and rounding method. The actual determination of the new conversion ratio / conversion price is calculated outside of OCF, so the specific mechanism - e.g. broad-based weighted-average anti-dilution protection vs. full ratchet anti-dilution protection.
  */
 export type StockClassConversionRatioAdjustment = Object &
   Transaction &
@@ -1510,7 +1671,7 @@ export type StockClassConversionRatioAdjustment = Object &
     new_ratio_conversion_mechanism: RatioConversionMechanism
   }
 /**
- * Object describing an event to change the number of authorized shares of a stock class.
+ * Records a change in the authorized shares for a stock class, specifying the new authorized share amount and referencing the stock class affected.
  */
 export type StockClassAuthorizedSharesAdjustment = Object &
   Transaction &
@@ -1525,7 +1686,7 @@ export type StockClassAuthorizedSharesAdjustment = Object &
     stockholder_approval_date?: Date
   }
 /**
- * Object describing a transfer or secondary sale of a convertible security
+ * Records the transfer or sale of a convertible security, specifying the amount exchanged, the resulting new securities, and the original security ID. Supports tracking partial transfers and associated monetary consideration.
  */
 export type ConvertibleTransfer = Object &
   Transaction &
@@ -1569,7 +1730,7 @@ export type EquityCompensationTransfer = Object &
     resulting_security_ids?: unknown
   }
 /**
- * Object describing a transfer or secondary sale of a stock security
+ * Object schema describing a stock transfer or secondary sale transaction, resulting in one or more new securities.
  */
 export type StockTransfer = Object &
   Transaction &
@@ -1586,7 +1747,7 @@ export type StockTransfer = Object &
     resulting_security_ids?: unknown
   }
 /**
- * Object describing a transfer or secondary sale of a warrant security
+ * Object schema describing the transfer or secondary sale of a warrant. Captures quantity transferred, resulting security IDs, balance security (if partial), and optional consideration text. Used to track changes in ownership of warrant instruments.
  */
 export type WarrantTransfer = Object &
   Transaction &
@@ -1603,7 +1764,7 @@ export type WarrantTransfer = Object &
     resulting_security_ids?: unknown
   }
 /**
- * Object describing an acceleration of vesting, in which additional shares vest ahead of the schedule specified in security's vesting terms.
+ * Object schema describing a vesting acceleration transaction, where additional shares vest earlier than planned under the security’s vesting terms.
  */
 export type VestingAcceleration = Object &
   Transaction &
@@ -1620,9 +1781,13 @@ export type VestingAcceleration = Object &
     security_id?: unknown
   }
 /**
+ * Version dispatcher for the vesting-start transaction. Its single shape (v1) is marked `planned_deprecation`: still fully supported in the current/stable surface, but the vesting commencement date it carried moves onto the issuance (`EquityCompensationIssuance.vesting_start_date`) in the shape OCF is moving toward, so this transaction is omitted from the `unstable` preview.
+ */
+export type VestingStart = ObjectVestingStartTransactionV1
+/**
  * Object describing the transaction of vesting schedule start / commencement associated with a security
  */
-export type VestingStart = Object &
+export type ObjectVestingStartTransactionV1 = Object &
   Transaction &
   SecurityTransaction & {
     object_type?: 'TX_VESTING_START'
@@ -1636,9 +1801,14 @@ export type VestingStart = Object &
     security_id?: unknown
   }
 /**
+ * Version dispatcher for the vesting-event transaction. The stable public `$id` accepts either the current DAG-condition shape (v1) or the forward-looking named-event shape (v2) during the transition window.
+ */
+export type VestingEvent =
+  ObjectVestingEventTransactionV1 | ObjectVestingEventTransactionV2
+/**
  * Object describing the transaction of an non-schedule-driven vesting event associated with a security
  */
-export type VestingEvent = Object &
+export type ObjectVestingEventTransactionV1 = Object &
   Transaction &
   SecurityTransaction & {
     object_type?: 'TX_VESTING_EVENT'
@@ -1652,7 +1822,7 @@ export type VestingEvent = Object &
     security_id?: unknown
   }
 /**
- * Object describing the change in the size of a Stock Plan pool.
+ * Describes an adjustment to a stock plan pool, including the quantity added or removed, the stock plan and security involved, and the reason for the adjustment.
  */
 export type StockPlanPoolAdjustment = Object &
   Transaction &
@@ -1667,7 +1837,64 @@ export type StockPlanPoolAdjustment = Object &
     shares_reserved: Numeric
   }
 /**
- * JSON containing file type identifier and list of valuations
+ * Object describing an event to change the number of authorized shares at the issuer level.
+ */
+export type IssuerAuthorizedSharesAdjustment = Object &
+  Transaction &
+  IssuerTransaction & {
+    object_type?: 'TX_ISSUER_AUTHORIZED_SHARES_ADJUSTMENT'
+    id?: unknown
+    comments?: unknown
+    date?: unknown
+    issuer_id?: unknown
+    new_shares_authorized: Numeric
+    board_approval_date?: Date
+    stockholder_approval_date?: Date
+  }
+/**
+ * Object describing an event that adjusts the exercise price of existing equity compensation, typically done when the current share price falls significantly below the set exercise price, rendering an option underwater.
+ */
+export type EquityCompensationRepricing = Object &
+  Transaction &
+  SecurityTransaction & {
+    object_type?: 'TX_EQUITY_COMPENSATION_REPRICING'
+    id?: unknown
+    comments?: unknown
+    date?: unknown
+    security_id?: unknown
+    new_exercise_price: Monetary
+  }
+/**
+ * Object describing a change event for the relationship(s) between the stakeholder and the issuer
+ */
+export type StakeholderRelationshipChangeEvent = Object &
+  Transaction &
+  StakeholderChangeEvent & {
+    [k: string]: unknown | undefined
+  } & {
+    object_type?: 'CE_STAKEHOLDER_RELATIONSHIP'
+    relationship_started?: StakeholderRelationshipType
+    relationship_ended?: StakeholderRelationshipType
+    id?: unknown
+    comments?: unknown
+    date?: unknown
+    stakeholder_id?: unknown
+  }
+/**
+ * Object describing a change event for the activity status of this stakeholder
+ */
+export type StakeholderStatusChangeEvent = Object &
+  Transaction &
+  StakeholderChangeEvent & {
+    object_type?: 'CE_STAKEHOLDER_STATUS'
+    new_status: StakeholderStatusType
+    id?: unknown
+    comments?: unknown
+    date?: unknown
+    stakeholder_id?: unknown
+  }
+/**
+ * JSON file schema defining a list of valuation objects used in cap tables. Each object includes effective date, stock class ID, valuation type, and price per share, among other fields.
  */
 export type ValuationsFile = File & {
   /**
@@ -1702,7 +1929,7 @@ export type Valuation = Object & {
  */
 export type ValuationType = '409A'
 /**
- * JSON containing file type identifier and list of vesting terms
+ * JSON file schema defining a list of vesting term objects. Each object includes a vesting schedule name, allocation type, and a graph of vesting conditions with fixed or proportional tranches triggered by dates, events, or relative timing. Enables detailed modeling of vesting logic, including cliffs, linear schedules, and custom triggers.
  */
 export type VestingTermsFile = File & {
   /**
@@ -1712,9 +1939,13 @@ export type VestingTermsFile = File & {
   file_type: 'OCF_VESTING_TERMS_FILE'
 }
 /**
+ * Version dispatcher for vesting terms. The stable public `$id` accepts either the current condition-DAG shape (v1) or the forward-looking ordered-statement template shape (v2) during the transition window.
+ */
+export type VestingTerms = ObjectVestingTermsV1 | ObjectVestingTermsV2
+/**
  * Object describing the terms under which a security vests
  */
-export type VestingTerms = Object & {
+export type ObjectVestingTermsV1 = Object & {
   object_type?: 'VESTING_TERMS'
   /**
    * Concise name for the vesting schedule
@@ -1860,6 +2091,7 @@ export type VestingPeriodInDays = VestingPeriod & {
   length?: unknown
   type?: 'DAYS'
   occurrences?: unknown
+  cliff_installment?: unknown
 }
 /**
  * Describes a period of time expressed in months (e.g. 3 months) for use in Vesting Terms.
@@ -1869,6 +2101,7 @@ export type VestingPeriodInMonths = VestingPeriod & {
   type?: 'MONTHS'
   occurrences?: unknown
   day_of_month: VestingDayOfMonth
+  cliff_installment?: unknown
 }
 /**
  * Enumeration representing a vesting "day of month". Since not all months have 29, 30, or 31 days, this enum requires those values to also specify an overflow behavior.
@@ -1916,6 +2149,18 @@ export type VestingEventTrigger = VestingConditionTrigger & {
   type?: 'VESTING_EVENT'
 }
 /**
+ * Enumeration representing a vesting "day of month". The v2 successor to the 32-value `VestingDayOfMonth` enum in v1.
+ *  - `VESTING_START_DAY` vests on the same day of the month as the `vesting_start_date`, clamping down to the last day of the month in months that are too short; e.g. a Jan 31 start accrues on Feb 28/29, Mar 31, Apr 30, etc. (default).
+ *  - `FIRST_DAY_OF_MONTH` always vests on the 1st of the month.
+ *  - `LAST_DAY_OF_MONTH` always vests on the calendar last day of the month (28/29/30/31).
+ *  - `VESTING_START_DAY_MINUS_ONE` vests one calendar day before `VESTING_START_DAY`. The start-day anchor is clamped first, then a single day is subtracted; e.g. a Jan 31 start accrues on Feb 27/28, Mar 30, Apr 29.
+ */
+export type VestingDayOfMonthPolicy =
+  | 'VESTING_START_DAY'
+  | 'FIRST_DAY_OF_MONTH'
+  | 'LAST_DAY_OF_MONTH'
+  | 'VESTING_START_DAY_MINUS_ONE'
+/**
  * An object that represents a plan security acceptance transaction, which is just a compatibility wrapper for an Equity Compensation Acceptance.
  */
 export type PlanSecurityAcceptance = EquityCompensationAcceptance & {
@@ -1924,21 +2169,6 @@ export type PlanSecurityAcceptance = EquityCompensationAcceptance & {
    */
   object_type?: 'TX_PLAN_SECURITY_ACCEPTANCE'
 }
-/**
- * Object describing an event to change the number of authorized shares at the issuer level.
- */
-export type IssuerAuthorizedSharesAdjustment = Object &
-  Transaction &
-  IssuerTransaction & {
-    object_type?: 'TX_ISSUER_AUTHORIZED_SHARES_ADJUSTMENT'
-    id?: unknown
-    comments?: unknown
-    date?: unknown
-    issuer_id?: unknown
-    new_shares_authorized: Numeric
-    board_approval_date?: Date
-    stockholder_approval_date?: Date
-  }
 /**
  * Object describing a plan security cancellation (which is a compatibility wrapper for Equity Compensation Cancellation)
  */
@@ -2010,6 +2240,9 @@ export interface All {
   objects_transactions_cancellation_PlanSecurityCancellation?: PlanSecurityCancellation
   objects_transactions_cancellation_StockCancellation?: StockCancellation
   objects_transactions_cancellation_WarrantCancellation?: WarrantCancellation
+  objects_transactions_change_event_StakeholderRelationshipChangeEvent?: StakeholderRelationshipChangeEvent
+  objects_transactions_change_event_StakeholderStatusChangeEvent?: StakeholderStatusChangeEvent
+  objects_transactions_consolidation_StockConsolidation?: StockConsolidation
   objects_transactions_conversion_ConvertibleConversion?: ConvertibleConversion
   objects_transactions_conversion_StockConversion?: StockConversion
   objects_transactions_exercise_EquityCompensationExercise?: EquityCompensationExercise
@@ -2020,9 +2253,12 @@ export interface All {
   objects_transactions_issuance_PlanSecurityIssuance?: PlanSecurityIssuance
   objects_transactions_issuance_StockIssuance?: StockIssuance
   objects_transactions_issuance_WarrantIssuance?: WarrantIssuance
+  'objects_transactions_issuance_versions_EquityCompensationIssuance.v1'?: ObjectEquityCompensationIssuanceTransactionV1
+  'objects_transactions_issuance_versions_EquityCompensationIssuance.v2'?: ObjectEquityCompensationIssuanceTransactionV2
   objects_transactions_reissuance_StockReissuance?: StockReissuance
   objects_transactions_release_EquityCompensationRelease?: EquityCompensationRelease
   objects_transactions_release_PlanSecurityRelease?: PlanSecurityRelease
+  objects_transactions_repricing_EquityCompensationRepricing?: EquityCompensationRepricing
   objects_transactions_repurchase_StockRepurchase?: StockRepurchase
   objects_transactions_retraction_ConvertibleRetraction?: ConvertibleRetraction
   objects_transactions_retraction_EquityCompensationRetraction?: EquityCompensationRetraction
@@ -2039,6 +2275,11 @@ export interface All {
   objects_transactions_vesting_VestingAcceleration?: VestingAcceleration
   objects_transactions_vesting_VestingEvent?: VestingEvent
   objects_transactions_vesting_VestingStart?: VestingStart
+  'objects_transactions_vesting_versions_VestingEvent.v1'?: ObjectVestingEventTransactionV1
+  'objects_transactions_vesting_versions_VestingEvent.v2'?: ObjectVestingEventTransactionV2
+  'objects_transactions_vesting_versions_VestingStart.v1'?: ObjectVestingStartTransactionV1
+  'objects_versions_VestingTerms.v1'?: ObjectVestingTermsV1
+  'objects_versions_VestingTerms.v2'?: ObjectVestingTermsV2
 }
 /**
  * Abstract file to be extended by all other files
@@ -2399,6 +2640,17 @@ export interface Reissuance {
   reason_text?: ReasonForStockReissuance
 }
 /**
+ * Abstract object describing a security transfer or secondary sale transaction
+ */
+export interface Consolidation {
+  /**
+   * Identifier for the security that holds the consolidated balance from this transaction
+   */
+  resulting_security_id: string
+  security_ids: ConsolidationSecurityIDsArray
+  reason_text?: ReasonForStockConsolidation
+}
+/**
  * Abstract object describing common properties to a repurchase transaction
  */
 export interface Repurchase {
@@ -2482,6 +2734,47 @@ export interface Transfer {
   resulting_security_ids: SecurityTransferResultingSecurityIDArray
 }
 /**
+ * Forward-looking vesting-event shape. Witnesses that a named vesting event has fired for a given security on a given date. Any VestingStatement on the security's template whose `event_condition.event_id` matches this transaction's `event_id` resolves its anchor at this firing. Self-contained (no `allOf` inheritance) per the version-shape convention.
+ */
+export interface ObjectVestingEventTransactionV2 {
+  /**
+   * Identifier for this transaction.
+   */
+  id: string
+  /**
+   * Unstructured text comments related to and stored for the object.
+   */
+  comments?: string[]
+  object_type: 'TX_VESTING_EVENT'
+  date: Date
+  /**
+   * Identifier of the security whose VestingStatement(s) reference this event. The firing is scoped to a single security; cross-grant fan-out of one underlying event is represented by emitting one transaction per affected security.
+   */
+  security_id: string
+  /**
+   * Identifier of the named event that fired. Matches `event_id` on the `event_condition` of some VestingStatement on this security's template.
+   */
+  event_id: string
+}
+/**
+ * Abstract transaction object to be extended by all transaction objects that affect the issuer
+ */
+export interface IssuerTransaction {
+  /**
+   * Identifier of the Issuer object, a subject of this transaction
+   */
+  issuer_id: string
+}
+/**
+ * Abstract change event "transaction" object to be extended by all change event "transaction" objects that affect a stakeholder
+ */
+export interface StakeholderChangeEvent {
+  /**
+   * Identifier of the Stakeholder object, a subject of this change event "transaction"
+   */
+  stakeholder_id: string
+}
+/**
  * Describes a fractional portion (ratio) of shares associated with a Vesting Condition
  */
 export interface VestingConditionPortion {
@@ -2514,13 +2807,90 @@ export interface VestingPeriod {
    * The number of times this vesting period triggers. If vesting occurs monthly for 36 months, for example, this would be `36`
    */
   occurrences: number
+  /**
+   * If specified, the 1-indexed vesting installment at which the cliff condition occurs. If this field is not provided or less than 2, it is treated as as if no cliff applies.
+   */
+  cliff_installment?: number
 }
 /**
- * Abstract transaction object to be extended by all transaction objects that affect the issuer
+ * Forward-looking vesting terms: a reusable schedule expressed as an ordered list of vesting statements that together describe how a grant vests over time, anchored at the issuance's `vesting_start_date`. Replaces the v1 condition-DAG with a flat, ordered template and assumes CUMULATIVE_ROUND_DOWN allocation throughout. Self-contained (no `allOf` inheritance) per the version-shape convention.
  */
-export interface IssuerTransaction {
+export interface ObjectVestingTermsV2 {
   /**
-   * Identifier of the Issuer object, a subject of this transaction
+   * Identifier the issuance's `vesting_template_id` references.
    */
-  issuer_id: string
+  id: string
+  /**
+   * Unstructured text comments related to and stored for the object.
+   */
+  comments?: string[]
+  object_type: 'VESTING_TERMS'
+  /**
+   * Ordered list of vesting statements. They chain implicitly by their `order` field rather than via explicit graph edges.
+   *
+   * @minItems 1
+   */
+  statements: [
+    ScheduledVestingStatement | MilestoneVestingStatement,
+    ...(ScheduledVestingStatement | MilestoneVestingStatement)[],
+  ]
+}
+/**
+ * A vesting statement that vests on a time grid: it always carries a `schedule`, and may also carry an `event_condition` (DATE when bare, HYBRID when gated). One of the two shapes a `VestingTerms` (v2) statement can take.
+ */
+export interface ScheduledVestingStatement {
+  /**
+   * 1-indexed position of this statement within the template. Scheduled Vesting Statements chain implicitly in this order.
+   */
+  order: number
+  schedule: VestingScheduleSegment
+  event_condition?: VestingEventCondition
+  percentage: Numeric
+}
+/**
+ * The time-schedule axis of a VestingStatement. Present ⟺ the statement vests on a time grid; absent ⟺ a pure milestone that vests only when its `event_condition` fires. Total segment duration is `occurrences * period` in `period_type` units.
+ */
+export interface VestingScheduleSegment {
+  /**
+   * Number of installments in this segment.
+   */
+  occurrences: number
+  /**
+   * Length of one installment, in `period_type` units. Total segment duration is `occurrences * period`.
+   */
+  period: number
+  period_type: PeriodType
+  vesting_day_of_month?: VestingDayOfMonthPolicy
+  cliff?: VestingScheduleCliff
+}
+/**
+ * A cliff on a v2 vesting schedule, expressed as a duration. `length`/`period_type` give the time until the cliff; `percentage` is the share that vests at the cliff. Expressing the cliff as a duration (rather than an installment index) lets it fall between installments.
+ */
+export interface VestingScheduleCliff {
+  /**
+   * Duration until the cliff, in `period_type` units.
+   */
+  length: number
+  period_type: PeriodType
+  percentage: Numeric
+}
+/**
+ * The named-event axis of a VestingStatement: a gating event (referenced by `event_id`) that must fire before the statement releases. Its firing is recorded by a v2 vesting-event transaction. Present ⟺ the statement is gated.
+ */
+export interface VestingEventCondition {
+  /**
+   * Identifier of the gating event. Matches `event_id` on a v2 vesting-event transaction.
+   */
+  event_id: string
+}
+/**
+ * A pure-milestone vesting statement: no time schedule, so it vests entirely when its `event_condition` fires. `additionalProperties: false` and the omission of `schedule` make a stray schedule unrepresentable on this shape. One of the two shapes a `VestingTerms` (v2) statement can take.
+ */
+export interface MilestoneVestingStatement {
+  /**
+   * 1-indexed position of this statement within the template. Despite having a position within the template, this Milestone Vesting Statement does not impact the timing of other vesting statements because it has no `schedule` (it carries no `VestingScheduleSegment`).
+   */
+  order: number
+  event_condition: VestingEventCondition
+  percentage: Numeric
 }

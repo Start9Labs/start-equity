@@ -35,7 +35,9 @@ interface Row {
             }}{{
               issuer.country_subdivision_of_formation
                 ? '-' + issuer.country_subdivision_of_formation
-                : ''
+                : issuer.country_subdivision_name_of_formation
+                  ? ', ' + issuer.country_subdivision_name_of_formation
+                  : ''
             }}
           </span>
         </hgroup>

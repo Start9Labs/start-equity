@@ -2,14 +2,18 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { referenceCompany } from '../fixture/reference-company.ts'
 import { md5 } from '../md5.ts'
-import { EngineError } from '../package.ts'
+import { snapshot } from '../ledger.ts'
+import { EngineError, type Package } from '../package.ts'
 import { MANIFEST, readOcf, writeOcf } from './files.ts'
+import type { Stakeholder } from './index.ts'
 import { assertValidOcfFiles } from './validate.testing.ts'
 
-const written = writeOcf(referenceCompany, {
-  asOf: '2025-12-31',
-  generatedAt: '2026-01-01T00:00:00.000Z',
-})
+const filesFor = (pkg: Package) =>
+  writeOcf(pkg, {
+    asOf: '2025-12-31',
+    generatedAt: '2026-01-01T00:00:00.000Z',
+  })
+const written = filesFor(referenceCompany)
 
 describe('OCF files', () => {
   test('every file validates against its OCF file schema', () => {
@@ -23,7 +27,7 @@ describe('OCF files', () => {
     })
   })
 
-  test('a transaction an OCF 1.2.0 file cannot hold is refused, not written', () => {
+  test('an issuer authorized shares adjustment is written, validates and folds', () => {
     const pkg = {
       ...referenceCompany,
       transactions: [
@@ -31,18 +35,118 @@ describe('OCF files', () => {
         {
           id: 'raise',
           object_type: 'TX_ISSUER_AUTHORIZED_SHARES_ADJUSTMENT' as const,
-          issuer_id: 'issuer',
+          issuer_id: referenceCompany.issuer.id,
           date: '2025-01-01',
           new_shares_authorized: '20000000',
         },
       ],
     }
+    const files = filesFor(pkg)
+    assertValidOcfFiles(files)
+    assert.deepEqual(readOcf(files).package, pkg)
+    assert.equal(
+      String(snapshot(pkg, '2025-01-01').issuerAuthorized),
+      '20000000',
+    )
+  })
+
+  test('an OCF 1.2.0 package still reads', () => {
+    const manifest = JSON.parse(written[MANIFEST]!)
+    const files = {
+      ...written,
+      [MANIFEST]: JSON.stringify({ ...manifest, ocf_version: '1.2.0' }),
+    }
+    assert.deepEqual(readOcf(files).package, referenceCompany)
+  })
+
+  test('a 1.2.1 transaction type the engine does not fold is refused', () => {
+    const pkg = {
+      ...referenceCompany,
+      transactions: [
+        ...referenceCompany.transactions,
+        {
+          id: 'consolidate',
+          object_type: 'TX_STOCK_CONSOLIDATION',
+          date: '2025-07-01',
+          security_ids: ['sec-cs-1', 'sec-cs-2'],
+          resulting_security_id: 'sec-cs-9',
+        },
+      ],
+    } as unknown as typeof referenceCompany
     assert.throws(
-      () => writeOcf(pkg, { asOf: '2025-12-31', generatedAt: '' }),
+      () => snapshot(pkg, '2025-12-31'),
       new EngineError(
-        'raise: an OCF 1.2.0 transactions file cannot hold an issuer authorized shares adjustment',
+        'consolidate: unsupported transaction TX_STOCK_CONSOLIDATION',
       ),
     )
+  })
+
+  test('experimental v2 vesting is refused rather than folded', () => {
+    const [terms] = referenceCompany.vestingTerms
+    const pkg = {
+      ...referenceCompany,
+      vestingTerms: [{ ...terms!, statements: [] }],
+    }
+    assert.throws(
+      () => snapshot(pkg, '2025-12-31'),
+      new EngineError(
+        `${terms!.id}: OCF's experimental v2 vesting (statements) is not supported`,
+      ),
+    )
+  })
+
+  test('the fold refuses a v1 period with an installment cliff', () => {
+    const [terms, ...rest] = referenceCompany.vestingTerms
+    const files = filesFor({
+      ...referenceCompany,
+      vestingTerms: [
+        {
+          ...terms!,
+          vesting_conditions: terms!.vesting_conditions.map(condition => {
+            const { trigger } = condition
+            if (
+              condition.id !== 'monthly' ||
+              trigger.type !== 'VESTING_SCHEDULE_RELATIVE'
+            ) {
+              return condition
+            }
+            return {
+              ...condition,
+              trigger: {
+                ...trigger,
+                period: { ...trigger.period, cliff_installment: 3 },
+              },
+            }
+          }) as NonNullable<typeof terms>['vesting_conditions'],
+        },
+        ...rest,
+      ],
+    })
+    assertValidOcfFiles(files)
+    const { package: pkg, asOf } = readOcf(files)
+    assert.throws(() => snapshot(pkg, asOf), /unsupported cliff_installment/)
+  })
+
+  test('stakeholder state the app cannot maintain is refused', () => {
+    const [stakeholder, ...rest] = referenceCompany.stakeholders
+    const variants = [
+      { current_relationships: ['EMPLOYEE'] },
+      { current_status: 'ACTIVE' },
+    ] satisfies Partial<Stakeholder>[]
+    for (const state of variants) {
+      const files = filesFor({
+        ...referenceCompany,
+        stakeholders: [{ ...stakeholder!, ...state }, ...rest],
+      })
+      assertValidOcfFiles(files)
+      const { package: pkg, asOf } = readOcf(files)
+      assert.throws(
+        () => snapshot(pkg, asOf),
+        new EngineError(
+          `${stakeholder!.id}: OCF 1.2.1 stakeholder state (${Object.keys(state)[0]}) is not supported`,
+        ),
+      )
+    }
   })
 
   test('a file that does not match its checksum is refused', () => {
@@ -72,7 +176,22 @@ describe('OCF files', () => {
     }
     assert.throws(
       () => readOcf(older),
-      new EngineError(`${MANIFEST}: OCF 1.1.0, expected 1.2.0`),
+      new EngineError(`${MANIFEST}: OCF 1.1.0, expected 1.2.0 or 1.2.1`),
+    )
+  })
+
+  test('an OCF version must be a string', () => {
+    const manifest = JSON.parse(written[MANIFEST]!)
+    assert.throws(
+      () =>
+        readOcf({
+          ...written,
+          [MANIFEST]: JSON.stringify({
+            ...manifest,
+            ocf_version: ['1.2.1'],
+          }),
+        }),
+      new EngineError(`${MANIFEST}: ocf_version is not a string`),
     )
   })
 

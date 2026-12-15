@@ -145,9 +145,14 @@ function fromTerms(
         return event ? [event.date] : []
       }
       case 'VESTING_SCHEDULE_RELATIVE': {
+        const { period } = trigger
+        if ((period.cliff_installment ?? 0) >= 2) {
+          throw new EngineError(
+            `${terms.id}: vesting condition ${condition.id} uses unsupported cliff_installment`,
+          )
+        }
         const base = dateOf(trigger.relative_to_condition_id, seen)
         if (!base) return []
-        const { period } = trigger
         return Array.from({ length: period.occurrences }, (_, i) =>
           period.type === 'DAYS'
             ? addDays(base, period.length * (i + 1))

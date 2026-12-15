@@ -18,6 +18,7 @@ const ACTIONS: Record<string, string> = {
   'security.converted': 'Converted',
   'stock_class.split': 'Split',
   'stock_class.authorized': 'Changed the authorized shares of',
+  'issuer.authorized': 'Changed the company’s authorized shares:',
   'stock_class.ratio': 'Changed the conversion ratio of',
   'stock_plan.reserved': 'Changed the reserve of',
   'object.added': 'Added',

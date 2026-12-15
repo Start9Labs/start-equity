@@ -191,12 +191,18 @@ function days(
   from: IsoDate,
   to: IsoDate,
 ): number {
-  if (convention === 'ACTUAL_365') return epochDay(to) - epochDay(from)
-  const [y1, m1, d1] = parseDate(from)
-  const [y2, m2, raw2] = parseDate(to)
-  const start = Math.min(d1, 30)
-  const end = raw2 === 31 && start === 30 ? 30 : raw2
-  return 360 * (y2 - y1) + 30 * (m2 - m1) + (end - start)
+  switch (convention) {
+    case 'ACTUAL_365':
+    case 'ACTUAL_360':
+      return epochDay(to) - epochDay(from)
+    case '30_360': {
+      const [y1, m1, d1] = parseDate(from)
+      const [y2, m2, raw2] = parseDate(to)
+      const start = Math.min(d1, 30)
+      const end = raw2 === 31 && start === 30 ? 30 : raw2
+      return 360 * (y2 - y1) + 30 * (m2 - m1) + (end - start)
+    }
+  }
 }
 
 /** Deferred simple interest accrued daily up to the date; other shapes need a stated amount. */

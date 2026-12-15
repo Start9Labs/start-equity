@@ -132,6 +132,7 @@ export {
 } from './labels.ts'
 export {
   classAuthorization,
+  issuerAuthorization,
   classConversionRatio,
   classSplit,
   poolAdjustment,

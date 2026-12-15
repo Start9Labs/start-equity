@@ -3,7 +3,9 @@ import { md5 } from '../md5.ts'
 import { EngineError, type Package } from '../package.ts'
 import type { IsoDate } from './index.ts'
 
-export const OCF_VERSION = '1.2.0'
+export const OCF_VERSION = '1.2.1'
+/** 1.2.1 only adds to 1.2.0, so a 1.2.0 package reads as it is. */
+const READABLE_VERSIONS = ['1.2.0', OCF_VERSION]
 export const MANIFEST = 'Manifest.ocf.json'
 
 /** An OCF package's files by their path inside it, each JSON text. */
@@ -71,15 +73,6 @@ export function writeOcf(
   pkg: Package,
   { asOf, generatedAt }: { asOf: IsoDate; generatedAt: string },
 ): OcfFiles {
-  const unlisted = pkg.transactions.find(
-    tx => tx.object_type === 'TX_ISSUER_AUTHORIZED_SHARES_ADJUSTMENT',
-  )
-  // OCF 1.2.0's transactions file schema omits this type.
-  if (unlisted) {
-    throw new EngineError(
-      `${unlisted.id}: an OCF ${OCF_VERSION} transactions file cannot hold an issuer authorized shares adjustment`,
-    )
-  }
   const files: OcfFiles = {}
   const manifest: Record<string, unknown> = {
     ocf_version: OCF_VERSION,
@@ -121,9 +114,13 @@ export function readOcf(files: OcfFiles): { package: Package; asOf: IsoDate } {
   if (manifest['file_type'] !== 'OCF_MANIFEST_FILE') {
     throw new EngineError(`${MANIFEST}: not an OCF manifest`)
   }
-  if (manifest['ocf_version'] !== OCF_VERSION) {
+  const version = manifest['ocf_version']
+  if (typeof version !== 'string') {
+    throw new EngineError(`${MANIFEST}: ocf_version is not a string`)
+  }
+  if (!READABLE_VERSIONS.includes(version)) {
     throw new EngineError(
-      `${MANIFEST}: OCF ${String(manifest['ocf_version'])}, expected ${OCF_VERSION}`,
+      `${MANIFEST}: OCF ${version}, expected ${READABLE_VERSIONS.join(' or ')}`,
     )
   }
   const asOf = manifest['as_of']
