@@ -18,6 +18,7 @@ import {
   validateLedger,
   validateSecurityVesting,
   validateShareChange,
+  validateVestedRepurchases,
   type SecurityKind,
 } from './ledger.ts'
 import {
@@ -396,6 +397,7 @@ export function modificationProblem(
     const next = modifyIssuance(pkg, securityId, changes).package
     validateLedger(next, today)
     validateShareChange(pkg, next)
+    validateVestedRepurchases(pkg, next)
     return undefined
   } catch (error) {
     if (error instanceof EngineError) return error.message

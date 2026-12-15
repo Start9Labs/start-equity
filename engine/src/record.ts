@@ -6,7 +6,7 @@ import {
   scaleByRatio,
 } from './decimal.ts'
 import { documentsFor, referenceOf } from './documents.ts'
-import { customIdTaken, isAcceptance } from './issue.ts'
+import { acceptance, customIdTaken, isAcceptance } from './issue.ts'
 import {
   accelerable,
   poolReturnFor,
@@ -15,6 +15,7 @@ import {
   returnsFromRemoval,
   snapshot,
   validateAppendedVesting,
+  vestedBalanceId,
   type Security,
   type Snapshot,
 } from './ledger.ts'
@@ -37,6 +38,10 @@ import {
   withTransactions,
   type Package,
 } from './package.ts'
+import {
+  vestedRepurchaseBalance,
+  type VestedRepurchaseBalance,
+} from './stock-balance.ts'
 
 /** Mints the ID of each object a builder adds. */
 export type NewId = () => string
@@ -255,9 +260,14 @@ export interface RepurchaseInput {
   consideration: string
   /** Plan securities only. */
   returnToPool: boolean
+  /** Vested shares only, the rest kept on a balance certificate with this ID. */
+  vestedOnly?: { balanceCustomId: string }
 }
 
-/** The company buys back shares, ending the security's vesting. */
+/**
+ * The company buys back shares, ending the security's vesting. A repurchase takes
+ * unvested shares first; one of vested shares alone keeps the rest on a balance.
+ */
 export function repurchase(
   pkg: Package,
   securityId: string,
@@ -270,21 +280,93 @@ export function repurchase(
   if (source.object_type !== 'TX_STOCK_ISSUANCE') {
     throw new EngineError('Only stock can be repurchased')
   }
-  const quantity = removalQuantity(security, input.quantity)
   const price = sharePrice(input.price.amount, input.price.currency)
   const consideration = input.consideration.trim()
-  return withPoolReturn(
-    {
-      id: newId(),
-      object_type: 'TX_STOCK_REPURCHASE',
-      security_id: security.id,
-      date,
-      quantity,
-      price,
-      ...(consideration && { consideration_text: consideration }),
-    },
-    input.returnToPool ? security.stockPlanId : undefined,
+  const removal = {
+    id: newId(),
+    object_type: 'TX_STOCK_REPURCHASE' as const,
+    security_id: security.id,
+    date,
+    price,
+    ...(consideration && { consideration_text: consideration }),
+  }
+  const planId = input.returnToPool ? security.stockPlanId : undefined
+  if (!input.vestedOnly || security.unvested.isZero()) {
+    return withPoolReturn(
+      { ...removal, quantity: removalQuantity(security, input.quantity) },
+      planId,
+    )
+  }
+  const quantity = positive(input.quantity, 'Quantity')
+  const balance = vestedRepurchaseBalance(
+    pkg,
+    security,
+    source.share_price,
+    quantity,
+    date,
   )
+  if ('problem' in balance) throw new EngineError(balance.problem)
+  const certificate = balanceCertificate(
+    security,
+    source,
+    date,
+    newCertificateId(pkg, input.vestedOnly.balanceCustomId),
+    balance,
+    vestedBalanceId(removal.id),
+    newId,
+  )
+  const transactions = [
+    certificate,
+    ...(security.accepted
+      ? [
+          acceptance(
+            { id: certificate.security_id, kind: 'stock' },
+            newId(),
+            date,
+          ),
+        ]
+      : []),
+    ...withPoolReturn(
+      {
+        ...removal,
+        quantity: quantity.toFixed(),
+        balance_security_id: certificate.security_id,
+      },
+      planId,
+    ),
+  ]
+  validateAppendedVesting(
+    pkg,
+    withTransactions(pkg, transactions),
+    transactions,
+  )
+  return transactions
+}
+
+function balanceCertificate(
+  security: Security,
+  source: StockIssuance,
+  date: IsoDate,
+  customId: string,
+  balance: VestedRepurchaseBalance,
+  id: string,
+  newId: NewId,
+): StockIssuance {
+  const { stock_plan_id, issuance_type } = source
+  return {
+    id,
+    object_type: 'TX_STOCK_ISSUANCE',
+    security_id: newId(),
+    custom_id: customId,
+    date,
+    stakeholder_id: security.stakeholderId,
+    stock_class_id: source.stock_class_id,
+    ...(stock_plan_id && { stock_plan_id }),
+    ...(issuance_type && { issuance_type }),
+    security_law_exemptions: source.security_law_exemptions,
+    stock_legend_ids: source.stock_legend_ids,
+    ...balance,
+  }
 }
 
 /** A vesting condition the security's terms leave to a recorded date. */

@@ -7,6 +7,7 @@ import {
   validateAppendedVesting,
   validateLedger,
   validateShareChange,
+  validateVestedRepurchases,
   withTransactions,
   type Document,
   type IsoDate,
@@ -51,8 +52,7 @@ export function packageProblem(
   )
 }
 
-/** The reason this version cannot replace the current ledger in the same lineage. */
-export function ledgerChangeProblem(
+function ledgerStructureProblem(
   previous: Package,
   pkg: Package,
   today: IsoDate,
@@ -60,6 +60,18 @@ export function ledgerChangeProblem(
   return (
     packageProblem(pkg, today) ??
     engineProblem(() => validateShareChange(previous, pkg))
+  )
+}
+
+/** The reason this version cannot replace the current ledger in the same lineage. */
+export function ledgerChangeProblem(
+  previous: Package,
+  pkg: Package,
+  today: IsoDate,
+): string | undefined {
+  return (
+    ledgerStructureProblem(previous, pkg, today) ??
+    engineProblem(() => validateVestedRepurchases(previous, pkg))
   )
 }
 
@@ -71,7 +83,7 @@ export function prepareAppend(
 ): { pkg: Package } | { problem: string } {
   const pkg = withTransactions(previous, added)
   const problem =
-    ledgerChangeProblem(previous, pkg, today) ??
+    ledgerStructureProblem(previous, pkg, today) ??
     engineProblem(() => validateAppendedVesting(previous, pkg, added))
   return problem === undefined ? { pkg } : { problem }
 }

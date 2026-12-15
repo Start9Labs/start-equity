@@ -5,7 +5,8 @@ How to work in this repo, for humans and AI agents alike. `ARCHITECTURE.md` says
 ## Documentation
 
 - `README.md` — what this is
-- `ARCHITECTURE.md` — how it's built
+- `ARCHITECTURE.md` — how it's built; it cites the ledger's rules rather than restating them
+- `engine/LEDGER.md` — the ledger's rules, numbered: what the fold computes and refuses, and what an append or modification may not change
 - `AGENTS.md` — this file: setup, conventions, operating rules
 - `FRONTEND.md` — the `web/` app's facts for the `start9-frontend` skill
 
@@ -51,6 +52,7 @@ node scripts/pulley/obfuscate.mjs export.xlsx map.json shared.xlsx [pseudonyms.j
 
 - **Work in the order engine → frontend → server.** A capability exists in `engine/` first, with a test against the reference company; the frontend consumes it through `ApiService`; the server persists it last. Never model equity in a component or a route handler.
 - **The engine is framework-free.** No Angular, no Node APIs, no I/O, no floats: `engine/tsconfig.json` sets `lib` to ES2023 alone and `types` to none, and that is the rule, not an oversight.
+- **A change to what the ledger computes, refuses or allows starts in `engine/LEDGER.md`.** Check the change against every rule it touches before writing code, rewrite or add the rule in the same change, and name the rule in the test that covers it.
 - **The engine never returns a plausible wrong number.** An input it can't compute exactly throws `EngineError`. If a supported transaction type misbehaves for some shape of data, fix it or make that shape an error before the change lands — never document it as a limitation.
 - **Never edit `engine/src/ocf/generated.ts`.** Change the vendored schema (`npm run vendor -- <tag>` in `engine/`) and run `npm run generate`; the file carries the coalition's notice and CI diffs it.
 - **Frontend: the `start9-frontend` skill is the standard, not neighbouring code.** Read it and [`FRONTEND.md`](FRONTEND.md) before writing a component, and verify every Taiga API against the docs.
