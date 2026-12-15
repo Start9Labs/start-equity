@@ -27,6 +27,7 @@ import { TuiCardLarge, TuiForm, TuiHeader } from '@taiga-ui/layout'
 import type { AbstractControl } from '@angular/forms'
 import { ApiService } from '../../services/api.service'
 import { SessionService } from '../../services/session.service'
+import { Logo } from '../../components/logo'
 
 @Component({
   template: `
@@ -38,7 +39,7 @@ import { SessionService } from '../../services/session.service'
       (submit.prevent)="accept()"
     >
       <header tuiHeader="body-l">
-        <tui-icon icon="@tui.chart-pie" />
+        <img appLogo />
         <h1 tuiTitle>StartEquity</h1>
       </header>
       @if (invitation.error()) {
@@ -112,6 +113,7 @@ import { SessionService } from '../../services/session.service'
     }),
   ],
   imports: [
+    Logo,
     ReactiveFormsModule,
     RouterLink,
     TuiAutoFocus,

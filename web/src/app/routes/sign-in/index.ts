@@ -21,6 +21,7 @@ import { TuiButtonLoading, TuiPassword } from '@taiga-ui/kit'
 import { TuiCardLarge, TuiForm, TuiHeader } from '@taiga-ui/layout'
 import { ApiError, ApiService } from '../../services/api.service'
 import { SessionService } from '../../services/session.service'
+import { Logo } from '../../components/logo'
 
 const SSO_PROBLEMS: Record<string, string> = {
   unavailable: 'Single sign-on is not set up on this server.',
@@ -47,7 +48,7 @@ const SSO_PROBLEMS: Record<string, string> = {
       (submit.prevent)="signIn()"
     >
       <header tuiHeader="body-l">
-        <tui-icon icon="@tui.chart-pie" />
+        <img appLogo />
         <h1 tuiTitle>StartEquity</h1>
       </header>
       @if (ssoProblem; as problem) {
@@ -106,6 +107,7 @@ const SSO_PROBLEMS: Record<string, string> = {
   `,
   providers: [tuiValidationErrorsProvider({ required: 'Required' })],
   imports: [
+    Logo,
     RouterLink,
     ReactiveFormsModule,
     TuiAutoFocus,
