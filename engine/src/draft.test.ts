@@ -8,7 +8,7 @@ import {
   type DraftValue,
 } from './draft.ts'
 import { referenceCompany } from './fixture/reference-company.ts'
-import { securityView } from './holder.ts'
+import { securityViews } from './holder.ts'
 import { snapshot } from './ledger.ts'
 import { assertValidOcf } from './ocf/validate.testing.ts'
 import { EngineError } from './package.ts'
@@ -120,14 +120,10 @@ test('a SAR stores and displays its base price as valid OCF', () => {
     assertValidOcf(pkg)
     assert.ok('base_price' in issuance)
     assert.equal('exercise_price' in issuance, false)
-    const state = snapshot(pkg, '2026-02-01')
-    const { securities } = state
-    const view = securityView(
-      securities.get('sar')!,
-      securities,
-      pkg.stockPlans,
-      state,
+    const view = securityViews(pkg, snapshot(pkg, '2026-02-01')).find(
+      s => s.id === 'sar',
     )
+    assert.ok(view)
     assert.deepEqual(view.price, { amount: '0.35', currency: 'USD' })
     assert.equal(view.exerciseTerms, undefined)
   }

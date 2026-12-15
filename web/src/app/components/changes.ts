@@ -43,6 +43,7 @@ const ACTIONS: Record<string, string> = {
   'user.sso_created': 'Joined through single sign-on:',
   'user.sso_linked': 'Linked to single sign-on:',
   'user.sso_unlinked': 'Turned off single sign-on for',
+  'security.acceptance_reminded': 'Asked for acceptance of',
   'exercise.requested': 'Requested to exercise',
   'exercise.approved': 'Approved the exercise of',
   'exercise.rejected': 'Rejected the exercise of',

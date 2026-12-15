@@ -1,5 +1,13 @@
 import { TitleCasePipe } from '@angular/common'
-import { Component, computed, inject, input, resource } from '@angular/core'
+import {
+  Component,
+  computed,
+  inject,
+  input,
+  resource,
+  signal,
+  type TemplateRef,
+} from '@angular/core'
 import { RouterLink } from '@angular/router'
 import {
   conversionTarget,
@@ -25,7 +33,7 @@ import {
   TuiNotificationService,
   TuiTitle,
 } from '@taiga-ui/core'
-import { TUI_CONFIRM, TuiBadge } from '@taiga-ui/kit'
+import { TUI_CONFIRM, TuiBadge, TuiButtonLoading } from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
 import { filter } from 'rxjs'
 import { changeLines } from '../../components/changes'
@@ -42,6 +50,8 @@ import { ApiService } from '../../services/api.service'
 import { CapTableService, ledgerToday } from '../../services/cap-table.service'
 import { SessionService } from '../../services/session.service'
 import { ExercisesService } from '../../services/exercises.service'
+import { UsersService } from '../../services/users.service'
+import { INVITE } from '../users/invite'
 import { LIFECYCLE } from './lifecycle'
 import { REQUEST_EXERCISE } from './request-exercise'
 import { RECORD, type RecordAction } from './record'
@@ -84,9 +94,11 @@ const MENU: [MenuAction, string][] = [
             }}
           </span>
         </hgroup>
-        @let pending = security.status === 'outstanding' && !security.accepted;
+        @let pending = security.awaitingAcceptance;
         @let admin = session.user()?.role === 'admin';
         @let mine = service.ownStakeholder() === security.stakeholderId;
+        @let basedOn = service.viewSeq();
+        @let todayView = service.asOf() === today;
         @let canExercise =
           mine &&
           exercises.latest(security.id)?.status !== 'pending' &&
@@ -122,9 +134,31 @@ const MENU: [MenuAction, string][] = [
                   </tui-data-list>
                 </button>
               }
+              @if (
+                pending &&
+                !mine &&
+                todayView &&
+                basedOn != null &&
+                users.users()
+              ) {
+                @let linked = users.byStakeholder().has(security.stakeholderId);
+                <button
+                  tuiButton
+                  appearance="secondary"
+                  size="s"
+                  iconStart="@tui.mail"
+                  [loading]="sendingReminder()"
+                  (click)="
+                    linked
+                      ? remindToAccept(security.id, basedOn, reminderFailure)
+                      : inviteToAccept(security.stakeholderId)
+                  "
+                >
+                  {{ linked ? 'Ask to accept' : 'Invite to accept' }}
+                </button>
+              }
             }
-            @let basedOn = service.viewSeq();
-            @if (ownAction && service.asOf() === today && basedOn != null) {
+            @if (ownAction && todayView && basedOn != null) {
               @if (canExercise) {
                 <button
                   tuiButton
@@ -337,6 +371,9 @@ const MENU: [MenuAction, string][] = [
     } @else {
       <tui-loader size="l" />
     }
+    <ng-template #reminderFailure let-message="data">
+      {{ message }}
+    </ng-template>
   `,
   styles: `
     section {
@@ -373,6 +410,7 @@ const MENU: [MenuAction, string][] = [
     TransactionTypePipe,
     TuiBadge,
     TuiBlockStatus,
+    TuiButtonLoading,
     TuiCardLarge,
     TuiHeader,
     TuiLink,
@@ -390,7 +428,9 @@ export default class SecurityDetail {
   protected readonly service = inject(CapTableService)
   protected readonly session = inject(SessionService)
   protected readonly exercises = inject(ExercisesService)
+  protected readonly users = inject(UsersService)
   protected readonly today = ledgerToday()
+  protected readonly sendingReminder = signal(false)
 
   public readonly id = input.required<string>()
 
@@ -535,8 +575,8 @@ export default class SecurityDetail {
     if (!security || !pkg || !state) return []
     const outstanding = !dec(security.outstanding).isZero()
     const available: Record<MenuAction, boolean> = {
-      accept: security.status === 'outstanding' && !security.accepted,
-      retract: security.status === 'outstanding' && !security.accepted,
+      accept: security.awaitingAcceptance,
+      retract: security.awaitingAcceptance,
       transfer: outstanding && security.kind === 'stock',
       repurchase: outstanding && security.kind === 'stock',
       cancel: outstanding,
@@ -553,6 +593,44 @@ export default class SecurityDetail {
     }
     return MENU.filter(([action]) => available[action])
   })
+
+  constructor() {
+    if (this.session.user()?.role === 'admin') void this.users.load()
+  }
+
+  protected inviteToAccept(stakeholderId: string) {
+    const stakeholder = this.service.stakeholders().get(stakeholderId)
+    if (stakeholder)
+      this.dialogs.open(INVITE, { data: { stakeholder } }).subscribe()
+  }
+
+  protected async remindToAccept(
+    securityId: string,
+    basedOn: number,
+    failure: TemplateRef<{ data: string }>,
+  ) {
+    if (this.sendingReminder()) return
+    this.sendingReminder.set(true)
+    try {
+      await this.api.remindToAccept(securityId, basedOn)
+      this.notifications
+        .open('The holder was emailed to accept.', {
+          appearance: 'positive',
+          label: 'Reminder sent',
+        })
+        .subscribe()
+    } catch (error) {
+      this.notifications
+        .open(failure, {
+          appearance: 'negative',
+          label: 'Could not send reminder',
+          data: (error as Error).message,
+        })
+        .subscribe()
+    } finally {
+      this.sendingReminder.set(false)
+    }
+  }
 
   protected requestExercise(
     security: SecurityView,

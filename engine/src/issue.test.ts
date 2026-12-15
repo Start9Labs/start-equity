@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { referenceCompany } from './fixture/reference-company.ts'
+import { holderEquity } from './holder.ts'
 import {
   acceptAtIssuance,
   acceptance,
@@ -37,6 +38,23 @@ describe('acceptance and retraction', () => {
       snapshot(pkg, '2024-01-01').securities.get(opt.id)?.accepted,
       '2023-07-02',
     )
+  })
+
+  test('a recorded decision ends the acceptance task before its effective date', () => {
+    const view = (pkg: Package) =>
+      holderEquity(pkg, 'sh-dev', '2023-07-01')?.securities.find(
+        s => s.id === opt.id,
+      )
+    assert.equal(view(referenceCompany)?.awaitingAcceptance, true)
+    for (const decision of [
+      acceptance(opt, 'acc', '2023-07-02'),
+      retraction(opt, 'ret', '2023-07-02', 'Issued to the wrong person'),
+    ]) {
+      const security = view(withTransactions(decision))
+      assert.equal(security?.status, 'outstanding')
+      assert.equal(security?.accepted, null)
+      assert.equal(security?.awaitingAcceptance, false)
+    }
   })
 
   test('a security is accepted once', () => {

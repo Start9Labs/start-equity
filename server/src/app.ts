@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import {
   acceptance,
+  awaitingAcceptanceIds,
   documentCollectionProblem,
   documentName,
   documentsForHolder,
@@ -150,6 +151,12 @@ const EXERCISE_ALREADY_DECIDED = Symbol('exercise already decided')
 
 const utcToday = () => new Date().toISOString().slice(0, 10)
 
+interface SavedAppend {
+  seq: number
+  package: Package
+  transactions: readonly Transaction[]
+}
+
 const auditActions: Partial<Record<Transaction['object_type'], string>> = {
   TX_EQUITY_COMPENSATION_EXERCISE: 'security.exercised',
   TX_PLAN_SECURITY_EXERCISE: 'security.exercised',
@@ -204,6 +211,9 @@ const capTableConflict = (res: Response) =>
   res
     .status(409)
     .json({ error: 'The cap table has changed. Reload and try again.' })
+
+const nothingToAccept = (res: Response) =>
+  res.status(409).json({ error: 'This security has nothing to accept' })
 
 const draftConflict = (res: Response) =>
   res
@@ -304,6 +314,20 @@ async function deliverLink(
   }
 }
 
+/** Acceptance mail identifies the issuer, never the security. */
+const sendAcceptanceNotice = (
+  send: Mailer,
+  email: string,
+  issuer: string,
+  origin: string,
+  subject: string,
+) =>
+  send(
+    email,
+    subject,
+    `${issuer} has a security awaiting your acceptance on StartEquity. Sign in to review and accept it:\n\n${origin}/\n`,
+  )
+
 /** The API under `/_api`, and `web` (the built frontend) everywhere else when given. */
 export function createApp(
   db: DatabaseSync,
@@ -327,7 +351,7 @@ export function createApp(
   const rounds = roundStore(db)
   const exercises = exerciseStore(db)
   const audit = auditLog(db)
-  const resetOrigin = configuredOrigin(publicOrigin)
+  const canonicalOrigin = configuredOrigin(publicOrigin)
 
   const nextAttempt = (key: string) => {
     const now = Date.now()
@@ -445,13 +469,71 @@ export function createApp(
     return { stakeholder, lineage: row.lineage }
   }
 
-  const linkedAccountId = (lineage: number, stakeholderId: string) => {
-    const account = db
+  const linkedAccount = (lineage: number, stakeholderId: string) =>
+    db
       .prepare(
-        'SELECT id FROM user WHERE stakeholder_lineage = ? AND stakeholder_id = ?',
+        'SELECT id, username FROM user WHERE stakeholder_lineage = ? AND stakeholder_id = ?',
       )
-      .get(lineage, stakeholderId) as { id: number } | undefined
-    return account?.id
+      .get(lineage, stakeholderId) as
+      { id: number; username: string } | undefined
+
+  const linkedAccountId = (lineage: number, stakeholderId: string) =>
+    linkedAccount(lineage, stakeholderId)?.id
+
+  const noticeIssued = async (
+    send: Mailer,
+    saved: SavedAppend,
+    lineage: number,
+    actorId: number,
+    origin: string,
+  ) => {
+    const issued = saved.transactions.filter(isIssuance)
+    if (!issued.length) return
+    const { securities } = snapshot(saved.package, utcToday())
+    const waiting = awaitingAcceptanceIds(saved.package, securities)
+    const holders = new Set(
+      issued
+        .filter(tx => waiting.has(tx.security_id))
+        .map(tx => tx.stakeholder_id),
+    )
+    const recipients = [...holders].flatMap(id => {
+      const account = linkedAccount(lineage, id)
+      if (!account || account.id === actorId) return []
+      const email = emailAddress(account.username)
+      return email ? [email] : []
+    })
+    const issuer = saved.package.issuer.legal_name
+    for (const email of recipients) {
+      try {
+        await sendAcceptanceNotice(
+          send,
+          email,
+          issuer,
+          origin,
+          `A new security from ${issuer} to accept`,
+        )
+      } catch {}
+    }
+  }
+
+  /** Only a committed ledger append can trigger issuance mail. */
+  const commitAppend = <T extends SavedAppend | undefined>(
+    req: Request,
+    lineage: number,
+    save: (record: AuditRecord) => T,
+  ): T => {
+    const saved = audit.write(save)
+    if (saved && mailer) {
+      const { user } = req as Authed
+      void noticeIssued(
+        mailer,
+        saved,
+        lineage,
+        user.id,
+        canonicalOrigin ?? requestOrigin(req),
+      ).catch(() => {})
+    }
+    return saved
   }
 
   const observedVersion = (basedOn: unknown, res: Response) => {
@@ -529,9 +611,9 @@ export function createApp(
   }
 
   const sendResetLink =
-    mailer && resetOrigin
+    mailer && canonicalOrigin
       ? (email: string, invitation: ReturnType<typeof invite>) => {
-          const link = copyableLink(resetOrigin, invitation)
+          const link = copyableLink(canonicalOrigin, invitation)
           const expires = link.expiresAt.slice(0, 16).replace('T', ' ')
           return deliverLink(
             mailer,
@@ -616,7 +698,7 @@ export function createApp(
     note: string,
     user: User,
     record: AuditRecord,
-  ) => {
+  ): SavedAppend => {
     const seq = saveVersion(next, note, user.id, false)
     for (const tx of transactions) {
       record(user, {
@@ -629,7 +711,7 @@ export function createApp(
         packageSeq: seq,
       })
     }
-    return seq
+    return { seq, package: next, transactions }
   }
 
   /** A closing's package once it folds and validates, or a 422 naming why not. */
@@ -661,7 +743,13 @@ export function createApp(
     user: User,
     record: AuditRecord,
   ) => {
-    const seq = saveAppend(done.package, done.transactions, note, user, record)
+    const saved = saveAppend(
+      done.package,
+      done.transactions,
+      note,
+      user,
+      record,
+    )
     const added = [
       ...done.stockClasses.map(c => ({
         kind: 'stockClass',
@@ -680,27 +768,28 @@ export function createApp(
         subject: `${kind}:${object.id}`,
         label,
         after: object,
-        packageSeq: seq,
+        packageSeq: saved.seq,
       })
     }
-    return seq
+    return saved
   }
 
   const append = (
-    user: User,
+    req: Request,
     res: Response,
-    pkg: Package,
+    row: NonNullable<ReturnType<typeof latest>>,
     transactions: Transaction[],
     note: string,
   ) => {
-    const prepared = prepareAppend(pkg, transactions, utcToday())
+    const prepared = prepareAppend(row.package, transactions, utcToday())
     if ('problem' in prepared) {
       res.status(422).json({ error: prepared.problem })
       return undefined
     }
-    return audit.write(record =>
+    const { user } = req as Authed
+    return commitAppend(req, row.lineage, record =>
       saveAppend(prepared.pkg, transactions, note, user, record),
-    )
+    ).seq
   }
 
   const setSession = (
@@ -1183,8 +1272,7 @@ export function createApp(
       }
       const row = observedVersion(basedOn, res)
       if (!row) return
-      const { user } = req as Authed
-      const seq = append(user, res, row.package, transactions, note.trim())
+      const seq = append(req, res, row, transactions, note.trim())
       if (seq !== undefined) res.json({ seq })
     })
     .post('/_api/my-equity/acceptances', authenticate, (req, res) => {
@@ -1203,10 +1291,9 @@ export function createApp(
         return
       }
       const today = utcToday()
+      const { securities } = snapshot(row.package, today)
       const security =
-        typeof securityId === 'string'
-          ? snapshot(row.package, today).securities.get(securityId)
-          : undefined
+        typeof securityId === 'string' ? securities.get(securityId) : undefined
       if (
         !security ||
         security.stakeholderId !== own ||
@@ -1215,15 +1302,15 @@ export function createApp(
         res.status(404).json({ error: 'No such security of yours' })
         return
       }
-      if (security.accepted) {
-        res.status(409).json({ error: 'You have already accepted it' })
+      if (!awaitingAcceptanceIds(row.package, securities).has(security.id)) {
+        nothingToAccept(res)
         return
       }
       const transactions = [acceptance(security, randomUUID(), today)]
       const seq = append(
-        user,
+        req,
         res,
-        row.package,
+        row,
         transactions,
         `${security.customId} accepted by ${user.username}`,
       )
@@ -1394,13 +1481,19 @@ export function createApp(
       const { user } = req as Authed
       const note = `Exercised ${request.quantity} options of ${label} at ${request.requestedBy ?? 'the holder'}'s request`
       try {
-        const seq = audit.write(record => {
-          const seq = saveAppend(prepared.pkg, transactions, note, user, record)
+        const { seq } = commitAppend(req, row.lineage, record => {
+          const saved = saveAppend(
+            prepared.pkg,
+            transactions,
+            note,
+            user,
+            record,
+          )
           if (
             !exercises.decide(request.id, {
               status: 'approved',
               userId: user.id,
-              packageSeq: seq,
+              packageSeq: saved.seq,
             })
           )
             throw EXERCISE_ALREADY_DECIDED
@@ -1409,9 +1502,9 @@ export function createApp(
             subject: request.securityId,
             label,
             note: `${request.quantity} options`,
-            packageSeq: seq,
+            packageSeq: saved.seq,
           })
-          return seq
+          return saved
         })
         res.json({ seq, transactions })
       } catch (error) {
@@ -1518,6 +1611,66 @@ export function createApp(
       })
       res.json({ seq })
     })
+    .post(
+      '/_api/securities/:id/acceptance-reminder',
+      authenticate,
+      admin,
+      async (req, res) => {
+        const id = String(req.params['id'])
+        const row = observedVersion(req.body?.basedOn, res)
+        if (!row) return
+        const { securities } = snapshot(row.package, utcToday())
+        const security = securities.get(id)
+        if (!security) {
+          res.status(404).json({ error: 'No such security' })
+          return
+        }
+        if (!awaitingAcceptanceIds(row.package, securities).has(id)) {
+          nothingToAccept(res)
+          return
+        }
+        const account = linkedAccount(row.lineage, security.stakeholderId)
+        if (!account) {
+          res.status(409).json({
+            error: 'Its stakeholder has no account. Invite them to accept.',
+          })
+          return
+        }
+        const email = emailAddress(account.username)
+        if (!mailer || !email) {
+          res.status(409).json({
+            error: mailer
+              ? 'Its stakeholder’s account has no email address'
+              : 'Email is not set up on this server',
+          })
+          return
+        }
+        const issuer = row.package.issuer.legal_name
+        try {
+          await sendAcceptanceNotice(
+            mailer,
+            email,
+            issuer,
+            canonicalOrigin ?? requestOrigin(req),
+            `Reminder: a security from ${issuer} waits for your acceptance`,
+          )
+        } catch (error) {
+          res.status(502).json({ error: (error as Error).message })
+          return
+        }
+        const { user } = req as Authed
+        audit.write(record =>
+          record(user, {
+            action: 'security.acceptance_reminded',
+            subject: id,
+            label: security.customId,
+            note: account.username,
+            packageSeq: row.seq,
+          }),
+        )
+        res.sendStatus(204)
+      },
+    )
     .post('/_api/reversals', authenticate, admin, (req, res) => {
       const { basedOn, transactionId, reason } = req.body ?? {}
       if (
@@ -1665,8 +1818,8 @@ export function createApp(
         const name =
           row.package.stakeholders.find(s => s.id === id)?.name.legal_name ?? id
         const summary = `Terminated ${name} on ${date} (${TERMINATION_TYPES[type].toLowerCase()})`
-        const seq = audit.write(record => {
-          const seq = saveAppend(
+        const { seq } = commitAppend(req, row.lineage, record => {
+          const saved = saveAppend(
             done.package,
             done.transactions,
             summary,
@@ -1676,14 +1829,14 @@ export function createApp(
           db.prepare(
             `INSERT INTO termination (stakeholder_id, lineage, date, type, package_seq, recorded_by)
              VALUES (?, ?, ?, ?, ?, ?)`,
-          ).run(id, row.lineage, date, type, seq, user.id)
+          ).run(id, row.lineage, date, type, saved.seq, user.id)
           record(user, {
             action: 'stakeholder.terminated',
             subject: `stakeholder:${id}`,
             label: name,
             note: summary,
             ...(done.relationship && { changes: [done.relationship] }),
-            packageSeq: seq,
+            packageSeq: saved.seq,
           })
           for (const window of done.effects) {
             if (window.kind !== 'window') continue
@@ -1695,10 +1848,10 @@ export function createApp(
               changes: [window.change],
               before: issuanceOf(row.package, window.securityId),
               after: issuanceOf(done.package, window.securityId),
-              packageSeq: seq,
+              packageSeq: saved.seq,
             })
           }
-          return seq
+          return saved
         })
         res.json({ seq, package: done.package })
       },
@@ -1979,7 +2132,7 @@ export function createApp(
         res.status(422).json({ error: prepared.problem })
         return
       }
-      const seq = audit.write(record => {
+      const saved = commitAppend(req, row.lineage, record => {
         const current = drafts.current(edit.id)
         if (
           (current?.revision ?? null) !== edit.revision ||
@@ -2003,13 +2156,17 @@ export function createApp(
           after: prepared.issuance,
           packageSeq: seq,
         })
-        return seq
+        return {
+          seq,
+          package: prepared.pkg,
+          transactions: [prepared.issuance],
+        }
       })
-      if (seq === undefined) {
+      if (!saved) {
         draftConflict(res)
         return
       }
-      res.json({ seq, issuance: prepared.issuance })
+      res.json({ seq: saved.seq, issuance: prepared.issuance })
     })
     .get('/_api/rounds', authenticate, admin, (req, res) => {
       const row = latest()
@@ -2120,8 +2277,8 @@ export function createApp(
       const { user } = req as Authed
       let seq: number
       try {
-        seq = audit.write(record => {
-          const seq = saveClosing(
+        seq = commitAppend(req, row.lineage, record => {
+          const saved = saveClosing(
             done,
             `Closed the ${done.financing.name}`,
             user,
@@ -2132,7 +2289,7 @@ export function createApp(
               id,
               revision,
               row.lineage,
-              seq,
+              saved.seq,
               done.financing.id,
               user.id,
             )
@@ -2144,10 +2301,10 @@ export function createApp(
             subject: `round:${id}`,
             label: round.name,
             note: `Closed the ${done.financing.name}`,
-            packageSeq: seq,
+            packageSeq: saved.seq,
           })
-          return seq
-        })
+          return saved
+        }).seq
       } catch (error) {
         if (!(error instanceof RoundConflict)) throw error
         roundConflict(res)
@@ -2169,7 +2326,7 @@ export function createApp(
       )
       if (!done) return
       const { user } = req as Authed
-      const seq = audit.write(record =>
+      const { seq } = commitAppend(req, row.lineage, record =>
         saveClosing(
           done,
           `Added a closing on ${closing.date} to the ${done.financing.name}`,

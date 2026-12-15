@@ -1,6 +1,7 @@
 import type { Decimal } from './decimal.ts'
 import { documentName, documentsForHolder } from './documents.ts'
 import { exercisableAt } from './exercise.ts'
+import { awaitingAcceptanceIds } from './issue.ts'
 import {
   snapshot,
   type Holding,
@@ -54,12 +55,12 @@ const historyAmount = (
   return undefined
 }
 
-/** Display fields for one security. Links resolve only within the supplied securities. */
-export function securityView(
+function securityView(
   security: Security,
   visible: ReadonlyMap<string, Security>,
   stockPlans: readonly StockPlan[],
   state: Pick<Snapshot, 'asOf' | 'stockClasses'>,
+  awaitingAcceptance: boolean,
 ) {
   const {
     id,
@@ -88,6 +89,7 @@ export function securityView(
     date,
     status,
     accepted: security.accepted ?? null,
+    awaitingAcceptance,
     currency,
     instrumentType: instrumentType(issuance),
     isIso: isIsoOption(issuance),
@@ -118,6 +120,24 @@ export function securityView(
 }
 
 export type SecurityView = ReturnType<typeof securityView>
+
+/** Display fields for visible securities. Related links stay within that set. */
+export function securityViews(
+  pkg: Package,
+  state: Snapshot,
+  visible: ReadonlyMap<string, Security> = state.securities,
+): SecurityView[] {
+  const waiting = awaitingAcceptanceIds(pkg, visible)
+  return [...visible.values()].map(security =>
+    securityView(
+      security,
+      visible,
+      pkg.stockPlans,
+      state,
+      waiting.has(security.id),
+    ),
+  )
+}
 
 const quantities = (amounts: ReadonlyMap<string, Decimal>) =>
   [...amounts].map(([id, value]) => [id, value.toFixed()] as const)
@@ -150,9 +170,7 @@ export function holderEquity(
       ([, security]) => security.stakeholderId === stakeholderId,
     ),
   )
-  const securities = [...own.values()].map(security =>
-    securityView(security, own, pkg.stockPlans, state),
-  )
+  const securities = securityViews(pkg, state, own)
   const classes = new Set(securities.map(security => security.stockClassId))
   const plans = new Set(securities.map(security => security.stockPlanId))
   const documents = documentsForHolder(pkg, stakeholderId).flatMap(

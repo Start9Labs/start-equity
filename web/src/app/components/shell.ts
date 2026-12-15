@@ -20,11 +20,19 @@ import {
   TuiScrollbar,
   TuiTextfield,
 } from '@taiga-ui/core'
-import { TuiInputDate } from '@taiga-ui/kit'
+import { TuiBadgeNotification, TuiInputDate } from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiNavigation } from '@taiga-ui/layout'
 import { filter } from 'rxjs'
 import { CapTableService } from '../services/cap-table.service'
 import { SessionService } from '../services/session.service'
+
+interface NavRoute {
+  name: string
+  icon: string
+  link: string | string[]
+  /** Securities waiting for the signed-in account's acceptance. */
+  waiting?: number
+}
 
 @Component({
   template: `
@@ -97,6 +105,11 @@ import { SessionService } from '../services/session.service'
             [routerLink]="route.link"
           >
             {{ route.name }}
+            @if (route.waiting) {
+              <tui-badge-notification size="s">
+                {{ route.waiting }}
+              </tui-badge-notification>
+            }
           </a>
         }
         <footer>
@@ -281,6 +294,7 @@ import { SessionService } from '../services/session.service'
   `,
   imports: [
     FormsModule,
+    TuiBadgeNotification,
     RouterLink,
     RouterLinkActive,
     RouterOutlet,
@@ -315,7 +329,7 @@ export default class Shell {
   protected readonly session = inject(SessionService)
   protected readonly dark = inject(TUI_DARK_MODE)
   protected readonly day = computed(() => TuiDay.jsonParse(this.service.asOf()))
-  protected readonly routes = computed(() => {
+  protected readonly routes = computed((): NavRoute[] => {
     const user = this.session.user()
     const stakeholderId =
       user?.role === 'holder'
@@ -329,12 +343,13 @@ export default class Shell {
               name: 'My equity',
               icon: '@tui.wallet',
               link: ['stakeholders', stakeholderId],
+              waiting: this.service.awaitingAcceptance().length,
             },
           ]
     return user?.role === 'holder' ? mine : [...mine, ...this.capTableRoutes()]
   })
 
-  private readonly capTableRoutes = computed(() => [
+  private readonly capTableRoutes = computed((): NavRoute[] => [
     { name: 'Cap table', icon: '@tui.chart-pie', link: 'cap-table' },
     { name: 'Stakeholders', icon: '@tui.users', link: 'stakeholders' },
     { name: 'Securities', icon: '@tui.scroll-text', link: 'securities' },
