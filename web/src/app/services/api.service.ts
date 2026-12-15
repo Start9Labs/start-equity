@@ -352,6 +352,8 @@ export abstract class ApiService {
   abstract resetPassword(id: number): Promise<Invitation>
   /** Turns off single sign-on for an account and makes a link to set its password. */
   abstract unlinkSso(id: number): Promise<Invitation>
+  /** Reminds the holder of a pending security on the observed version. */
+  abstract remindToAccept(securityId: string, basedOn: number): Promise<void>
   abstract account(): Promise<Account>
   abstract changePassword(current: string, password: string): Promise<void>
   /** Changes the sign-in email, at once or once the new address confirms. */
@@ -733,6 +735,14 @@ export class LiveApiService implements ApiService {
 
   unlinkSso(id: number): Promise<Invitation> {
     return this.call('DELETE', `/_api/users/${id}/sso`)
+  }
+
+  remindToAccept(securityId: string, basedOn: number): Promise<void> {
+    return this.call(
+      'POST',
+      `/_api/securities/${encodeURIComponent(securityId)}/acceptance-reminder`,
+      { basedOn },
+    )
   }
 
   invitation(token: string): Promise<{ username: string; reset: boolean }> {

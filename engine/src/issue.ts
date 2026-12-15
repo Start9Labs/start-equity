@@ -146,18 +146,34 @@ const RETRACTIONS = new Set<string>([
 /** Whether a transaction records a retraction, including legacy plan securities. */
 export const isRetraction = (tx: Transaction) => RETRACTIONS.has(tx.object_type)
 
-/** The securities with neither an acceptance nor a retraction on record. */
-export const unaccepted = (pkg: Package): SecurityIssuance[] => {
-  const settled = new Set(
+const decidedSecurityIds = (pkg: Package) =>
+  new Set(
     pkg.transactions.flatMap(tx =>
       (isAcceptance(tx) || isRetraction(tx)) && 'security_id' in tx
         ? [tx.security_id]
         : [],
     ),
   )
+
+/** The securities with neither an acceptance nor a retraction on record. */
+export const unaccepted = (pkg: Package): SecurityIssuance[] => {
+  const settled = decidedSecurityIds(pkg)
   return pkg.transactions.filter(
     (tx): tx is SecurityIssuance =>
       isIssuance(tx) && !settled.has(tx.security_id),
+  )
+}
+
+/** Outstanding IDs with no acceptance or retraction on record at any date. */
+export function awaitingAcceptanceIds(
+  pkg: Package,
+  securities: ReadonlyMap<string, Security>,
+): ReadonlySet<string> {
+  const settled = decidedSecurityIds(pkg)
+  return new Set(
+    [...securities.values()]
+      .filter(s => s.status === 'outstanding' && !settled.has(s.id))
+      .map(s => s.id),
   )
 }
 

@@ -210,6 +210,7 @@ const emailOf = ({ contact_info, primary_contact }: Stakeholder) =>
 class Invite {
   private readonly api = inject(ApiService)
   private readonly capTable = inject(CapTableService)
+  private readonly openingPackageSeq = this.capTable.packageSeq()
 
   protected readonly users = inject(UsersService)
   protected readonly context = injectContext<
@@ -273,7 +274,9 @@ class Invite {
       await this.send(() => this.api.invite({ email, role }))
       return
     }
-    const packageSeq = this.capTable.packageSeq()
+    const packageSeq = this.context.data.stakeholder
+      ? this.openingPackageSeq
+      : this.capTable.packageSeq()
     if (packageSeq == null || !stakeholder) {
       this.error.set('Select a stakeholder from the current cap table')
       return

@@ -10,7 +10,9 @@ import {
   TuiButton,
   TuiDialogService,
   TuiIcon,
+  TuiLink,
   TuiLoader,
+  TuiNotification,
   TuiTitle,
 } from '@taiga-ui/core'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
@@ -73,6 +75,24 @@ import { INVITE } from '../users/invite'
           </aside>
         }
       </header>
+      @if (stakeholder.id === service.ownStakeholder()) {
+        @let waiting = service.awaitingAcceptance();
+        @if (waiting.length) {
+          <div tuiNotification appearance="warning">
+            {{
+              waiting.length === 1
+                ? 'A security waits'
+                : waiting.length + ' securities wait'
+            }}
+            for your acceptance:
+            @for (security of waiting; track security.id) {
+              <a tuiLink [routerLink]="['/securities', security.id]">
+                {{ security.customId }}
+              </a>
+            }
+          </div>
+        }
+      }
       <section [appTiles]="tiles()"></section>
       <div tuiCardLarge="compact" appearance="floating">
         <header tuiHeader="body-l">
@@ -96,7 +116,8 @@ import { INVITE } from '../users/invite'
     }
   `,
   styles: `
-    section {
+    section,
+    [tuiNotification] {
       margin-block-end: 1rem;
     }
   `,
@@ -112,7 +133,9 @@ import { INVITE } from '../users/invite'
     TuiBlockStatus,
     TuiCardLarge,
     TuiHeader,
+    TuiLink,
     TuiLoader,
+    TuiNotification,
     TuiTitle,
   ],
 })

@@ -18,7 +18,7 @@ import {
   modifyIssuance,
   reverseRemoval,
   saveObject,
-  securityView,
+  securityViews,
   snapshot,
   targetReference,
   withTransactions,
@@ -99,6 +99,15 @@ export class CapTableService {
       : null
   })
 
+  /** Acceptance tasks appear only in today's view. */
+  readonly awaitingAcceptance = computed(() => {
+    const own = this.ownStakeholder()
+    if (own === null || this.asOf() !== ledgerToday()) return []
+    return [...(this.securities()?.values() ?? [])].filter(
+      s => s.stakeholderId === own && s.awaitingAcceptance,
+    )
+  })
+
   readonly viewSeq = computed(() =>
     this.holder() ? this.equity()?.seq : this.packageSeq(),
   )
@@ -138,12 +147,7 @@ export class CapTableService {
     const state = this.snapshot()
     const pkg = this.package()
     if (!state || !pkg) return undefined
-    return new Map(
-      [...state.securities].map(([id, security]) => [
-        id,
-        securityView(security, state.securities, pkg.stockPlans, state),
-      ]),
-    )
+    return new Map(securityViews(pkg, state).map(s => [s.id, s]))
   })
 
   readonly classNames = computed(

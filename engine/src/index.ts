@@ -71,6 +71,7 @@ export {
 export {
   acceptAtIssuance,
   acceptance,
+  awaitingAcceptanceIds,
   isAcceptance,
   isRetraction,
   nextCustomId,
@@ -163,7 +164,7 @@ export {
 export {
   holderEquity,
   holdingView,
-  securityView,
+  securityViews,
   type HolderEquity,
   type SecurityView,
 } from './holder.ts'
