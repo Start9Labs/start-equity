@@ -13,7 +13,7 @@ import {
 } from '@taiga-ui/core'
 import { TUI_CONFIRM, TuiBadge, TuiSkeleton } from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
-import { filter } from 'rxjs'
+import { filter, switchMap } from 'rxjs'
 import type { Role, User } from '../../services/api.service'
 import { CapTableService } from '../../services/cap-table.service'
 import { SessionService } from '../../services/session.service'
@@ -71,8 +71,11 @@ const ROLES = { admin: 'Admin', viewer: 'Viewer', holder: 'Holder' }
                     Invited until
                     {{ user.invitationExpiresAt?.slice(0, 10) ?? '–' }}
                   </span>
-                } @else {
+                } @else if (!user.sso) {
                   <span tuiBadge appearance="positive">Active</span>
+                }
+                @if (user.sso) {
+                  <span tuiBadge appearance="info">Single sign-on</span>
                 }
               </td>
               <td tuiTd>
@@ -101,7 +104,7 @@ const ROLES = { admin: 'Admin', viewer: 'Viewer', holder: 'Holder' }
                           New invitation link
                         </button>
                       }
-                      @if (!self && !user.invited && !previous) {
+                      @if (!self && !user.invited && !previous && !user.sso) {
                         <button
                           tuiOption
                           iconStart="@tui.key-round"
@@ -129,7 +132,16 @@ const ROLES = { admin: 'Admin', viewer: 'Viewer', holder: 'Holder' }
                           </button>
                         }
                       }
-                      @if (!self) {
+                      @if (!self && user.sso) {
+                        <button
+                          tuiOption
+                          iconStart="@tui.log-out"
+                          (click)="turnOffSso(user)"
+                        >
+                          Turn off single sign-on
+                        </button>
+                      }
+                      @if (!self && !user.sso) {
                         @if (user.role !== 'admin') {
                           <button
                             tuiOption
@@ -157,6 +169,8 @@ const ROLES = { admin: 'Admin', viewer: 'Viewer', holder: 'Holder' }
                             Make holder
                           </button>
                         }
+                      }
+                      @if (!self) {
                         <button
                           tuiOption
                           iconStart="@tui.trash"
@@ -238,13 +252,36 @@ export default class Users {
     this.run(() => this.users.unlink(user))
   }
 
+  protected turnOffSso(user: User) {
+    this.dialogs
+      .open<boolean>(TUI_CONFIRM, {
+        label: 'Turn off single sign-on?',
+        size: 's',
+        data: {
+          content: `They are signed out, keep their role, and get a link to set a password. Signing in through the identity provider with the same verified email turns it back on.`,
+          yes: 'Turn off',
+          no: 'Keep',
+        },
+      })
+      .pipe(
+        filter(Boolean),
+        switchMap(() =>
+          this.dialogs.open(INVITE, {
+            data: { stakeholder: null, unlink: user },
+          }),
+        ),
+      )
+      .subscribe()
+  }
+
   protected remove(user: User) {
     this.dialogs
       .open<boolean>(TUI_CONFIRM, {
         label: 'Remove this user?',
         size: 's',
         data: {
-          content: 'They are signed out and can no longer sign in.',
+          content:
+            'They are signed out and this account is removed. If single sign-on grants them a staff role, signing in through it creates a new account.',
           yes: 'Remove',
           no: 'Keep',
           appearance: ['primary-destructive', 'flat'],
