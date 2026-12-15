@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
 import {
+  dec,
   exercisable,
+  exerciseRequestTerms,
   exerciseTermsKey,
   snapshot,
   type Package,
@@ -115,11 +117,12 @@ const approve = (
   id: number,
   basedOn: number,
   customId = 'CS-8',
+  date = today(),
 ) =>
   call(
     'POST',
     `/exercises/${id}/approve`,
-    { basedOn, date: today(), customId, consideration: '$100.00 by wire' },
+    { basedOn, date, customId, consideration: '$100.00 by wire' },
     admin,
   )
 
@@ -337,5 +340,94 @@ describe('exercise requests', () => {
     ).json()
     assert.equal(queue[0].status, 'pending')
     assert.equal(queue[0].terms.price.amount, '0.1')
+  })
+
+  test('an early exercisable grant takes a request past its vested shares, and the stock keeps vesting', async () => {
+    const admin = await signIn('admin')
+    // Granted at the start of last year: past its one-year cliff, years from fully vested.
+    const granted = `${Number(today().slice(0, 4)) - 1}-01-01`
+    const grant = referenceCompany.transactions.find(
+      tx =>
+        tx.object_type === 'TX_EQUITY_COMPENSATION_ISSUANCE' &&
+        tx.security_id === 'sec-opt-1',
+    )!
+    const start = referenceCompany.transactions.find(
+      tx =>
+        tx.object_type === 'TX_VESTING_START' && tx.security_id === 'sec-opt-1',
+    )!
+    const early: Package = {
+      ...referenceCompany,
+      transactions: [
+        ...referenceCompany.transactions,
+        {
+          ...grant,
+          id: 'tx-early-grant',
+          security_id: 'sec-early',
+          custom_id: 'OPT-EARLY',
+          date: granted,
+          quantity: '12000',
+          expiration_date: `${Number(granted.slice(0, 4)) + 10}-01-01`,
+          early_exercisable: true,
+        } as Transaction,
+        {
+          ...start,
+          id: 'tx-early-start',
+          security_id: 'sec-early',
+          date: granted,
+        } as Transaction,
+      ],
+    }
+    const saved = await call(
+      'PUT',
+      '/package',
+      { package: early, note: 'Early exercisable grant' },
+      admin,
+    )
+    assert.equal(saved.status, 200)
+    const seq = ((await saved.json()) as { seq: number }).seq
+    const dev = await inviteHolder(admin, 'early@example.com', seq)
+    const available = exercisable(early, 'sec-early', today())
+    assert.ok('terms' in available)
+    assert.equal(available.quantity.toFixed(), '12000')
+    assert.ok(available.vested.gt(0) && available.vested.lt(12000))
+    const made = await call(
+      'POST',
+      '/my-equity/exercises',
+      {
+        securityId: 'sec-early',
+        quantity: '12000',
+        payment: 'Wire',
+        termsKey: exerciseTermsKey(
+          exerciseRequestTerms(available.terms, dec('12000'), available.vested),
+        ),
+        basedOn: await viewed(dev),
+      },
+      dev,
+    )
+    assert.equal(made.status, 200)
+    const { id } = await made.json()
+    const backdated = await approve(admin, id, seq, 'CS-EARLY', granted)
+    assert.equal(backdated.status, 409)
+    assert.equal((await latest(admin)).seq, seq)
+    const approved = await approve(admin, id, seq, 'CS-EARLY')
+    assert.equal(approved.status, 200)
+    const { transactions } = (await approved.json()) as {
+      transactions: Transaction[]
+    }
+    const stock = transactions.find(
+      tx => tx.object_type === 'TX_STOCK_ISSUANCE',
+    )
+    assert.ok(stock && !('vestings' in stock))
+    const stockId = stock && 'security_id' in stock ? stock.security_id : ''
+    const shares = snapshot(
+      (await latest(admin)).package,
+      today(),
+    ).securities.get(stockId)!
+    assert.equal(shares.outstanding.toFixed(), '12000')
+    assert.equal(shares.vested.toFixed(), available.vested.toFixed())
+    assert.equal(
+      shares.unvested.toFixed(),
+      dec(12000).minus(available.vested).toFixed(),
+    )
   })
 })

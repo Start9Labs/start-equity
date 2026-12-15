@@ -3,6 +3,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import {
   acceptance,
   awaitingAcceptanceIds,
+  dec,
   documentCollectionProblem,
   documentName,
   documentsForHolder,
@@ -11,6 +12,7 @@ import {
   exercisable,
   exercise,
   exerciseQuantity,
+  exerciseRequestTerms,
   exerciseTermsKey,
   holderEquity,
   isAcceptance,
@@ -25,6 +27,7 @@ import {
   isReversible,
   isTerminationType,
   issuanceOf,
+  matchesExerciseRequest,
   MAX_DOCUMENT_BYTES,
   MODIFICATION_REASONS,
   modifyIssuance,
@@ -1380,12 +1383,6 @@ export function createApp(
         res.status(422).json({ error: available.reason })
         return
       }
-      if (termsKey !== exerciseTermsKey(available.terms)) {
-        res.status(409).json({
-          error: 'The exercise terms have changed. Reload and try again.',
-        })
-        return
-      }
       let shares: string
       try {
         shares = exerciseQuantity(available.quantity, quantity, today)
@@ -1394,13 +1391,24 @@ export function createApp(
         res.status(422).json({ error: error.message })
         return
       }
+      const terms = exerciseRequestTerms(
+        available.terms,
+        dec(shares),
+        available.vested,
+      )
+      if (termsKey !== exerciseTermsKey(terms)) {
+        res.status(409).json({
+          error: 'The exercise terms have changed. Reload and try again.',
+        })
+        return
+      }
       const id = audit.write(record => {
         const id = exercises.create({
           securityId,
           stakeholderId: issuance.stakeholder_id,
           lineage: row.lineage,
           quantity: shares,
-          terms: available.terms,
+          terms,
           payment: paymentMethod,
           userId: user.id,
         })
@@ -1477,7 +1485,7 @@ export function createApp(
       const { transactions, terms, stakeholderId, label } = result
       if (
         stakeholderId !== request.stakeholderId ||
-        exerciseTermsKey(terms) !== exerciseTermsKey(request.terms)
+        !matchesExerciseRequest(terms, request.terms)
       ) {
         res.status(409).json({
           error:
@@ -1833,7 +1841,9 @@ export function createApp(
         const { seq } = commitAppend(req, row.lineage, record => {
           const saved = saveAppend(
             done.package,
-            done.transactions,
+            done.transactions.filter(
+              tx => tx.object_type !== 'CE_STAKEHOLDER_STATUS',
+            ),
             summary,
             user,
             record,

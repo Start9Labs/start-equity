@@ -690,7 +690,7 @@ function ledgers(pkg: Package, state: Snapshot) {
         issuance.board_approval_date ?? '',
         issued,
         s.outstanding,
-        s.schedule.length ? s.vested : null,
+        s.vestsWith || s.schedule.length ? s.vested : null,
         amount(price),
         price.currency,
         issued.mul(price.amount),

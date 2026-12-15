@@ -7,14 +7,14 @@ import {
   ZERO,
   type Decimal,
 } from './decimal.ts'
-import { optionStockClass } from './exercise.ts'
-import { snapshot, type Security } from './ledger.ts'
+import { optionStockClass, snapshot, type Security } from './ledger.ts'
 import {
   isEquityCompensationExercise,
   isIsoOption,
   isSecurityTransaction,
   isVestingTransaction,
   relatedSecurityIds,
+  terminationReason,
   type EquityCompensationIssuance,
   type IsoDate,
   type Monetary,
@@ -260,7 +260,20 @@ export function isoLimit(
   }
   const order = new Map(pkg.transactions.map((tx, index) => [tx.id, index]))
   const terms = new Map(pkg.vestingTerms.map(t => [t.id, t]))
-  const history = terminations
+  const recorded = pkg.transactions.flatMap(tx => {
+    if (
+      tx.object_type !== 'CE_STAKEHOLDER_STATUS' ||
+      tx.stakeholder_id !== stakeholderId
+    )
+      return []
+    const type = terminationReason(tx.new_status)
+    return type ? [{ date: tx.date, type }] : []
+  })
+  const recordedDates = new Set(recorded.map(tx => tx.date))
+  const history = [
+    ...recorded,
+    ...terminations.filter(t => !recordedDates.has(t.date)),
+  ]
     .filter(t => t.date <= asOf)
     .sort((a, b) => a.date.localeCompare(b.date))
   const inputs = grants.map(sec => {

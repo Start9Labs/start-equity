@@ -107,7 +107,9 @@ export {
   exercisable,
   exercise,
   exerciseQuantity,
+  exerciseRequestTerms,
   exerciseTermsKey,
+  matchesExerciseRequest,
   type Exercisable,
   type ExerciseInput,
   type ExerciseRequest,
@@ -176,6 +178,7 @@ export {
   type VestingInput,
 } from './vesting.ts'
 export {
+  accelerable,
   issuanceKind,
   ledgerEnd,
   ratioConversionRight,

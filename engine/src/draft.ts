@@ -42,6 +42,8 @@ export interface DraftValue {
   compensation_type: CompensationType
   expiration_date: string
   window_days: string
+  /** Options only: exercisable before vesting. Absent on older drafts. */
+  early_exercisable?: boolean
   purchase_price: string
   cap: string
   discount: string
@@ -68,6 +70,7 @@ export const emptyDraft = (
   compensation_type: 'OPTION_NSO',
   expiration_date: '',
   window_days: '90',
+  early_exercisable: false,
   purchase_price: '0',
   cap: '',
   discount: '',
@@ -94,7 +97,9 @@ export function isDraftValue(value: unknown): value is DraftValue {
       isSar(compensation_type)) &&
     (timing === 'PRE_MONEY' || timing === 'POST_MONEY') &&
     Object.entries(emptyDraft(kind, '')).every(
-      ([key, initial]) => typeof fields[key] === typeof initial,
+      ([key, initial]) =>
+        typeof fields[key] === typeof initial ||
+        (key === 'early_exercisable' && fields[key] === undefined),
     )
   )
 }
@@ -209,6 +214,8 @@ export function draftIssuance(
         }),
         expiration_date: v.expiration_date,
         termination_exercise_windows: terminationWindows(Number(v.window_days)),
+        ...(v.early_exercisable &&
+          isOptionType(v.compensation_type) && { early_exercisable: true }),
       }
     case 'convertible':
       return {

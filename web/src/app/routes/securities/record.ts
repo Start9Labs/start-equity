@@ -7,6 +7,7 @@ import {
 } from '@angular/forms'
 import {
   cancellation,
+  dec,
   conversionTarget,
   exercise,
   convertibleClasses,
@@ -374,13 +375,15 @@ class RecordTransaction {
     ],
     stakeholder_id: ['', this.required('stakeholder_id')],
     quantity: [
-      this.action === 'transfer' ||
-      this.action === 'exercise' ||
-      this.initialTarget
-        ? this.security.vested
-        : this.action === 'accelerate'
-          ? this.security.unvested
-          : this.security.outstanding,
+      this.action === 'exercise' && dec(this.security.vested).isZero()
+        ? this.security.exercisable
+        : this.action === 'transfer' ||
+            this.action === 'exercise' ||
+            this.initialTarget
+          ? this.security.vested
+          : this.action === 'accelerate'
+            ? this.security.accelerable
+            : this.security.outstanding,
       this.required('quantity'),
     ],
     price: [this.security.price?.amount ?? '', this.required('price')],

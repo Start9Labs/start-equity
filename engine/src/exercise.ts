@@ -6,7 +6,7 @@ import {
   type Decimal,
 } from './decimal.ts'
 import {
-  planStockClassIds,
+  optionStockClass,
   snapshot,
   validateAppendedVesting,
   type Security,
@@ -42,6 +42,8 @@ export interface ExerciseTerms {
   price: Monetary
   /** Shares on the exercise date for each share at issuance. */
   units: Ratio
+  /** Shares exercised before vesting; absent for a vested exercise or a quote. */
+  unvested?: string
 }
 
 /** A holder's intent in the terms they observed, and the company's subsequent decision. */
@@ -62,12 +64,13 @@ export interface ExerciseRequest {
   packageSeq: number | null
 }
 
-/** The terms the holder saw; changes to vesting alone do not change the terms. */
+/** The terms the holder saw, including any shares exercised before vesting. */
 export const exerciseTermsKey = ({
   stockClassId,
   stockPlanId,
   price,
   units,
+  unvested,
 }: ExerciseTerms) =>
   JSON.stringify([
     stockClassId,
@@ -76,24 +79,43 @@ export const exerciseTermsKey = ({
     price.currency,
     units.numerator,
     units.denominator,
+    ...(unvested === undefined ? [] : [unvested]),
   ])
 
-/** What of an option can be exercised on a date, or why none of it can. */
-export type Exercisable =
-  { quantity: Decimal; terms: ExerciseTerms } | { reason: string }
-
-/** The option's explicit class, or the sole class named by its plan. */
-export function optionStockClass(
-  stockPlans: readonly StockPlan[],
-  { stockClassId, stockPlanId }: Pick<Security, 'stockClassId' | 'stockPlanId'>,
-): string | undefined {
-  if (stockClassId) return stockClassId
-  const plan = stockPlans.find(p => p.id === stockPlanId)
-  const classes = plan ? planStockClassIds(plan) : []
-  return classes.length === 1 ? classes[0] : undefined
+/** The quoted terms for a specific exercise quantity. */
+export function exerciseRequestTerms(
+  terms: ExerciseTerms,
+  quantity: Decimal,
+  vested: Decimal,
+): ExerciseTerms {
+  const unvested = quantity.minus(vested)
+  return unvested.gt(0) ? { ...terms, unvested: unvested.toFixed() } : terms
 }
 
-/** An option's vested, unexercised shares, in the snapshot's share units. */
+/** Approval cannot exercise more unvested shares than the holder requested. */
+export function matchesExerciseRequest(
+  { unvested, ...terms }: ExerciseTerms,
+  { unvested: requested, ...original }: ExerciseTerms,
+): boolean {
+  return (
+    exerciseTermsKey(terms) === exerciseTermsKey(original) &&
+    dec(unvested ?? '0').lte(requested ?? '0')
+  )
+}
+
+type AvailableExercise = {
+  quantity: Decimal
+  vested: Decimal
+  terms: ExerciseTerms
+}
+
+/**
+ * What of an option can be exercised on a date, or why none of it can. An early
+ * exercisable option also offers unvested shares with a dated vesting tranche.
+ */
+export type Exercisable = AvailableExercise | { reason: string }
+
+/** What can be exercised, in the snapshot's share units. */
 export function exercisableAt(
   stockPlans: readonly StockPlan[],
   state: Pick<Snapshot, 'asOf' | 'stockClasses'>,
@@ -107,9 +129,10 @@ export function exercisableAt(
   if (security.outstanding.isZero()) {
     return { reason: `Nothing of it is outstanding on ${date}` }
   }
-  if (security.vested.isZero()) {
-    return { reason: `None of it is vested on ${date}` }
-  }
+  const quantity = issuance.early_exercisable
+    ? security.outstanding
+    : security.vested
+  if (quantity.isZero()) return { reason: `None of it is vested on ${date}` }
   const stockClassId = optionStockClass(stockPlans, security)
   if (!stockClassId) return { reason: 'It names no stock class to issue' }
   if (!state.stockClasses.has(stockClassId)) {
@@ -128,7 +151,8 @@ export function exercisableAt(
     }
   }
   return {
-    quantity: security.vested,
+    quantity,
+    vested: security.vested,
     terms: {
       stockClassId,
       ...(stockPlanId && { stockPlanId }),
@@ -138,22 +162,33 @@ export function exercisableAt(
   }
 }
 
-/** The vested, unexercised shares of an option up to and including expiration. */
-export function exercisable(
+function exerciseQuote(
   pkg: Package,
   securityId: string,
   date: IsoDate,
-): Exercisable {
+): { reason: string } | { available: AvailableExercise; security: Security } {
   const issuance = issuanceOf(pkg, securityId)
   if (!isOption(issuance)) return { reason: 'Only an option can be exercised' }
   if (date < issuance.date) {
     return { reason: `It was granted on ${issuance.date}` }
   }
   const state = snapshot(pkg, date)
-  return exercisableAt(pkg.stockPlans, state, state.securities.get(securityId)!)
+  const security = state.securities.get(securityId)!
+  const available = exercisableAt(pkg.stockPlans, state, security)
+  return 'reason' in available ? available : { available, security }
 }
 
-/** The requested amount, as an OCF quantity within the vested balance. */
+/** The exercisable shares of an option up to and including expiration. */
+export function exercisable(
+  pkg: Package,
+  securityId: string,
+  date: IsoDate,
+): Exercisable {
+  const quote = exerciseQuote(pkg, securityId, date)
+  return 'reason' in quote ? quote : quote.available
+}
+
+/** The requested amount, as an OCF quantity within what can be exercised. */
 export function exerciseQuantity(
   available: Decimal,
   value: string,
@@ -180,7 +215,11 @@ export interface ExerciseInput {
   consideration: string
 }
 
-/** The ledger entries and terms of a vested option exercise on its transaction date. */
+/**
+ * The ledger entries and terms of an option exercise on its transaction date. On an
+ * early exercisable grant the stock carries no schedule of its own: the grant's
+ * schedule decides which exercised shares the company may still repurchase.
+ */
 export function exercise(
   pkg: Package,
   securityId: string,
@@ -188,11 +227,16 @@ export function exercise(
   newId: NewId,
 ) {
   const date = dateOf(input.date)
-  const available = exercisable(pkg, securityId, date)
-  if ('reason' in available) throw new EngineError(available.reason)
-  const { terms } = available
+  const quote = exerciseQuote(pkg, securityId, date)
+  if ('reason' in quote) throw new EngineError(quote.reason)
+  const { available, security } = quote
   const quantity = exerciseQuantity(available.quantity, input.quantity, date)
-  const { stakeholder_id, custom_id } = issuanceOf(pkg, securityId)!
+  const terms = exerciseRequestTerms(
+    available.terms,
+    dec(quantity),
+    available.vested,
+  )
+  const { stakeholderId, customId } = security
   const consideration = input.consideration.trim()
   const resulting = newId()
   const transactions: Transaction[] = [
@@ -202,7 +246,7 @@ export function exercise(
       security_id: resulting,
       custom_id: newCertificateId(pkg, input.customId),
       date,
-      stakeholder_id,
+      stakeholder_id: stakeholderId,
       stock_class_id: terms.stockClassId,
       ...(terms.stockPlanId && { stock_plan_id: terms.stockPlanId }),
       quantity,
@@ -228,7 +272,7 @@ export function exercise(
   return {
     transactions,
     terms,
-    stakeholderId: stakeholder_id,
-    label: custom_id,
+    stakeholderId,
+    label: customId,
   }
 }

@@ -269,6 +269,8 @@ class ModifyForm {
         return Object.keys(ISSUANCE_TYPES)
       case 'compensationType':
         return Object.keys(COMPENSATION_TYPES)
+      case 'yesNo':
+        return ['no', 'yes']
       default:
         return optional ? [''] : []
     }
@@ -290,6 +292,8 @@ class ModifyForm {
           return ISSUANCE_TYPES[id as keyof typeof ISSUANCE_TYPES] ?? id
         case 'compensationType':
           return COMPENSATION_TYPES[id as keyof typeof COMPENSATION_TYPES] ?? id
+        case 'yesNo':
+          return id === 'yes' ? 'Yes' : 'No'
         default:
           return id
       }

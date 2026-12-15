@@ -8,8 +8,10 @@ import {
 import { documentsFor, referenceOf } from './documents.ts'
 import { customIdTaken, isAcceptance } from './issue.ts'
 import {
+  accelerable,
   poolReturnFor,
   ratioConversionRight,
+  requireOwnVesting,
   returnsFromRemoval,
   snapshot,
   validateAppendedVesting,
@@ -365,13 +367,26 @@ export function vestingAcceleration(
   newId: NewId,
 ): Transaction {
   const date = dateOf(input.date)
-  const security = vestingOn(pkg, securityId, date)
+  const issuance = issuanceOf(pkg, securityId)
+  if (!issuance) throw new EngineError(`No security ${securityId}`)
+  if (date < issuance.date) {
+    throw new EngineError(`The security was issued on ${issuance.date}`)
+  }
+  const state = snapshot(pkg, date)
+  const security = state.securities.get(securityId)!
   if (security.kind === 'convertible') {
     throw new EngineError('A convertible does not vest')
   }
+  requireOwnVesting(security, state.securities)
+  if (security.vestingStopped && date > security.vestingStopped) {
+    throw new EngineError(`Vesting stopped on ${security.vestingStopped}`)
+  }
+  const limit = accelerable(security, state)
+  if (limit.isZero())
+    throw new EngineError(`Nothing of it is unvested on ${date}`)
   const quantity = positive(input.quantity, 'Quantity')
-  within(quantity, security.unvested, 'is unvested')
-  return {
+  within(quantity, limit, 'is unvested')
+  const tx: Transaction = {
     id: newId(),
     object_type: 'TX_VESTING_ACCELERATION',
     security_id: securityId,
@@ -379,6 +394,8 @@ export function vestingAcceleration(
     quantity: quantity.toFixed(),
     reason_text: required(input.reason, 'Reason'),
   }
+  validateAppendedVesting(pkg, withTransactions(pkg, [tx]), [tx])
+  return tx
 }
 
 const REMOVAL_TYPES = [

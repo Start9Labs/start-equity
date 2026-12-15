@@ -57,6 +57,10 @@ export function checkField(
       if (!/^\d+$/.test(value))
         throw new EngineError(`${label} must be a whole number`)
       break
+    case 'yesNo':
+      if (value !== 'yes' && value !== 'no')
+        throw new EngineError(`${label} must be yes or no`)
+      break
     case 'email':
       if (!/^[^\s@]+@[^\s@]+$/.test(value))
         throw new EngineError(`${label} must be an email address`)

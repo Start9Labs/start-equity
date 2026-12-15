@@ -92,6 +92,15 @@ const MENU: [MenuAction, string][] = [
                 ? 'accepted ' + security.accepted
                 : 'not accepted'
             }}
+            @if (security.earlyExercisable) {
+              · early exercisable
+            }
+            @if (security.vestsWith; as grant) {
+              · vests with
+              <a tuiLink [routerLink]="['/securities', grant.id]">
+                {{ grant.customId }}
+              </a>
+            }
           </span>
         </hgroup>
         @let pending = security.awaitingAcceptance;
@@ -585,7 +594,7 @@ export default class SecurityDetail {
         outstanding &&
         (security.kind === 'convertible' ||
           !!conversionTarget(pkg, security.id, state)),
-      accelerate: outstanding && !dec(security.unvested).isZero(),
+      accelerate: !dec(security.accelerable).isZero(),
       vesting:
         outstanding &&
         recordedConditions(pkg, security.id).some(c => !c.recorded),
