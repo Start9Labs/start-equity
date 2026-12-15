@@ -4,6 +4,36 @@ import type {
   VestingDayOfMonth,
 } from './ocf/index.ts'
 
+export type PeriodType = TerminationWindow['period_type']
+
+const MAX_PERIOD: Record<PeriodType, number> = {
+  DAYS: 36525,
+  MONTHS: 1200,
+  YEARS: 100,
+}
+
+export const isPeriodType = (value: unknown): value is PeriodType =>
+  typeof value === 'string' && Object.hasOwn(MAX_PERIOD, value)
+
+export const isWholePeriod = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+
+/** A whole, non-negative number of days, months or years, at most 100 years. */
+export const isBoundedPeriod = (
+  period: unknown,
+  type: unknown,
+): period is number =>
+  isPeriodType(type) && isWholePeriod(period) && period <= MAX_PERIOD[type]
+
+const PERIOD_LABELS: Record<PeriodType, [string, string]> = {
+  DAYS: ['day', 'days'],
+  MONTHS: ['month', 'months'],
+  YEARS: ['year', 'years'],
+}
+
+export const describePeriod = (period: number, type: PeriodType) =>
+  `${period} ${PERIOD_LABELS[type][period === 1 ? 0 : 1]}`
+
 const ISO = /^(\d{4})-(\d{2})-(\d{2})$/
 
 export const parseDate = (date: IsoDate): [number, number, number] => {
@@ -27,15 +57,22 @@ export const isIsoDate = (value: unknown): value is IsoDate => {
   }
 }
 
+/** Years below 100 are literal, not relative to 1900. */
+const utcDate = (year: number, monthIndex: number, day: number): Date => {
+  const date = new Date(0)
+  date.setUTCFullYear(year, monthIndex, day)
+  return date
+}
+
 export const daysInMonth = (year: number, month: number): number =>
-  new Date(Date.UTC(year, month, 0)).getUTCDate()
+  utcDate(year, month, 0).getUTCDate()
 
 const iso = (year: number, month: number, day: number): IsoDate =>
   `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
 
 export const addDays = (date: IsoDate, days: number): IsoDate => {
   const [y, m, d] = parseDate(date)
-  const shifted = new Date(Date.UTC(y, m - 1, d + days))
+  const shifted = utcDate(y, m - 1, d + days)
   return iso(
     shifted.getUTCFullYear(),
     shifted.getUTCMonth() + 1,
@@ -63,7 +100,7 @@ export const addMonths = (
 export const addPeriod = (
   date: IsoDate,
   period: number,
-  type: TerminationWindow['period_type'],
+  type: PeriodType,
 ): IsoDate =>
   type === 'DAYS'
     ? addDays(date, period)

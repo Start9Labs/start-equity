@@ -4,7 +4,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
-import { snapshot, type Package } from '@start-equity/engine'
+import {
+  draftInputProblem,
+  emptyDraft,
+  isDraftValue,
+  snapshot,
+  type Package,
+} from '@start-equity/engine'
 import { referenceCompany } from '@start-equity/engine/fixture/reference-company'
 import { signIn, userForToken } from './auth.ts'
 import { openDatabase } from './db.ts'
@@ -169,5 +175,41 @@ test('a recorded termination keeps its effective date and original lineage on up
       package_seq: 2,
     },
   )
+  db.close()
+})
+
+test('R-PLAN-9: a migrated grant draft stays issuable above the plan default’s window cap', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'start-equity-'))
+  const before = migratedThrough(dir, 17)
+  const { windows: _, ...draft } = {
+    ...emptyDraft('equity_compensation', 'USD'),
+    stakeholder_id: 'sh-dev',
+    stock_plan_id: 'plan-2023',
+    date: '2026-01-15',
+    expiration_date: '2036-01-14',
+    quantity: '1000',
+    price: '0.10',
+  }
+  before.exec(`
+    INSERT INTO package_version (seq, package, note, replaces) VALUES (1, '{}', 'imported', 1);
+  `)
+  before
+    .prepare("INSERT INTO draft (id, fields, lineage) VALUES ('d1', ?, 1)")
+    .run(JSON.stringify({ ...draft, window_days: '36526' }))
+  before.close()
+
+  const db = openDatabase(dir)
+  const row = db.prepare('SELECT fields FROM draft').get() as { fields: string }
+  const migrated: unknown = JSON.parse(row.fields)
+  assert.deepEqual(migrated, {
+    ...draft,
+    windows: [
+      { reason: 'VOLUNTARY_OTHER', period: '36526', period_type: 'DAYS' },
+      { reason: 'INVOLUNTARY_OTHER', period: '36526', period_type: 'DAYS' },
+      { reason: 'INVOLUNTARY_WITH_CAUSE', period: '0', period_type: 'DAYS' },
+    ],
+  })
+  assert.ok(isDraftValue(migrated))
+  assert.equal(draftInputProblem(migrated), undefined)
   db.close()
 })

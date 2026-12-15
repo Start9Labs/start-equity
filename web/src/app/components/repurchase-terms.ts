@@ -30,6 +30,7 @@ import {
 import { TuiForm, TuiHeader } from '@taiga-ui/layout'
 import { injectContext, PolymorpheusComponent } from '@taiga-ui/polymorpheus'
 import { CapTableService } from '../services/cap-table.service'
+import { PERIOD_TYPES, UNITS } from './exercise-windows'
 
 export interface RepurchaseTermsData {
   subject: RepurchaseTermsSubject
@@ -49,12 +50,6 @@ const CHOICE_LABELS: Record<Choice, string> = {
     'Repurchased at the lower of cost and fair market value',
   FMV: 'Repurchased at fair market value',
   FORFEIT: 'Forfeited',
-}
-
-const UNITS: Record<PeriodType, string> = {
-  DAYS: 'Days',
-  MONTHS: 'Months',
-  YEARS: 'Years',
 }
 
 /** Sets a plan's repurchase terms, or a certificate's own. */
@@ -167,7 +162,7 @@ class RepurchaseTermsDialog {
     unvested: ['NONE', ...REPURCHASE_PRICES.unvested] as Choice[],
     vested: ['NONE', ...REPURCHASE_PRICES.vested] as Choice[],
   }
-  protected readonly units = Object.keys(UNITS) as PeriodType[]
+  protected readonly units = PERIOD_TYPES
   protected readonly choiceName = (choice: Choice) => CHOICE_LABELS[choice]
   protected readonly unitName = (unit: PeriodType) => UNITS[unit]
   protected readonly describe = describeRepurchaseTerms

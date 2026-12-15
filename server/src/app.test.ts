@@ -69,6 +69,7 @@ describe('api', () => {
         savedAt: null,
         package: null,
         repurchaseTerms: { plans: {}, securities: {} },
+        optionTerms: { plans: {} },
         importRevision: 0,
         importing: null,
       },

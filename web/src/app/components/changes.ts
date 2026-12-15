@@ -22,6 +22,7 @@ const ACTIONS: Record<string, string> = {
   'stock_class.ratio': 'Changed the conversion ratio of',
   'stock_plan.reserved': 'Changed the reserve of',
   'repurchase_terms.changed': 'Changed the repurchase terms of',
+  'option_terms.changed': 'Changed the option terms of',
   'object.added': 'Added',
   'stakeholder.terminated': 'Terminated',
   'object.edited': 'Edited',

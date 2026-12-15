@@ -50,6 +50,15 @@ import {
   recordedRepurchaseTerms,
   repurchaseTermsProblem,
 } from '@start-equity/engine/repurchase'
+import {
+  applyPlanWindows,
+  describeOptionTerms,
+  describeWindows,
+  EMPTY_OPTION_TERMS,
+  optionTermsProblem,
+  optionWindowsKey,
+  recordedOptionTerms,
+} from '@start-equity/engine/option-terms'
 import { isRoundModel } from '@start-equity/engine/round'
 import {
   isClosingInput,
@@ -100,6 +109,7 @@ import {
 } from './auth.ts'
 import { auditLog, userSubject, type AuditRecord } from './audit.ts'
 import { draftStore, isDraftRevision } from './drafts.ts'
+import { optionTermsStore } from './option-terms.ts'
 import { repurchaseTermsStore } from './repurchase-terms.ts'
 import { exerciseStore } from './exercises.ts'
 import { roundStore } from './rounds.ts'
@@ -363,6 +373,7 @@ export function createApp(
   const attempts = new Map<string, { count: number; reset: number }>()
   const drafts = draftStore(db)
   const repurchaseTerms = repurchaseTermsStore(db)
+  const optionTerms = optionTermsStore(db)
   const rounds = roundStore(db)
   const exercises = exerciseStore(db)
   const audit = auditLog(db)
@@ -1217,6 +1228,7 @@ export function createApp(
         repurchaseTerms: row
           ? repurchaseTerms.book(row.lineage)
           : EMPTY_TERMS_BOOK,
+        optionTerms: row ? optionTerms.book(row.lineage) : EMPTY_OPTION_TERMS,
         ...importState(),
       })
     })
@@ -2141,6 +2153,103 @@ export function createApp(
           })
         })
         res.json(repurchaseTerms.book(row.lineage))
+      },
+    )
+    .put('/_api/option-terms/plan/:id', authenticate, admin, (req, res) => {
+      const id = String(req.params['id'])
+      const { basedOn, terms } = req.body ?? {}
+      const problem = terms === null ? undefined : optionTermsProblem(terms)
+      if (problem !== undefined) {
+        res.status(400).json({ error: problem })
+        return
+      }
+      const row = latest()
+      if (!row || !inCurrentLineage(row, basedOn)) {
+        capTableConflict(res)
+        return
+      }
+      const label = row.package.stockPlans.find(p => p.id === id)?.plan_name
+      if (label === undefined) {
+        res.status(404).json({ error: 'No such plan' })
+        return
+      }
+      const { user } = req as Authed
+      const before =
+        recordedOptionTerms(optionTerms.book(row.lineage), id) ?? null
+      audit.write(record => {
+        optionTerms.set(row.lineage, id, terms, user.id)
+        record(user, {
+          action: 'option_terms.changed',
+          subject: id,
+          label,
+          note: terms ? describeOptionTerms(terms) : 'No option terms',
+          before,
+          after: terms,
+        })
+      })
+      res.json(optionTerms.book(row.lineage))
+    })
+    .post(
+      '/_api/option-terms/plan/:id/apply',
+      authenticate,
+      admin,
+      (req, res) => {
+        const id = String(req.params['id'])
+        const row = observedVersion(req.body?.basedOn, res)
+        if (!row) return
+        const plan = row.package.stockPlans.find(p => p.id === id)
+        const terms = recordedOptionTerms(optionTerms.book(row.lineage), id)
+        if (!plan || !terms?.windows.length) {
+          res.status(404).json({ error: 'The plan has no exercise windows' })
+          return
+        }
+        const today = utcToday()
+        if (req.body?.windowsKey !== optionWindowsKey(terms.windows, today)) {
+          res.status(409).json({
+            error:
+              'The exercise windows or date changed. Reload and review them again.',
+          })
+          return
+        }
+        const applied = applyPlanWindows(row.package, id, terms.windows, today)
+        if (!applied.changed.length) {
+          res
+            .status(409)
+            .json({ error: 'Every outstanding option in the plan has windows' })
+          return
+        }
+        const problem = ledgerChangeProblem(row.package, applied.package, today)
+        if (problem !== undefined) {
+          res.status(422).json({ error: problem })
+          return
+        }
+        const { user } = req as Authed
+        const summary = `Recorded ${plan.plan_name}'s exercise windows on ${applied.changed.length} option${applied.changed.length === 1 ? '' : 's'}`
+        const seq = audit.write(record => {
+          const seq = saveVersion(applied.package, summary, user.id, false)
+          for (const { before, after } of applied.changed) {
+            record(user, {
+              action: 'security.modified',
+              subject: before.security_id,
+              label: before.custom_id,
+              reason: 'clerical',
+              note: `From ${plan.plan_name}`,
+              changes: [
+                {
+                  key: 'termination_exercise_windows',
+                  label: 'Exercise windows',
+                  before: describeWindows(before.termination_exercise_windows),
+                  after: describeWindows(after.termination_exercise_windows),
+                },
+              ],
+              before,
+              after,
+              packageSeq: seq,
+            })
+          }
+          return seq
+        })
+        res.json({ seq, package: applied.package })
       },
     )
     .get('/_api/drafts', authenticate, admin, (_req, res) => {

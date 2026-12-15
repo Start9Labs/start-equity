@@ -1,0 +1,96 @@
+import { Component, input } from '@angular/core'
+import {
+  type NonNullableFormBuilder,
+  ReactiveFormsModule,
+} from '@angular/forms'
+import {
+  TERMINATION_TYPES,
+  type DraftWindow,
+  type PeriodType,
+  type TerminationWindow,
+} from '@start-equity/engine'
+import { TuiInput, TuiLabel, TuiTextfield } from '@taiga-ui/core'
+import { TuiChevron, TuiDataListWrapper, TuiSelect } from '@taiga-ui/kit'
+
+export const UNITS: Record<PeriodType, string> = {
+  DAYS: 'Days',
+  MONTHS: 'Months',
+  YEARS: 'Years',
+}
+
+export const PERIOD_TYPES = Object.keys(UNITS) as PeriodType[]
+
+export const EXERCISE_WINDOW_HELP =
+  'Leave blank to keep the grant’s expiration. Enter 0 to end exercise no later than termination.'
+
+const REASONS = Object.keys(TERMINATION_TYPES) as TerminationWindow['reason'][]
+
+/** A row per termination type, blank where the windows give none. */
+export const windowRows = (
+  windows: readonly (DraftWindow | TerminationWindow)[],
+): DraftWindow[] =>
+  REASONS.map(reason => {
+    const window = windows.find(w => w.reason === reason)
+    return {
+      reason,
+      period: String(window?.period ?? ''),
+      period_type: window?.period_type ?? 'MONTHS',
+    }
+  })
+
+export const windowsForm = (
+  fb: NonNullableFormBuilder,
+  windows: readonly (DraftWindow | TerminationWindow)[],
+) =>
+  fb.array(
+    windowRows(windows).map(({ reason, period, period_type }) =>
+      fb.group({
+        reason: [reason],
+        period: [period],
+        period_type: [period_type],
+      }),
+    ),
+  )
+
+/** The rows with a period, as a draft holds them. */
+export const filledWindows = (rows: readonly DraftWindow[]): DraftWindow[] =>
+  rows.filter(row => row.period !== '')
+
+@Component({
+  selector: 'fieldset[appExerciseWindow]',
+  template: `
+    @let controls = row().controls;
+    <legend>{{ typeName[controls.reason.value] }}</legend>
+    <tui-textfield>
+      <label tuiLabel>Exercise within</label>
+      <input tuiInput inputmode="numeric" [formControl]="controls.period" />
+    </tui-textfield>
+    <tui-textfield
+      tuiChevron
+      [stringify]="unitName"
+      [tuiTextfieldCleaner]="false"
+    >
+      <label tuiLabel>Unit</label>
+      <input tuiSelect [formControl]="controls.period_type" />
+      <tui-data-list-wrapper *tuiDropdown [items]="units" />
+    </tui-textfield>
+  `,
+  imports: [
+    ReactiveFormsModule,
+    TuiChevron,
+    TuiDataListWrapper,
+    TuiInput,
+    TuiLabel,
+    TuiSelect,
+    TuiTextfield,
+  ],
+})
+export class ExerciseWindow {
+  protected readonly units = PERIOD_TYPES
+  protected readonly unitName = (unit: PeriodType) => UNITS[unit]
+  protected readonly typeName = TERMINATION_TYPES
+
+  public readonly row = input.required<
+    ReturnType<typeof windowsForm>['controls'][number]
+  >({ alias: 'appExerciseWindow' })
+}

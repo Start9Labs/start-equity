@@ -39,6 +39,7 @@ import type {
   RepurchaseTerms,
   RepurchaseTermsSubject,
 } from '@start-equity/engine/repurchase'
+import type { OptionTerms } from '@start-equity/engine/option-terms'
 import { map } from 'rxjs'
 import {
   ApiError,
@@ -69,7 +70,10 @@ export class CapTableService {
   private readonly importState = signal<ImportState | undefined>(undefined)
 
   private readonly ledger = signal<
-    | Pick<CapTable, 'package' | 'seq' | 'lineage' | 'repurchaseTerms'>
+    | Pick<
+        CapTable,
+        'package' | 'seq' | 'lineage' | 'repurchaseTerms' | 'optionTerms'
+      >
     | undefined
   >(undefined)
 
@@ -77,6 +81,7 @@ export class CapTableService {
   readonly package = computed(() => this.ledger()?.package)
   readonly packageSeq = computed(() => this.ledger()?.seq)
   readonly repurchaseTerms = computed(() => this.ledger()?.repurchaseTerms)
+  readonly optionTerms = computed(() => this.ledger()?.optionTerms)
   readonly importing = computed(() => this.importState()?.importing ?? null)
   readonly asOf = toSignal(
     inject(ActivatedRoute).queryParamMap.pipe(
@@ -419,6 +424,33 @@ export class CapTableService {
     )
   }
 
+  async saveOptionTerms(
+    planId: string,
+    terms: OptionTerms | null,
+    basedOn: number,
+  ): Promise<void> {
+    const lineage = this.ledger()?.lineage
+    const optionTerms = await this.api.setOptionTerms(planId, terms, basedOn)
+    this.ledger.update(ledger =>
+      ledger && ledger.lineage === lineage
+        ? { ...ledger, optionTerms }
+        : ledger,
+    )
+  }
+
+  async applyOptionWindows(
+    planId: string,
+    basedOn: number,
+    windowsKey: string,
+  ): Promise<void> {
+    const { package: pkg, seq } = await this.api.applyOptionWindows(
+      planId,
+      basedOn,
+      windowsKey,
+    )
+    this.acceptPackage(pkg, seq)
+  }
+
   /** Observes an append in the displayed lineage. */
   acceptPackage(pkg: Package, seq: number): void {
     const lineage = this.ledger()?.lineage
@@ -432,11 +464,16 @@ export class CapTableService {
   private observePackage(pkg: Package, seq: number, lineage: number): void {
     if (seq <= (this.packageSeq() ?? 0)) return
     const previous = this.ledger()
-    const repurchaseTerms =
-      previous && previous.lineage === lineage
+    const same = previous && previous.lineage === lineage
+    this.ledger.set({
+      package: pkg,
+      seq,
+      lineage,
+      repurchaseTerms: same
         ? previous.repurchaseTerms
-        : { plans: {}, securities: {} }
-    this.ledger.set({ package: pkg, seq, lineage, repurchaseTerms })
+        : { plans: {}, securities: {} },
+      optionTerms: same ? previous.optionTerms : { plans: {} },
+    })
     this.loadError.set(undefined)
   }
 
@@ -447,10 +484,17 @@ export class CapTableService {
         seq,
         lineage,
         repurchaseTerms,
+        optionTerms,
         ...state
       } = await this.api.capTable()
       if (!this.ledger()) {
-        this.ledger.set({ package: pkg, seq, lineage, repurchaseTerms })
+        this.ledger.set({
+          package: pkg,
+          seq,
+          lineage,
+          repurchaseTerms,
+          optionTerms,
+        })
       }
       this.observeImport(state)
     } catch (error) {

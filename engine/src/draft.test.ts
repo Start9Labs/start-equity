@@ -36,7 +36,6 @@ const drafts: DraftValue[] = [
     quantity: '20000',
     price: '0.35',
     expiration_date: '2036-01-15',
-    window_days: '90',
   },
   {
     ...emptyDraft('convertible', 'USD'),
@@ -155,4 +154,36 @@ test('an option drafted early exercisable says so, and older drafts still open',
   assert.equal('early_exercisable' in plain, false)
   const { early_exercisable: _, ...older } = option
   assert.ok(isDraftValue(older))
+})
+
+test('an option draft records its windows per termination type', () => {
+  const option = drafts.find(d => d.kind === 'equity_compensation')!
+  const windows = [
+    { reason: 'VOLUNTARY_OTHER', period: '3', period_type: 'MONTHS' },
+    { reason: 'INVOLUNTARY_DEATH', period: '12', period_type: 'MONTHS' },
+  ] as const
+  const issuance = draftIssuance(referenceCompany, 'windows', {
+    ...option,
+    windows: windows.map(w => ({ ...w })),
+  })
+  assert.deepEqual(
+    'termination_exercise_windows' in issuance &&
+      issuance.termination_exercise_windows,
+    [
+      { reason: 'VOLUNTARY_OTHER', period: 3, period_type: 'MONTHS' },
+      { reason: 'INVOLUNTARY_DEATH', period: 12, period_type: 'MONTHS' },
+    ],
+  )
+  assert.match(
+    draftInputProblem({
+      ...option,
+      windows: [
+        { reason: 'VOLUNTARY_OTHER', period: '1.5', period_type: 'DAYS' },
+      ],
+    })!,
+    /Voluntary window/,
+  )
+  assert.equal(isDraftValue({ ...option, windows: [{ reason: 'X' }] }), false)
+  const { windows: _, ...noWindows } = option
+  assert.equal(isDraftValue({ ...noWindows, window_days: '90' }), false)
 })
