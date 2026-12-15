@@ -25,6 +25,7 @@ import { TuiBlockStatus, TuiNavigation } from '@taiga-ui/layout'
 import { filter } from 'rxjs'
 import { CapTableService } from '../services/cap-table.service'
 import { SessionService } from '../services/session.service'
+import { Logo } from './logo'
 
 interface NavRoute {
   name: string
@@ -37,7 +38,7 @@ interface NavRoute {
 @Component({
   template: `
     <header tuiNavigationHeader>
-      <tui-icon icon="@tui.chart-pie" />
+      <img appLogo />
       <h1>StartEquity</h1>
       @if (service.issuerName(); as name) {
         <span class="issuer">{{ name }}</span>
@@ -209,7 +210,7 @@ interface NavRoute {
       font-weight: bold;
     }
 
-    tui-icon {
+    [appLogo] {
       margin-inline: 0.25rem 0.5rem;
     }
 
@@ -293,6 +294,7 @@ interface NavRoute {
     }
   `,
   imports: [
+    Logo,
     FormsModule,
     TuiBadgeNotification,
     RouterLink,
