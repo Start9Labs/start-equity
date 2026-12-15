@@ -365,8 +365,12 @@ transaction. A second acceptance is refused. (`apply`, ledger.ts)
 **R-ACCEPT-2.** An accepted security cannot be retracted, only cancelled; the
 fold refuses the retraction. (`apply`, ledger.ts)
 
-**R-ACCEPT-3.** A retraction leaves nothing outstanding and the security
-`retracted`; nothing may follow it (R-REF-5). (`apply`, ledger.ts)
+**R-ACCEPT-3.** The fold refuses a retraction after any transaction has taken
+shares or amount from the security (R-SEC-2). A retraction leaves nothing
+outstanding and the security `retracted`; nothing may follow it (R-REF-5).
+The app does not offer Retract if the ledger records an acceptance, retraction,
+or consumption at any date, even in a view before that transaction.
+(`retractionBlocker`, `canOfferRetraction`, ledger.ts)
 
 **R-ACCEPT-4.** A security awaits acceptance while its status is `outstanding`
 and the ledger records no acceptance or retraction of it at any date.

@@ -76,6 +76,8 @@ export interface Security {
   quantity: Decimal
   outstanding: Decimal
   status: SecurityStatus
+  /** Whether a transaction has taken any of the issued shares or amount. */
+  consumed: boolean
   transferred: Decimal
   cancelled: Decimal
   repurchased: Decimal
@@ -345,6 +347,15 @@ export function ledgerEnd(pkg: Package, asOf: IsoDate): IsoDate {
     (end, tx) => (tx.date > end ? tx.date : end),
     asOf,
   )
+}
+
+function retractionBlocker(sec: Security): string | undefined {
+  if (sec.accepted) {
+    return `${sec.id} was accepted on ${sec.accepted}, so it can only be cancelled`
+  }
+  if (sec.consumed) {
+    return `${sec.id} has already given up some of its ${sec.kind === 'convertible' ? 'amount' : 'shares'}, so it can only be cancelled`
+  }
 }
 
 function requireSupportedOcf(pkg: Package): void {
@@ -748,6 +759,7 @@ function* replayDays(
       }
     }
     if (counter) sec[counter] = sec[counter].plus(quantity)
+    sec.consumed = true
     sec.outstanding = balanceId ? ZERO : sec.outstanding.minus(quantity)
     if (sec.outstanding.isZero()) sec.status = status
   }
@@ -830,6 +842,7 @@ function* replayDays(
       quantity,
       outstanding: quantity,
       status: 'outstanding',
+      consumed: false,
       transferred: ZERO,
       cancelled: ZERO,
       repurchased: ZERO,
@@ -1042,11 +1055,8 @@ function* replayDays(
       case 'TX_CONVERTIBLE_RETRACTION':
       case 'TX_WARRANT_RETRACTION': {
         const sec = security(tx)
-        if (sec.accepted) {
-          throw new EngineError(
-            `${tx.id}: ${sec.id} was accepted on ${sec.accepted}, so it can only be cancelled`,
-          )
-        }
+        const blocker = retractionBlocker(sec)
+        if (blocker) throw new EngineError(`${tx.id}: ${blocker}`)
         sec.outstanding = ZERO
         sec.status = 'retracted'
         return
@@ -1210,6 +1220,27 @@ function replay(pkg: Package, asOf: IsoDate) {
   let step = days.next()
   while (!step.done) step = days.next()
   return step.value
+}
+
+/**
+ * Whether a visible security remains eligible for retraction through the ledger's end.
+ * False if the remaining ledger cannot be replayed.
+ */
+export function canOfferRetraction(
+  pkg: Package,
+  state: Pick<Snapshot, 'asOf' | 'securities'>,
+  securityId: string,
+): boolean {
+  if (!state.securities.has(securityId)) return false
+  const end = ledgerEnd(pkg, state.asOf)
+  try {
+    const latest = end === state.asOf ? state : replay(pkg, end)
+    const sec = latest.securities.get(securityId)
+    return sec?.status === 'outstanding' && !retractionBlocker(sec)
+  } catch (error) {
+    if (!(error instanceof EngineError)) throw error
+    return false
+  }
 }
 
 function ledgerDayReader(

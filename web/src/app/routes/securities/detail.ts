@@ -10,6 +10,7 @@ import {
 } from '@angular/core'
 import { RouterLink } from '@angular/router'
 import {
+  canOfferRetraction,
   conversionTarget,
   dec,
   isReversible,
@@ -672,7 +673,7 @@ export default class SecurityDetail {
     const outstanding = !dec(security.outstanding).isZero()
     const available: Record<MenuAction, boolean> = {
       accept: security.awaitingAcceptance,
-      retract: security.awaitingAcceptance,
+      retract: canOfferRetraction(pkg, state, security.id),
       transfer: outstanding && security.kind === 'stock',
       repurchase: outstanding && security.kind === 'stock',
       cancel: outstanding,
