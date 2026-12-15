@@ -764,6 +764,14 @@ describe('pool returns', () => {
     stock_plan_id,
     reason_text: 'test',
   })
+  const planConversion = {
+    id: 'conversion',
+    object_type: 'TX_STOCK_CONVERSION',
+    security_id: 'rsa',
+    date: '2024-02-01',
+    quantity_converted: '100',
+    resulting_security_ids: ['output'],
+  } satisfies Transaction
 
   test('removed plan shares stay out of the pool until a return, whatever the plan default', () => {
     const plan = snapshot(planned(repurchase), '2024-12-31').stockPlans.get(
@@ -804,20 +812,110 @@ describe('pool returns', () => {
     assert.equal(plan.available.toFixed(), '1000')
   })
 
-  test('migration does not infer a plan from a stock conversion', () => {
-    const pkg = planned(
-      stock('converted', '2024-02-01', '100'),
-      {
-        id: 'conversion',
-        object_type: 'TX_STOCK_CONVERSION',
+  test('R-SEC-6: converted and reissued plan stock stays in its plan', () => {
+    const outputs = (
+      object_type: 'TX_STOCK_CONVERSION' | 'TX_STOCK_REISSUANCE',
+    ) =>
+      planned(stock('output', '2024-02-01', '100'), {
+        id: 'output-of',
+        object_type,
         security_id: 'rsa',
         date: '2024-02-01',
-        quantity_converted: '100',
-        resulting_security_ids: ['converted'],
-      },
-      { ...repurchase, security_id: 'converted' },
+        ...(object_type === 'TX_STOCK_CONVERSION' && {
+          quantity_converted: '100',
+        }),
+        resulting_security_ids: ['output'],
+      } as Transaction)
+    for (const kind of [
+      'TX_STOCK_CONVERSION',
+      'TX_STOCK_REISSUANCE',
+    ] as const) {
+      const state = snapshot(outputs(kind), '2024-12-31')
+      assert.equal(state.securities.get('output')!.stockPlanId, 'plan')
+      assert.equal(n(state.stockPlans.get('plan')!.available), 900)
+    }
+    const removed = planned(
+      ...outputs('TX_STOCK_CONVERSION').transactions.slice(-2),
+      { ...repurchase, security_id: 'output' },
     )
-    assert.deepEqual(returnToPool(pkg, '2024-12-31'), pkg)
+    const migrated = returnToPool(removed, '2024-12-31')
+    assert.equal(migrated.transactions.length, removed.transactions.length + 1)
+    assert.equal(
+      n(snapshot(migrated, '2024-12-31').stockPlans.get('plan')!.available),
+      1000,
+    )
+  })
+
+  test('R-SEC-6: plan shares that would not carry over exactly are refused', () => {
+    const date = planConversion.date
+    const smaller = planned(stock('output', date, '50'), planConversion)
+    assert.throws(
+      () => snapshot(smaller, date),
+      new EngineError('conversion: shares of plan must carry over one for one'),
+    )
+    const other = planned(
+      stock('output', date, '100', { stock_class_id: 'other' }),
+      planConversion,
+    )
+    other.stockClasses.push({ ...other.stockClasses[0]!, id: 'other' })
+    assert.throws(
+      () => snapshot(other, date),
+      new EngineError(
+        "conversion: shares of plan cannot leave the plan's classes",
+      ),
+    )
+  })
+
+  test('R-SEC-6: carried plan shares need a new certificate at its full balance', () => {
+    const date = planConversion.date
+    const earlier = planned(
+      stock('output', '2024-01-02', '100'),
+      planConversion,
+    )
+    const depleted = planned(
+      stock('output', date, '100'),
+      { ...repurchase, date, security_id: 'output', quantity: '20' },
+      planConversion,
+    )
+    for (const pkg of [earlier, depleted]) {
+      assert.throws(
+        () => snapshot(pkg, date),
+        new EngineError(
+          'conversion: output must be a new certificate with its full balance',
+        ),
+      )
+    }
+  })
+
+  test('R-SEC-8: a shared plan output is refused regardless of its sources', () => {
+    const date = planConversion.date
+    const transfer = {
+      id: 'transfer',
+      object_type: 'TX_STOCK_TRANSFER',
+      security_id: 'another',
+      date,
+      quantity: '100',
+      resulting_security_ids: ['output'],
+    } satisfies Transaction
+    for (const stock_plan_id of [undefined, 'plan']) {
+      for (const [first, second] of [
+        [planConversion, transfer],
+        [transfer, planConversion],
+      ] as const) {
+        const shared = planned(
+          stock('output', date, '100'),
+          stock('another', '2024-01-01', '100', { stock_plan_id }),
+          first,
+          second,
+        )
+        assert.throws(
+          () => snapshot(shared, date),
+          new EngineError(
+            `${second.id}: output already resulted from ${first.id}`,
+          ),
+        )
+      }
+    }
   })
 
   test('splitting another class does not scale this security’s retirement', () => {

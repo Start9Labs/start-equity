@@ -148,20 +148,25 @@ everything is refused. (`consume`, ledger.ts)
 for exactly the transferred quantity. (`validateTransfer`, ledger.ts)
 
 **R-SEC-6.** Transfer outputs and balance certificates keep the source's kind,
-plan, class and currency, and exercise and release outputs keep its plan:
+plan, class and currency. Exercise, release, stock conversion and reissuance
+outputs keep its plan, since their shares were issued from that plan's reserve:
 where both name one they must match, and where the output names none it
-inherits the source's. Stock conversion, convertible conversion, warrant
-exercise and reissuance outputs need only be stock. The fold refuses a
-mismatch. (`inheritSecurity`, `inheritPlan`, `resultingOfKind`, ledger.ts)
+inherits the source's. Convertible conversion and warrant exercise outputs need
+only be stock. The fold refuses a mismatch. A conversion or reissuance of plan
+stock must produce one output share per source share, in classes the plan names.
+Each output must be a different certificate issued on the transaction date with
+its full issued balance. The fold refuses otherwise. (`inheritSecurity`,
+`inheritOutputPlans`, `carryPlanStock`, `resultingOfKind`, ledger.ts)
 
 **R-SEC-7.** A transaction may not name the same resulting security twice, or
 name its balance certificate as a resulting security. (`apply`, ledger.ts)
 
 **R-SEC-8.** A continuation results from exactly one transaction: the fold
 refuses a second transaction naming a continuation as output, and a
-continuation of a security that is already an output. Other outputs may be
-shared, so several conversions can result in one certificate; `outputOf`
-records the first. (`recordOutput`, ledger.ts)
+continuation of a security that is already an output. A plan security cannot
+share an output, and no plan certificate can be a shared output. Other outputs
+may be shared, so several conversions can result in one certificate;
+`outputOf` records the first. (`recordOutput`, ledger.ts)
 
 **R-SEC-9.** Transfers, exercises, releases and stock conversions spend vested
 shares; removals take unvested shares first. A security's vested shares are its

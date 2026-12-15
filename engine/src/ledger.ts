@@ -10,9 +10,11 @@ import type {
   StakeholderStatusChangeEvent,
   StockClass,
   StockClassAuthorizedSharesAdjustment,
+  StockConversion,
   StockPlan,
   StockPlanPoolAdjustment,
   StockPlanReturnToPool,
+  StockReissuance,
   StockRepurchase,
   Transaction,
   VestingTerms,
@@ -543,7 +545,13 @@ function* replayDays(
       exerciseDate !== undefined ||
       ('balance_security_id' in tx && tx.balance_security_id === id)
     const prior = result.outputOf
-    if (prior && (continues || prior.continuation)) {
+    if (
+      prior &&
+      (continues ||
+        prior.continuation ||
+        result.stockPlanId ||
+        security(tx).stockPlanId)
+    ) {
       throw new EngineError(
         `${tx.id}: ${id} already resulted from ${prior.transactionId}`,
       )
@@ -622,6 +630,14 @@ function* replayDays(
     resulting.stockPlanId ??= source.stockPlanId
   }
 
+  const inheritOutputPlans = (
+    source: Security,
+    results: readonly Security[],
+    txId: string,
+  ) => {
+    for (const result of results) inheritPlan(source, result, txId)
+  }
+
   const resultingOfKind = (
     tx: { id: string; resulting_security_ids: string[] },
     kind: SecurityKind,
@@ -635,6 +651,39 @@ function* replayDays(
       }
       return resulting
     })
+
+  const carryPlanStock = (
+    source: Security,
+    tx: StockConversion | StockReissuance,
+    quantity: Decimal,
+  ) => {
+    const results = resultingOfKind(tx, 'stock')
+    if (!source.stockPlanId) return
+    const plan = plans.get(source.stockPlanId)!
+    const classes = planStockClassIds(plan)
+    for (const result of results) {
+      if (!classes.includes(result.stockClassId ?? '')) {
+        throw new EngineError(
+          `${tx.id}: shares of ${plan.id} cannot leave the plan's classes`,
+        )
+      }
+      if (
+        result.id === source.id ||
+        result.date !== tx.date ||
+        !result.outstanding.eq(result.quantity)
+      ) {
+        throw new EngineError(
+          `${tx.id}: ${result.id} must be a new certificate with its full balance`,
+        )
+      }
+    }
+    if (!sum(results.map(result => result.outstanding)).eq(quantity)) {
+      throw new EngineError(
+        `${tx.id}: shares of ${plan.id} must carry over one for one`,
+      )
+    }
+    inheritOutputPlans(source, results, tx.id)
+  }
 
   const validateTransfer = (
     sec: Security,
@@ -932,7 +981,7 @@ function* replayDays(
         ) {
           linkExerciseStock(tx, sec, results, quantity)
         }
-        for (const resulting of results) inheritPlan(sec, resulting, tx.id)
+        inheritOutputPlans(sec, results, tx.id)
         const release =
           tx.object_type === 'TX_EQUITY_COMPENSATION_RELEASE' ||
           tx.object_type === 'TX_PLAN_SECURITY_RELEASE'
@@ -957,16 +1006,19 @@ function* replayDays(
           undefined,
         )
       }
-      case 'TX_STOCK_CONVERSION':
-        resultingOfKind(tx, 'stock')
+      case 'TX_STOCK_CONVERSION': {
+        const sec = security(tx)
+        const quantity = dec(tx.quantity_converted)
+        carryPlanStock(sec, tx, quantity)
         return consume(
-          security(tx),
+          sec,
           tx,
-          dec(tx.quantity_converted),
+          quantity,
           'converted',
           'converted',
           tx.balance_security_id,
         )
+      }
       case 'TX_CONVERTIBLE_CONVERSION': {
         const sec = security(tx)
         resultingOfKind(tx, 'stock')
@@ -981,7 +1033,7 @@ function* replayDays(
       }
       case 'TX_STOCK_REISSUANCE': {
         const sec = security(tx)
-        resultingOfKind(tx, 'stock')
+        carryPlanStock(sec, tx, sec.outstanding)
         return consume(sec, tx, sec.outstanding, 'reissued', null, undefined)
       }
       case 'TX_STOCK_RETRACTION':

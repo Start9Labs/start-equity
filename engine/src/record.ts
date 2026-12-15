@@ -602,6 +602,7 @@ function conversionIssuance(
     date: input.date,
     stakeholder_id: security.stakeholderId,
     stock_class_id: input.stockClassId,
+    ...(security.stockPlanId && { stock_plan_id: security.stockPlanId }),
     quantity: input.shares.toFixed(),
     share_price: sharePrice(input.price, input.currency),
     security_law_exemptions: [],
