@@ -68,6 +68,7 @@ describe('api', () => {
         lineage: null,
         savedAt: null,
         package: null,
+        repurchaseTerms: { plans: {}, securities: {} },
         importRevision: 0,
         importing: null,
       },

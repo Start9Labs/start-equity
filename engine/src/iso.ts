@@ -3,6 +3,7 @@ import {
   dec,
   productOfRatios,
   scaleByRatio,
+  splitAdjustedPrice,
   sum,
   ZERO,
   type Decimal,
@@ -23,6 +24,7 @@ import {
   type VestingTerms,
 } from './ocf/index.ts'
 import { EngineError, type Package } from './package.ts'
+import { splitsSinceValuation, valuationAt } from './valuation.ts'
 import { issuanceVesting, vestingSchedule } from './vesting.ts'
 
 /** The annual grant-date value limit for ISO shares first exercisable by one person. */
@@ -135,36 +137,22 @@ function fairMarketValue(
   order: ReadonlyMap<string, number>,
 ): Monetary | { reason: string } {
   const stockClass = optionStockClass(pkg.stockPlans, sec)
-  const valuations = pkg.valuations
-    .filter(
-      v => v.stock_class_id === stockClass && v.effective_date <= sec.date,
-    )
-    .sort((a, b) => b.effective_date.localeCompare(a.effective_date))
-  const valuation = valuations[0]
-  if (!valuation) return { reason: 'No fair market valuation at grant' }
-  const { effective_date: date, price_per_share: price } = valuation
+  const found = valuationAt(pkg, stockClass, sec.date)
+  if ('problem' in found) {
+    return {
+      reason:
+        found.problem === 'missing'
+          ? 'No fair market valuation at grant'
+          : 'Conflicting valuations at grant',
+    }
+  }
+  const { valuation } = found
+  const { price_per_share: price } = valuation
   if (price.currency !== 'USD') {
     return { reason: 'The grant-date valuation is not in USD' }
   }
-  if (
-    valuations.some(
-      v =>
-        v.effective_date === date &&
-        (v.price_per_share.currency !== price.currency ||
-          !dec(v.price_per_share.amount).eq(price.amount)),
-    )
-  ) {
-    return { reason: 'Conflicting valuations at grant' }
-  }
-  const splits = pkg.transactions.flatMap(tx =>
-    tx.object_type === 'TX_STOCK_CLASS_SPLIT' &&
-    tx.stock_class_id === stockClass &&
-    tx.date >= date &&
-    tx.date <= sec.date
-      ? [tx]
-      : [],
-  )
-  if (splits.some(split => split.date === date)) {
+  const splits = splitsSinceValuation(pkg, valuation, sec.date)
+  if (!splits) {
     return {
       reason: 'The valuation and split share a date without recorded units',
     }
@@ -175,13 +163,13 @@ function fairMarketValue(
       .filter(split => !afterGrant.has(order.get(split.id)!))
       .map(split => split.split_ratio),
   )
-  const original = dec(price.amount)
-  if (!original.gt(0)) return { reason: 'The valuation must be positive' }
-  const value = inPriorUnits(original, units)
-  if (!value.mul(units.numerator).eq(original.mul(units.denominator))) {
-    return { reason: 'The valuation is not an exact decimal in grant units' }
+  if (!dec(price.amount).gt(0)) {
+    return { reason: 'The valuation must be positive' }
   }
-  return { amount: value.toFixed(), currency: price.currency }
+  const value = splitAdjustedPrice(price.amount, units)
+  return value
+    ? { amount: value.toFixed(), currency: price.currency }
+    : { reason: 'The valuation is not an exact decimal in grant units' }
 }
 
 function exercisesBeforeAcceleration(grants: readonly Option[]) {

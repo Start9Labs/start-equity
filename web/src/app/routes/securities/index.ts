@@ -1,8 +1,11 @@
 import { Component, computed, inject, signal } from '@angular/core'
-import { expiredOptions, expireOptions } from '@start-equity/engine'
+import { RouterLink } from '@angular/router'
+import { expiredOptions, expireOptions, snapshot } from '@start-equity/engine'
+import { repurchaseRights } from '@start-equity/engine/repurchase'
 import {
   TuiButton,
   TuiIcon,
+  TuiLink,
   TuiLoader,
   TuiNotification,
   TuiTitle,
@@ -29,6 +32,23 @@ import { SessionService } from '../../services/session.service'
             >
               Record their expiry
             </button>
+          }
+        </div>
+      }
+      @if (openRights().length) {
+        <div tuiNotification appearance="info">
+          The company has open repurchase rights:
+          @for (right of openRights(); track right.key; let last = $last) {
+            <a
+              tuiLink
+              [routerLink]="['/securities', right.securityId]"
+              [queryParams]="{ asOf: right.asOf }"
+            >
+              {{ right.customId }}
+            </a>
+            ({{ right.shares }} until {{ right.deadline }}){{
+              last ? '.' : ','
+            }}
           }
         </div>
       }
@@ -66,7 +86,9 @@ import { SessionService } from '../../services/session.service'
     TuiButton,
     TuiButtonLoading,
     TuiIcon,
+    TuiLink,
     TuiNotification,
+    RouterLink,
     SecuritiesTable,
     TuiBlockStatus,
     TuiCardLarge,
@@ -83,6 +105,19 @@ export default class Securities {
   )
   protected readonly expiring = signal(false)
   protected readonly expiryProblem = signal('')
+
+  protected readonly openRights = computed(() => {
+    const pkg = this.service.package()
+    const state = this.service.snapshot()
+    const book = this.service.repurchaseTerms()
+    if (!pkg || !state || !book) return []
+    const today = ledgerToday()
+    return repurchaseRights(
+      pkg,
+      book,
+      state.asOf === today ? state : snapshot(pkg, today),
+    ).map(right => ({ ...right, key: `${right.securityId}:${right.shares}` }))
+  })
 
   protected readonly expiry = computed(() => {
     const pkg = this.service.package()

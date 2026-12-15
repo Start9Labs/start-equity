@@ -9,6 +9,7 @@ import {
   EngineError,
   formerRelationship,
   objectFields,
+  snapshot,
   terminate,
   TERMINATION_TYPES,
   type Stakeholder,
@@ -33,6 +34,8 @@ import {
 } from '@taiga-ui/kit'
 import { TuiForm, TuiHeader } from '@taiga-ui/layout'
 import { injectContext, PolymorpheusComponent } from '@taiga-ui/polymorpheus'
+import { repurchaseRights } from '@start-equity/engine/repurchase'
+import { rightText } from '../../components/repurchase-right'
 import { formatQuantity } from '../../pipes/format'
 import { CapTableService, ledgerToday } from '../../services/cap-table.service'
 import { newEntityId } from '../../services/entity-id'
@@ -48,11 +51,14 @@ const effectLine = (effect: TerminationEffect) => {
     case 'no-window':
       return `${effect.customId}: the grant sets no exercise window for this type, so its expiration stays.`
     case 'repurchase':
-      return `${effect.customId}: ${formatQuantity(effect.quantity)} unvested shares stay outstanding; repurchase them from its Record menu.`
+      return `${effect.customId}: ${formatQuantity(effect.quantity)} unvested shares stay outstanding.`
   }
 }
 
-/** Terminates a stakeholder: cancels unvested awards and starts each option's exercise window. */
+/**
+ * Terminates a stakeholder: stops their vesting, cancels unvested awards, starts each option's
+ * exercise window and shows the company's repurchase rights.
+ */
 @Component({
   template: `
     <header tuiHeader>
@@ -142,6 +148,7 @@ const effectLine = (effect: TerminationEffect) => {
 class Terminate {
   private readonly capTable = inject(CapTableService)
   private readonly pkg = this.capTable.package()!
+  private readonly book = this.capTable.repurchaseTerms()!
   private readonly basedOn = this.capTable.packageSeq()!
 
   protected readonly context =
@@ -185,11 +192,35 @@ class Terminate {
         ledgerToday(),
         newEntityId,
       )
+      const { package: pkg } = done
+      const asOf = date.toJSON()
+      const rights = repurchaseRights(
+        pkg,
+        this.book,
+        snapshot(pkg, asOf),
+        this.stakeholder.id,
+      ).filter(right => right.terminated === asOf)
       return {
-        lines: done.effects.map(effect => ({
-          id: `${effect.securityId}:${effect.kind}`,
-          text: effectLine(effect),
-        })),
+        lines: [
+          ...done.effects
+            .filter(
+              effect =>
+                effect.kind !== 'repurchase' ||
+                !rights.some(
+                  r =>
+                    r.securityId === effect.securityId &&
+                    r.shares === 'unvested',
+                ),
+            )
+            .map(effect => ({
+              id: `${effect.securityId}:${effect.kind}`,
+              text: effectLine(effect),
+            })),
+          ...rights.map(right => ({
+            id: `${right.securityId}:${right.shares}`,
+            text: `${right.customId}: ${rightText(right)}`,
+          })),
+        ],
       }
     } catch (error) {
       if (error instanceof EngineError) return { error: error.message }

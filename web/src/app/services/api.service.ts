@@ -18,6 +18,11 @@ import type {
   ClosingInput,
   LaterClosingInput,
 } from '@start-equity/engine/closing'
+import type {
+  RepurchaseTerms,
+  RepurchaseTermsBook,
+  RepurchaseTermsSubject,
+} from '@start-equity/engine/repurchase'
 import type { RoundModel } from '@start-equity/engine/round'
 import type { ImportDraft } from '../routes/import/draft'
 
@@ -171,8 +176,9 @@ interface CapTableVersion {
 }
 
 /** No package or version before the first save. */
-export type CapTable = ImportState &
-  (
+export type CapTable = ImportState & {
+  repurchaseTerms: RepurchaseTermsBook
+} & (
     | (CapTableVersion & { lineage: number })
     | { package: null; seq: null; lineage: null }
   )
@@ -300,6 +306,12 @@ export abstract class ApiService {
     basedOn: number,
     input: TerminationInput,
   ): Promise<CapTableVersion>
+  abstract setRepurchaseTerms(
+    subject: RepurchaseTermsSubject,
+    id: string,
+    terms: RepurchaseTerms | null,
+    basedOn: number,
+  ): Promise<RepurchaseTermsBook>
   abstract drafts(): Promise<Draft[]>
   abstract saveDraft(edit: DraftEdit, basedOn: number): Promise<void>
   abstract deleteDraft(id: string, revision: number): Promise<void>
@@ -503,6 +515,19 @@ export class LiveApiService implements ApiService {
       securityId,
       basedOn,
     })
+  }
+
+  setRepurchaseTerms(
+    subject: RepurchaseTermsSubject,
+    id: string,
+    terms: RepurchaseTerms | null,
+    basedOn: number,
+  ): Promise<RepurchaseTermsBook> {
+    return this.call(
+      'PUT',
+      `/_api/repurchase-terms/${subject}/${encodeURIComponent(id)}`,
+      { terms, basedOn },
+    )
   }
 
   drafts(): Promise<Draft[]> {

@@ -1,4 +1,4 @@
-import { addDays, addMonths, earliest, isIsoDate } from './dates.ts'
+import { addDays, addPeriod, earliest, isIsoDate } from './dates.ts'
 import { pastExpiration } from './exercise.ts'
 import {
   returnsToPoolByDefault,
@@ -90,10 +90,7 @@ function windowEnd(
   if (!Number.isSafeInteger(period) || period < 0) {
     throw new EngineError(`${customId} has an invalid exercise window`)
   }
-  const end =
-    period_type === 'DAYS'
-      ? addDays(date, period)
-      : addMonths(date, period_type === 'YEARS' ? period * 12 : period)
+  const end = addPeriod(date, period, period_type)
   if (!isIsoDate(end)) {
     throw new EngineError(
       `${customId} has an exercise window outside the calendar`,

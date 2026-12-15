@@ -314,7 +314,7 @@ describe('cancellations and repurchases', () => {
       {
         date: '2023-06-01',
         quantity: '4000000',
-        price: '0.0001',
+        price: { amount: '0.0001', currency: 'USD' },
         consideration: '',
         returnToPool: false,
       },
@@ -341,7 +341,7 @@ describe('cancellations and repurchases', () => {
           {
             date: '2025-07-01',
             quantity: '1',
-            price: '0',
+            price: { amount: '0', currency: 'USD' },
             consideration: '',
             returnToPool: false,
           },

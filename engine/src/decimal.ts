@@ -18,6 +18,16 @@ export const scaleByRatio = (
   { numerator, denominator }: Ratio,
 ) => value.mul(numerator).div(denominator)
 
+/** The per-share price in split units, absent if the quotient is inexact. */
+export function splitAdjustedPrice(
+  price: Numeric,
+  { numerator, denominator }: Ratio,
+): Decimal | undefined {
+  const original = dec(price).mul(denominator)
+  const adjusted = original.div(numerator)
+  return adjusted.mul(numerator).eq(original) ? adjusted : undefined
+}
+
 export function productOfRatios(ratios: Iterable<Ratio>): Ratio {
   let numerator = dec(1)
   let denominator = dec(1)

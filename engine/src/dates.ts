@@ -1,4 +1,8 @@
-import type { IsoDate, VestingDayOfMonth } from './ocf/index.ts'
+import type {
+  IsoDate,
+  TerminationWindow,
+  VestingDayOfMonth,
+} from './ocf/index.ts'
 
 const ISO = /^(\d{4})-(\d{2})-(\d{2})$/
 
@@ -55,5 +59,14 @@ export const addMonths = (
       : Number(dayOfMonth.slice(0, 2))
   return iso(year, month, Math.min(wanted, daysInMonth(year, month)))
 }
+
+export const addPeriod = (
+  date: IsoDate,
+  period: number,
+  type: TerminationWindow['period_type'],
+): IsoDate =>
+  type === 'DAYS'
+    ? addDays(date, period)
+    : addMonths(date, type === 'YEARS' ? period * 12 : period)
 
 export const earliest = (a: IsoDate, b: IsoDate): IsoDate => (a < b ? a : b)

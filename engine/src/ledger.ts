@@ -56,6 +56,11 @@ export interface Security {
   customId: string
   date: IsoDate
   issuance: SecurityIssuance
+  /** First transaction naming this issuance as an output. */
+  outputOf?: {
+    transactionId: string
+    continuation?: { securityId: string; exerciseDate?: IsoDate }
+  }
   stockClassId?: string
   stockPlanId?: string
   /** Investment currency for a convertible. */
@@ -454,7 +459,6 @@ function* replayDays(
   }
   const securities = new Map<string, Security>()
   const poolMovements = new Map<string, PoolMovement>()
-  const stockSource = new Map<string, string>()
   const capacities = new Map<string, EffectiveCapacity>()
   const splitFractions = new Map<string, FractionalBalances>()
 
@@ -527,13 +531,23 @@ function* replayDays(
   const security = (tx: { id: string; security_id: string }): Security =>
     securityById(tx.security_id, tx.id)
 
-  const recordOutput = (id: string, txId: string) => {
-    const result = securityById(id, txId)
-    if (result.vestsWith) {
-      throw new EngineError(`${txId}: ${id} already resulted from an exercise`)
+  const recordOutput = (id: string, tx: SecurityTransaction) => {
+    const result = securityById(id, tx.id)
+    const exerciseDate = isEquityCompensationExercise(tx) ? tx.date : undefined
+    const continues =
+      exerciseDate !== undefined ||
+      ('balance_security_id' in tx && tx.balance_security_id === id)
+    const prior = result.outputOf
+    if (prior && (continues || prior.continuation)) {
+      throw new EngineError(
+        `${tx.id}: ${id} already resulted from ${prior.transactionId}`,
+      )
     }
-    if (result.kind === 'stock' && !stockSource.has(id)) {
-      stockSource.set(id, txId)
+    result.outputOf ??= {
+      transactionId: tx.id,
+      ...(continues && {
+        continuation: { securityId: tx.security_id, exerciseDate },
+      }),
     }
   }
 
@@ -644,12 +658,21 @@ function* replayDays(
     if (balanceId) {
       const balance = securityById(balanceId, tx.id)
       inheritSecurity(sec, balance, tx.id)
+      if (sec.vestingStopped) {
+        stopVesting(
+          balance,
+          sec.vestingStopped > balance.date ? sec.vestingStopped : balance.date,
+        )
+      }
       if (balance.stakeholderId !== sec.stakeholderId) {
         throw new EngineError(
           `${tx.id}: balance security ${balance.id} changed stakeholder`,
         )
       }
       const expected = sec.outstanding.minus(quantity)
+      if (expected.isZero()) {
+        throw new EngineError(`${tx.id}: a full removal has no balance`)
+      }
       if (!balance.outstanding.eq(expected)) {
         throw new EngineError(
           `${tx.id}: balance security ${balance.id} has ${balance.outstanding}, expected ${expected}`,
@@ -698,11 +721,6 @@ function* replayDays(
       ) {
         throw new EngineError(
           `${tx.id}: exercise stock must match the option holder, class and exercise date`,
-        )
-      }
-      if (stockSource.get(stock.id) !== tx.id) {
-        throw new EngineError(
-          `${tx.id}: ${stock.id} already resulted from another transaction`,
         )
       }
       stock.vestsWith = grant.id
@@ -777,7 +795,7 @@ function* replayDays(
       }
     }
     if ('balance_security_id' in tx && tx.balance_security_id) {
-      recordOutput(tx.balance_security_id, tx.id)
+      recordOutput(tx.balance_security_id, tx)
     }
     if ('resulting_security_ids' in tx) {
       const ids = new Set<string>()
@@ -788,7 +806,7 @@ function* replayDays(
         if ('balance_security_id' in tx && tx.balance_security_id === id) {
           throw new EngineError(`${tx.id}: ${id} is both resulting and balance`)
         }
-        recordOutput(id, tx.id)
+        recordOutput(id, tx)
         ids.add(id)
       }
     }

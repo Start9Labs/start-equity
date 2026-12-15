@@ -1,8 +1,8 @@
 import {
   dec,
-  numeric,
   NUMERIC_DECIMAL_PLACES,
   productOfRatios,
+  splitAdjustedPrice,
   type Decimal,
 } from './decimal.ts'
 import {
@@ -143,9 +143,8 @@ export function exercisableAt(
   const strike = dec(price.amount)
   if (strike.lt(0)) return { reason: 'Its exercise price is negative' }
   const units = productOfRatios(security.splits.map(({ ratio }) => ratio))
-  const originalCost = strike.mul(units.denominator)
-  const amount = numeric(originalCost.div(units.numerator))
-  if (!dec(amount).mul(units.numerator).eq(originalCost)) {
+  const adjusted = splitAdjustedPrice(price.amount, units)
+  if (!adjusted || adjusted.decimalPlaces() > NUMERIC_DECIMAL_PLACES) {
     return {
       reason: 'The split-adjusted exercise price is not an exact OCF amount',
     }
@@ -156,7 +155,7 @@ export function exercisableAt(
     terms: {
       stockClassId,
       ...(stockPlanId && { stockPlanId }),
-      price: { amount, currency: price.currency },
+      price: { amount: adjusted.toFixed(), currency: price.currency },
       units,
     },
   }
