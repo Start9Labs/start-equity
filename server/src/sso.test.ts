@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { get } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { DatabaseSync } from 'node:sqlite'
 import { after, describe, test } from 'node:test'
@@ -32,7 +33,11 @@ const base: SsoSettings = {
 /** One app and the identity its provider signs in next. */
 function server(
   settings: SsoSettings,
-  { shared, mailer }: { shared?: DatabaseSync; mailer?: Mailer } = {},
+  {
+    shared,
+    mailer,
+    publicOrigin,
+  }: { shared?: DatabaseSync; mailer?: Mailer; publicOrigin?: string } = {},
 ) {
   const defaults: SsoSignIn = {
     sub: '',
@@ -43,9 +48,11 @@ function server(
   }
   const provider = { next: defaults }
   const client: Sso = {
-    async start() {
+    async start(redirectUri) {
+      const url = new URL('https://id.example.com/authorize')
+      url.searchParams.set('redirect_uri', redirectUri)
       return {
-        url: 'https://id.example.com/authorize',
+        url: url.href,
         state: `state-${Math.random()}`,
         verifier: 'verifier',
         nonce: 'nonce',
@@ -63,7 +70,11 @@ function server(
   }
   const db = shared ?? openDatabase(':memory:')
   if (!shared) setUser(db, 'admin', PASSWORD, 'admin')
-  const app = createApp(db, { sso: { settings, client }, mailer }).listen(0)
+  const app = createApp(db, {
+    sso: { settings, client },
+    mailer,
+    publicOrigin,
+  }).listen(0)
   const origin = () => `http://127.0.0.1:${(app.address() as AddressInfo).port}`
   const call = (method: string, path: string, body?: unknown, cookie = '') =>
     fetch(`${origin()}/_api${path}`, {
@@ -150,6 +161,7 @@ function server(
   return {
     app,
     db,
+    origin,
     call,
     startSignIn,
     callback,
@@ -630,4 +642,42 @@ describe('turning off single sign-on and changing providers', () => {
     const hours = (Date.parse(expiresAt) - Date.now()) / 3_600_000
     assert.ok(hours > 23 && hours <= 24)
   })
+})
+
+test('a sign-in moves to the configured origin before binding the browser', async () => {
+  const publicOrigin = 'https://equity.example.com'
+  const s = server(base, { publicOrigin })
+  try {
+    const at = `${s.origin()}/_api/auth/sso/start?next=/plans`
+    const moved = await fetch(at, { redirect: 'manual' })
+    assert.equal(moved.headers.get('set-cookie'), null)
+    assert.equal(
+      moved.headers.get('location'),
+      `${publicOrigin}/_api/auth/sso/start?next=%2Fplans`,
+    )
+    const there = await new Promise<string | undefined>((resolve, reject) =>
+      get(
+        at,
+        {
+          headers: {
+            host: 'equity.example.com:443',
+            'x-forwarded-proto': 'https',
+          },
+        },
+        res => {
+          res.resume()
+          resolve(res.headers.location)
+        },
+      ).on('error', reject),
+    )
+    assert.ok(there)
+    const provider = new URL(there)
+    assert.equal(provider.origin, 'https://id.example.com')
+    assert.equal(
+      provider.searchParams.get('redirect_uri'),
+      `${publicOrigin}/_api/auth/sso/callback`,
+    )
+  } finally {
+    s.app.close()
+  }
 })
