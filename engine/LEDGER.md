@@ -488,14 +488,22 @@ server/src/ocf.ts)
 **R-APPEND-2.** An append may not create or enlarge a shortfall on a security it
 affects, checked at its earliest date and at each later transfer, conversion,
 exercise, vesting start or vesting event of that security. It affects the
-subject of a stock transfer without a balance, a stock conversion, an exercise,
-a vesting start or event, and every security a termination's stakeholder was
-issued by then. Early grants and linked stock are exempt.
+subject of a stock transfer or stock conversion, with or without a balance, an
+exercise, a vesting start or event, and every security a termination's
+stakeholder was issued by then. Early grants and linked stock are exempt.
 (`validateAppendedVesting`, `vestingAffectedBy`, `vestedShortfall`, ledger.ts)
 
 **R-APPEND-3.** Only vested stock can be transferred, to another stakeholder,
-who holds it in a new certificate of the same class and plan.
-(`transferStock`, record.ts)
+who holds it in a new certificate of the same class and plan. A sale, even one
+the board approved, moves vested shares only. Unvested shares move lawfully only
+as a permitted transfer under the holder's restriction agreement (to a trust or
+family member, who takes them still subject to vesting and the company's
+repurchase right), which the ledger does not model. An append cannot replace a
+stock certificate that has unvested shares on its own schedule with a balance
+certificate through a transfer. A transfer without a balance leaves the
+unvested shares on the source certificate. Linked stock remains subject to
+R-EARLY-5. (`transferStock`, record.ts; `validateStockTransferBalances`,
+ledger.ts)
 
 **R-APPEND-4.** A removal without a balance must take every unvested share,
 from a security outstanding on its date; only stock can be repurchased.

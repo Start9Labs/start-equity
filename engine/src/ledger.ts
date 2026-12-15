@@ -1222,21 +1222,31 @@ const sameBalance = (
       dec(issuance.vestings![i]!.amount).eq(v.amount),
   )
 
+const beforeTransaction = (
+  pkg: Package,
+  tx: Transaction,
+  order: number,
+): Package => ({
+  ...pkg,
+  // Pre-issuance vesting events can reference issuances beyond the replay date.
+  transactions: pkg.transactions.filter(
+    (other, index) =>
+      isIssuance(other) ||
+      other.date < tx.date ||
+      (other.date === tx.date && index < order),
+  ),
+})
+
 function* staleVestedRepurchases(pkg: Package): Generator<StockRepurchase> {
   for (const [order, tx] of pkg.transactions.entries()) {
     if (tx.object_type !== 'TX_STOCK_REPURCHASE' || !tx.balance_security_id)
       continue
     const balance = issuanceOf(pkg, tx.balance_security_id)
     if (!balance || balance.id !== vestedBalanceId(tx.id)) continue
-    const prefix = {
-      ...pkg,
-      transactions: pkg.transactions.filter(
-        (other, index) =>
-          other.date < tx.date ||
-          (other.date === tx.date && (index < order || isIssuance(other))),
-      ),
-    }
-    const { securities, terms, orderById } = replay(prefix, tx.date)
+    const { securities, terms, orderById } = replay(
+      beforeTransaction(pkg, tx, order),
+      tx.date,
+    )
     const source = securities.get(tx.security_id)
     if (source?.issuance.object_type !== 'TX_STOCK_ISSUANCE') {
       yield tx
@@ -1756,10 +1766,35 @@ function vestingAffectedBy(pkg: Package, tx: Transaction): string[] {
         : [],
     )
   }
-  return isVestingCheckpoint(tx) &&
-    !(tx.object_type === 'TX_STOCK_TRANSFER' && tx.balance_security_id)
-    ? [tx.security_id]
-    : []
+  return isVestingCheckpoint(tx) ? [tx.security_id] : []
+}
+
+function* restrictedStockTransferBalances(pkg: Package) {
+  for (const [order, tx] of pkg.transactions.entries()) {
+    if (tx.object_type !== 'TX_STOCK_TRANSFER' || !tx.balance_security_id)
+      continue
+    const { securities, terms, orderById } = replay(
+      beforeTransaction(pkg, tx, order),
+      tx.date,
+    )
+    const source = securities.get(tx.security_id)
+    if (!source || source.vestsWith) continue
+    applySecurityVesting(source, terms, orderById, tx.date)
+    if (source.unvested.gt(0)) yield { tx, source }
+  }
+}
+
+function validateStockTransferBalances(previous: Package, candidate: Package) {
+  let already: Set<string> | undefined
+  for (const { tx, source } of restrictedStockTransferBalances(candidate)) {
+    already ??= new Set(
+      Array.from(restrictedStockTransferBalances(previous), ({ tx }) => tx.id),
+    )
+    if (already.has(tx.id)) continue
+    throw new EngineError(
+      `${source.customId} still has unvested shares on ${tx.date}; transfer without a balance certificate`,
+    )
+  }
 }
 
 /** Appends cannot increase a vested-share shortfall for transfers, conversions, or exercises. */
@@ -1798,6 +1833,7 @@ export function validateAppendedVesting(
     }
   }
   validateEarlyExerciseAppends(previous, candidate, added)
+  validateStockTransferBalances(previous, candidate)
   validateVestedRepurchases(previous, candidate)
 }
 
