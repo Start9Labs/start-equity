@@ -886,11 +886,19 @@ export function createApp(
         res.redirect('/sign-in?sso=unavailable')
         return
       }
+      const origin = requestOrigin(req)
       const next = localReturnPath(req.query['next'])
+      // The browser binding must be set on the callback origin.
+      if (canonicalOrigin && URL.parse(origin)?.origin !== canonicalOrigin) {
+        res.redirect(
+          `${canonicalOrigin}${req.path}?${new URLSearchParams({ next })}`,
+        )
+        return
+      }
       let started: Awaited<ReturnType<Sso['start']>>
       try {
         started = await sso.client.start(
-          `${requestOrigin(req)}/_api/auth/sso/callback`,
+          `${canonicalOrigin ?? origin}/_api/auth/sso/callback`,
         )
       } catch {
         res.redirect('/sign-in?sso=unreachable')
