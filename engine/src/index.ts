@@ -179,6 +179,7 @@ export {
 } from './vesting.ts'
 export {
   accelerable,
+  canOfferRetraction,
   issuanceKind,
   ledgerEnd,
   ratioConversionRight,

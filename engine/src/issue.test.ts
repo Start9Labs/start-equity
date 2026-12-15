@@ -9,10 +9,11 @@ import {
   retraction,
   unaccepted,
 } from './issue.ts'
-import { snapshot } from './ledger.ts'
+import { canOfferRetraction, snapshot } from './ledger.ts'
 import type { Transaction } from './ocf/index.ts'
 import { assertValidOcf } from './ocf/validate.testing.ts'
 import { EngineError, type Package } from './package.ts'
+import { transferStock } from './record.ts'
 
 const withTransactions = (...transactions: Transaction[]): Package => ({
   ...referenceCompany,
@@ -41,19 +42,20 @@ describe('acceptance and retraction', () => {
   })
 
   test('a recorded decision ends the acceptance task before its effective date', () => {
+    const asOf = '2023-07-01'
     const view = (pkg: Package) =>
-      holderEquity(pkg, 'sh-dev', '2023-07-01')?.securities.find(
-        s => s.id === opt.id,
-      )
+      holderEquity(pkg, 'sh-dev', asOf)?.securities.find(s => s.id === opt.id)
     assert.equal(view(referenceCompany)?.awaitingAcceptance, true)
     for (const decision of [
       acceptance(opt, 'acc', '2023-07-02'),
       retraction(opt, 'ret', '2023-07-02', 'Issued to the wrong person'),
     ]) {
-      const security = view(withTransactions(decision))
+      const pkg = withTransactions(decision)
+      const security = view(pkg)
       assert.equal(security?.status, 'outstanding')
       assert.equal(security?.accepted, null)
       assert.equal(security?.awaitingAcceptance, false)
+      assert.equal(canOfferRetraction(pkg, snapshot(pkg, asOf), opt.id), false)
     }
   })
 
@@ -82,6 +84,44 @@ describe('acceptance and retraction', () => {
       () => snapshot(accepted, '2024-01-01'),
       /can only be cancelled/,
     )
+  })
+
+  test('R-ACCEPT-3: a security that has given up shares cannot be retracted', () => {
+    const cs2 = { id: 'sec-cs-2', kind: 'stock' as const }
+    const transferred = transferStock(
+      referenceCompany,
+      'sec-cs-2',
+      {
+        date: '2025-01-15',
+        stakeholderId: 'sh-ira',
+        quantity: '100000',
+        price: '1.00',
+        customId: 'CS-9',
+        consideration: '',
+      },
+      (
+        n => () =>
+          `transfer-${++n}`
+      )(0),
+    )
+    const before = snapshot(referenceCompany, '2025-01-14')
+    assert.equal(canOfferRetraction(referenceCompany, before, cs2.id), true)
+    const withTransfer = withTransactions(...transferred)
+    for (const date of ['2025-01-14', '2025-12-31'] as const) {
+      const state = snapshot(withTransfer, date)
+      assert.equal(state.securities.get(cs2.id)?.status, 'outstanding')
+      assert.equal(canOfferRetraction(withTransfer, state, cs2.id), false)
+    }
+    for (const [date, error] of [
+      ['2025-01-14', /security sec-cs-2 was retracted/],
+      ['2025-02-01', /sec-cs-2 has already given up/],
+    ] as const) {
+      const pkg = withTransactions(
+        ...transferred,
+        retraction(cs2, 'ret', date, 'Issued in error'),
+      )
+      assert.throws(() => snapshot(pkg, '2025-12-31'), error)
+    }
   })
 })
 
