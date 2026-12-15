@@ -26,6 +26,7 @@ import {
   type SecurityView,
   type Transaction,
 } from '@start-equity/engine'
+import type { OpenRepurchaseRight } from '@start-equity/engine/repurchase'
 import { TuiDay, tuiMarkControlAsTouchedAndValidate } from '@taiga-ui/cdk'
 import {
   TuiButton,
@@ -49,6 +50,7 @@ import {
 } from '@taiga-ui/kit'
 import { TuiForm, TuiHeader } from '@taiga-ui/layout'
 import { injectContext, PolymorpheusComponent } from '@taiga-ui/polymorpheus'
+import { rightText } from '../../components/repurchase-right'
 import { formatQuantity } from '../../pipes/format'
 import { CapTableService } from '../../services/cap-table.service'
 import { newEntityId } from '../../services/entity-id'
@@ -68,6 +70,8 @@ export interface RecordData {
   action: RecordAction
   /** The cancellation or repurchase a reversal takes back. */
   removal?: { id: string; date: string; objectType: string }
+  /** The right fixing the date, quantity and price of a removal. */
+  right?: OpenRepurchaseRight
 }
 
 type Field =
@@ -124,7 +128,11 @@ const removalName = (objectType: string) =>
       <h2 tuiTitle [id]="context.id">{{ title }}</h2>
     </header>
     <form tuiForm="m" [formGroup]="form" (submit.prevent)="submit()">
-      <p>{{ explanation() }}</p>
+      @if (right) {
+        <p>{{ quotedRight }} Transaction date: {{ right.asOf }}.</p>
+      } @else {
+        <p>{{ explanation() }}</p>
+      }
       @if (fields.has('condition')) {
         <tui-textfield
           tuiChevron
@@ -137,7 +145,7 @@ const removalName = (objectType: string) =>
         </tui-textfield>
         <tui-error formControlName="condition" />
       }
-      @if (fields.has('date')) {
+      @if (!right && fields.has('date')) {
         <tui-textfield>
           <label tuiLabel>Date</label>
           <input tuiInputDate formControlName="date" />
@@ -187,14 +195,14 @@ const removalName = (objectType: string) =>
         </tui-textfield>
         <tui-error formControlName="stakeholder_id" />
       }
-      @if (fields.has('quantity')) {
+      @if (!right && fields.has('quantity')) {
         <tui-textfield>
           <label tuiLabel>{{ quantityLabel }}</label>
           <input tuiInput inputmode="decimal" formControlName="quantity" />
         </tui-textfield>
         <tui-error formControlName="quantity" />
       }
-      @if (fields.has('price')) {
+      @if (!right && fields.has('price')) {
         <tui-textfield>
           <label tuiLabel>Price per share ({{ currency }})</label>
           <input tuiInput inputmode="decimal" formControlName="price" />
@@ -278,6 +286,8 @@ class RecordTransaction {
   private readonly security = this.context.data.security
   private readonly action = this.context.data.action
   private readonly removal = this.context.data.removal
+  protected readonly right = this.context.data.right
+  protected readonly quotedRight = this.right && rightText(this.right)
   private readonly ledger = this.capTable.loadedLedger()
   private readonly pkg = this.ledger.package
   private readonly stockPlan = this.capTable
@@ -369,24 +379,33 @@ class RecordTransaction {
   protected readonly form = inject(NonNullableFormBuilder).group({
     date: [
       TuiDay.jsonParse(
-        this.action === 'vesting' ? this.security.date : this.capTable.asOf(),
+        this.right?.asOf ??
+          (this.action === 'vesting'
+            ? this.security.date
+            : this.capTable.asOf()),
       ),
       this.required('date'),
     ],
     stakeholder_id: ['', this.required('stakeholder_id')],
     quantity: [
-      this.action === 'exercise' && dec(this.security.vested).isZero()
-        ? this.security.exercisable
-        : this.action === 'transfer' ||
-            this.action === 'exercise' ||
-            this.initialTarget
-          ? this.security.vested
-          : this.action === 'accelerate'
-            ? this.security.accelerable
-            : this.security.outstanding,
+      this.right?.quantity ??
+        (this.action === 'exercise' && dec(this.security.vested).isZero()
+          ? this.security.exercisable
+          : this.action === 'transfer' ||
+              this.action === 'exercise' ||
+              this.initialTarget
+            ? this.security.vested
+            : this.action === 'accelerate'
+              ? this.security.accelerable
+              : this.security.outstanding),
       this.required('quantity'),
     ],
-    price: [this.security.price?.amount ?? '', this.required('price')],
+    price: [
+      (this.right
+        ? this.right.pricePerShare?.amount
+        : this.security.price?.amount) ?? '',
+      this.required('price'),
+    ],
     custom_id: [
       this.action === 'transfer' ||
       this.action === 'exercise' ||
@@ -406,7 +425,10 @@ class RecordTransaction {
     stock_class_id: ['', this.required('stock_class_id')],
     shares: ['', this.required('shares')],
     consideration: [''],
-    reason: ['', this.required('reason')],
+    reason: [
+      this.right?.price === 'FORFEIT' ? 'Forfeited at termination' : '',
+      this.required('reason'),
+    ],
     return_to_pool: [
       !!this.stockPlan && returnsToPoolByDefault(this.stockPlan),
     ],
@@ -511,7 +533,18 @@ class RecordTransaction {
         ]
       case 'repurchase':
         return [
-          repurchase(this.pkg, id, input, newEntityId),
+          repurchase(
+            this.pkg,
+            id,
+            {
+              ...input,
+              price: this.right?.pricePerShare ?? {
+                amount: input.price,
+                currency: this.currency,
+              },
+            },
+            newEntityId,
+          ),
           `Repurchased ${shares} shares of ${customId}`,
         ]
       case 'exercise':

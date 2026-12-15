@@ -414,7 +414,7 @@ describe('early exercise', () => {
           withTransactions(pkg, [{ ...exercised, id: 'duplicate-exercise' }]),
           date,
         ),
-      /already resulted from an exercise/,
+      /already resulted from/,
     )
   })
 
@@ -470,7 +470,7 @@ describe('early exercise', () => {
         {
           date,
           quantity: '10000',
-          price: '0.10',
+          price: { amount: '0.10', currency: 'USD' },
           consideration: '',
           returnToPool: false,
         },

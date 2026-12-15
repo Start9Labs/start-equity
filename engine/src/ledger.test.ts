@@ -29,6 +29,36 @@ const stock = (
   ...rest,
 })
 
+const convertible = (
+  id: string,
+  amount: string,
+  currency: string,
+): Transaction => ({
+  id: `tx-${id}`,
+  object_type: 'TX_CONVERTIBLE_ISSUANCE',
+  security_id: id,
+  custom_id: id,
+  date: '2024-01-01',
+  stakeholder_id: 'sh-1',
+  convertible_type: 'SAFE',
+  investment_amount: { amount, currency },
+  conversion_triggers: [
+    {
+      type: 'UNSPECIFIED',
+      trigger_id: `${id}-trigger`,
+      conversion_right: {
+        type: 'CONVERTIBLE_CONVERSION_RIGHT',
+        conversion_mechanism: {
+          type: 'CUSTOM_CONVERSION',
+          custom_conversion_description: 'test',
+        },
+      },
+    },
+  ],
+  seniority: 1,
+  security_law_exemptions: [],
+})
+
 const company = (...transactions: Transaction[]): Package => ({
   ...emptyPackage({
     id: 'issuer',
@@ -132,6 +162,25 @@ describe('snapshot', () => {
     assert.equal(n(s.holdings.get('sh-1')?.stock.get('common')), 60)
     assert.equal(n(s.holdings.get('sh-2')?.stock.get('common')), 40)
     assert.equal(n(s.totals.outstanding), 100)
+  })
+
+  test('two removals cannot assign the same balance certificate', () => {
+    const date = '2024-02-01'
+    const removal = {
+      object_type: 'TX_STOCK_CANCELLATION',
+      date,
+      quantity: '30',
+      reason_text: 'test',
+      balance_security_id: 'balance',
+    } as const
+    const pkg = company(
+      stock('s1', '2024-01-01', '100'),
+      stock('s2', '2024-01-01', '100'),
+      stock('balance', date, '70'),
+      { ...removal, id: 'r1', security_id: 's1' },
+      { ...removal, id: 'r2', security_id: 's2' },
+    )
+    assert.throws(() => snapshot(pkg, date), /balance already resulted from r1/)
   })
 
   test('the snapshot date excludes later transactions', () => {
@@ -451,35 +500,6 @@ describe('snapshot', () => {
   })
 
   test('convertible investment amounts remain separated by currency', () => {
-    const convertible = (
-      id: string,
-      amount: string,
-      currency: string,
-    ): Transaction => ({
-      id: `tx-${id}`,
-      object_type: 'TX_CONVERTIBLE_ISSUANCE',
-      security_id: id,
-      custom_id: id,
-      date: '2024-01-01',
-      stakeholder_id: 'sh-1',
-      convertible_type: 'SAFE',
-      investment_amount: { amount, currency },
-      conversion_triggers: [
-        {
-          type: 'UNSPECIFIED',
-          trigger_id: `${id}-trigger`,
-          conversion_right: {
-            type: 'CONVERTIBLE_CONVERSION_RIGHT',
-            conversion_mechanism: {
-              type: 'CUSTOM_CONVERSION',
-              custom_conversion_description: 'test',
-            },
-          },
-        },
-      ],
-      seniority: 1,
-      security_law_exemptions: [],
-    })
     const s = snapshot(
       company(
         convertible('usd', '100', 'USD'),
@@ -490,6 +510,32 @@ describe('snapshot', () => {
     assert.equal(n(s.totals.convertibles.get('USD')), 100)
     assert.equal(n(s.totals.convertibles.get('CAD')), 200)
     assert.equal(n(s.holdings.get('sh-1')?.convertibles.get('CAD')), 200)
+  })
+
+  test('two SAFEs can convert into one stock certificate', () => {
+    const date = '2024-02-01'
+    const pkg = company(
+      convertible('safe-a', '100', 'USD'),
+      convertible('safe-b', '200', 'USD'),
+      stock('combined', date, '300'),
+      ...['safe-a', 'safe-b'].map((security_id): Transaction => ({
+        id: `${security_id}-conversion`,
+        object_type: 'TX_CONVERTIBLE_CONVERSION',
+        security_id,
+        date,
+        reason_text: 'Converted in the same financing',
+        trigger_id: `${security_id}-trigger`,
+        resulting_security_ids: ['combined'],
+      })),
+    )
+    const s = snapshot(pkg, date)
+    assert.equal(s.securities.get('safe-a')?.status, 'converted')
+    assert.equal(s.securities.get('safe-b')?.status, 'converted')
+    assert.equal(s.totals.outstanding.toFixed(), '300')
+    assert.equal(
+      s.securities.get('combined')?.outputOf?.continuation,
+      undefined,
+    )
   })
 
   test('a warrant without a quantity is not reported as zero', () => {

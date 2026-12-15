@@ -11,9 +11,11 @@ import {
   TuiTitle,
 } from '@taiga-ui/core'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
+import { recordedRepurchaseTerms } from '@start-equity/engine/repurchase'
 import { QuantityPipe } from '../../pipes/format'
 import { EVENT, type EventKind } from '../../components/event'
 import { OBJECT_FORM } from '../../components/object-form'
+import { REPURCHASE_TERMS } from '../../components/repurchase-terms'
 import { CapTableService } from '../../services/cap-table.service'
 import { SessionService } from '../../services/session.service'
 
@@ -111,6 +113,9 @@ import { SessionService } from '../../services/session.service'
                             "
                           >
                             Reserve
+                          </button>
+                          <button tuiOption (click)="terms(plan.key, name)">
+                            Repurchase terms
                           </button>
                           @if (!plan.value.retired.isZero()) {
                             <button
@@ -241,6 +246,21 @@ export default class Plans {
 
   protected edit(kind: 'stockPlan' | 'vestingTerms', id?: string) {
     this.dialogs.open(OBJECT_FORM, { data: { kind, id } }).subscribe()
+  }
+
+  protected terms(id: string, name: string) {
+    const book = this.service.repurchaseTerms()
+    if (!book) return
+    this.dialogs
+      .open(REPURCHASE_TERMS, {
+        data: {
+          subject: 'plan',
+          id,
+          name,
+          terms: recordedRepurchaseTerms(book, 'plan', id) ?? null,
+        },
+      })
+      .subscribe()
   }
 
   protected record(

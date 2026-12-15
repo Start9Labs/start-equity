@@ -35,6 +35,10 @@ import {
   type Transaction,
 } from '@start-equity/engine'
 import type { ReportTab } from '@start-equity/engine/report'
+import type {
+  RepurchaseTerms,
+  RepurchaseTermsSubject,
+} from '@start-equity/engine/repurchase'
 import { map } from 'rxjs'
 import {
   ApiError,
@@ -65,12 +69,14 @@ export class CapTableService {
   private readonly importState = signal<ImportState | undefined>(undefined)
 
   private readonly ledger = signal<
-    Pick<CapTable, 'package' | 'seq' | 'lineage'> | undefined
+    | Pick<CapTable, 'package' | 'seq' | 'lineage' | 'repurchaseTerms'>
+    | undefined
   >(undefined)
 
   /** Undefined while loading, null before anything is saved. */
   readonly package = computed(() => this.ledger()?.package)
   readonly packageSeq = computed(() => this.ledger()?.seq)
+  readonly repurchaseTerms = computed(() => this.ledger()?.repurchaseTerms)
   readonly importing = computed(() => this.importState()?.importing ?? null)
   readonly asOf = toSignal(
     inject(ActivatedRoute).queryParamMap.pipe(
@@ -393,6 +399,26 @@ export class CapTableService {
     if (seq > (this.packageSeq() ?? 0)) this.acceptPackage(pkg, seq)
   }
 
+  async saveRepurchaseTerms(
+    subject: RepurchaseTermsSubject,
+    id: string,
+    terms: RepurchaseTerms | null,
+    basedOn: number,
+  ): Promise<void> {
+    const lineage = this.ledger()?.lineage
+    const repurchaseTerms = await this.api.setRepurchaseTerms(
+      subject,
+      id,
+      terms,
+      basedOn,
+    )
+    this.ledger.update(ledger =>
+      ledger && ledger.lineage === lineage
+        ? { ...ledger, repurchaseTerms }
+        : ledger,
+    )
+  }
+
   /** Observes an append in the displayed lineage. */
   acceptPackage(pkg: Package, seq: number): void {
     const lineage = this.ledger()?.lineage
@@ -405,14 +431,27 @@ export class CapTableService {
 
   private observePackage(pkg: Package, seq: number, lineage: number): void {
     if (seq <= (this.packageSeq() ?? 0)) return
-    this.ledger.set({ package: pkg, seq, lineage })
+    const previous = this.ledger()
+    const repurchaseTerms =
+      previous && previous.lineage === lineage
+        ? previous.repurchaseTerms
+        : { plans: {}, securities: {} }
+    this.ledger.set({ package: pkg, seq, lineage, repurchaseTerms })
     this.loadError.set(undefined)
   }
 
   private async load(): Promise<void> {
     try {
-      const { package: pkg, seq, lineage, ...state } = await this.api.capTable()
-      if (!this.ledger()) this.ledger.set({ package: pkg, seq, lineage })
+      const {
+        package: pkg,
+        seq,
+        lineage,
+        repurchaseTerms,
+        ...state
+      } = await this.api.capTable()
+      if (!this.ledger()) {
+        this.ledger.set({ package: pkg, seq, lineage, repurchaseTerms })
+      }
       this.observeImport(state)
     } catch (error) {
       if (!this.ledger()) this.loadError.set(error)

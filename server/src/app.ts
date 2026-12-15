@@ -44,6 +44,12 @@ import {
   type SecurityIssuance,
   type Transaction,
 } from '@start-equity/engine'
+import {
+  describeRepurchaseTerms,
+  EMPTY_TERMS_BOOK,
+  recordedRepurchaseTerms,
+  repurchaseTermsProblem,
+} from '@start-equity/engine/repurchase'
 import { isRoundModel } from '@start-equity/engine/round'
 import {
   isClosingInput,
@@ -94,6 +100,7 @@ import {
 } from './auth.ts'
 import { auditLog, userSubject, type AuditRecord } from './audit.ts'
 import { draftStore, isDraftRevision } from './drafts.ts'
+import { repurchaseTermsStore } from './repurchase-terms.ts'
 import { exerciseStore } from './exercises.ts'
 import { roundStore } from './rounds.ts'
 import { fileStore } from './files.ts'
@@ -355,6 +362,7 @@ export function createApp(
   const files = documentsDir === undefined ? undefined : fileStore(documentsDir)
   const attempts = new Map<string, { count: number; reset: number }>()
   const drafts = draftStore(db)
+  const repurchaseTerms = repurchaseTermsStore(db)
   const rounds = roundStore(db)
   const exercises = exerciseStore(db)
   const audit = auditLog(db)
@@ -1206,6 +1214,9 @@ export function createApp(
         lineage: row?.lineage ?? null,
         savedAt: row?.created_at ?? null,
         package: row?.package ?? null,
+        repurchaseTerms: row
+          ? repurchaseTerms.book(row.lineage)
+          : EMPTY_TERMS_BOOK,
         ...importState(),
       })
     })
@@ -2071,6 +2082,67 @@ export function createApp(
         .attachment(documentName(doc) || id)
         .sendFile(path)
     })
+    .put(
+      '/_api/repurchase-terms/:subject/:id',
+      authenticate,
+      admin,
+      (req, res) => {
+        const subject = req.params['subject']
+        const id = String(req.params['id'])
+        const { basedOn, terms } = req.body ?? {}
+        if (subject !== 'plan' && subject !== 'security') {
+          res.status(404).json({ error: 'Expected a plan or a security' })
+          return
+        }
+        const problem =
+          terms === null ? undefined : repurchaseTermsProblem(terms)
+        if (problem !== undefined) {
+          res.status(400).json({ error: problem })
+          return
+        }
+        const row = latest()
+        if (!row || !inCurrentLineage(row, basedOn)) {
+          capTableConflict(res)
+          return
+        }
+        const issuance =
+          subject === 'security' ? issuanceOf(row.package, id) : undefined
+        const label =
+          subject === 'plan'
+            ? row.package.stockPlans.find(p => p.id === id)?.plan_name
+            : issuance?.object_type === 'TX_STOCK_ISSUANCE'
+              ? issuance.custom_id
+              : undefined
+        if (label === undefined) {
+          res.status(404).json({
+            error:
+              subject === 'plan'
+                ? 'No such plan'
+                : 'Only stock has repurchase terms',
+          })
+          return
+        }
+        const { user } = req as Authed
+        const book = repurchaseTerms.book(row.lineage)
+        const before = recordedRepurchaseTerms(book, subject, id) ?? null
+        audit.write(record => {
+          repurchaseTerms.set(row.lineage, subject, id, terms, user.id)
+          record(user, {
+            action: 'repurchase_terms.changed',
+            subject: id,
+            label,
+            note: terms
+              ? describeRepurchaseTerms(terms)
+              : subject === 'plan'
+                ? 'No repurchase terms'
+                : 'Inherits repurchase terms',
+            before,
+            after: terms,
+          })
+        })
+        res.json(repurchaseTerms.book(row.lineage))
+      },
+    )
     .get('/_api/drafts', authenticate, admin, (_req, res) => {
       const row = latest()
       const today = utcToday()

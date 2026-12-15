@@ -25,6 +25,7 @@ import {
   type ConvertibleConversion,
   type ConvertibleIssuance,
   type IsoDate,
+  type Monetary,
   type Ratio,
   type StockConversion,
   type StockIssuance,
@@ -97,7 +98,7 @@ const within = (quantity: Decimal, limit: Decimal, what: string) => {
   }
 }
 
-/** A removal without a balance security must take every unvested share. */
+/** A removal without a balance takes all unvested shares first. */
 function removalQuantity(security: Security, value: string): string {
   const quantity = positive(value, 'Quantity')
   within(quantity, security.outstanding, 'is outstanding')
@@ -249,8 +250,8 @@ export function cancellation(
 export interface RepurchaseInput {
   date: string
   quantity: string
-  /** Per share, in the security's currency. */
-  price: string
+  /** Price per share in the transaction date's share units. */
+  price: Monetary
   consideration: string
   /** Plan securities only. */
   returnToPool: boolean
@@ -270,7 +271,7 @@ export function repurchase(
     throw new EngineError('Only stock can be repurchased')
   }
   const quantity = removalQuantity(security, input.quantity)
-  const price = sharePrice(input.price, source.share_price.currency)
+  const price = sharePrice(input.price.amount, input.price.currency)
   const consideration = input.consideration.trim()
   return withPoolReturn(
     {

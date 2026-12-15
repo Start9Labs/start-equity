@@ -35,10 +35,18 @@ import {
 } from '@taiga-ui/core'
 import { TUI_CONFIRM, TuiBadge, TuiButtonLoading } from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
+import {
+  certificateRepurchaseTerms,
+  describeRepurchaseTerms,
+  repurchaseRights,
+  type OpenRepurchaseRight,
+} from '@start-equity/engine/repurchase'
 import { filter } from 'rxjs'
 import { changeLines } from '../../components/changes'
 import { Documents } from '../../components/documents'
 import { Iso } from '../../components/iso'
+import { rightText } from '../../components/repurchase-right'
+import { REPURCHASE_TERMS } from '../../components/repurchase-terms'
 import { Tiles, type Tile } from '../../components/tiles'
 import { formatMoney, formatQuantity, QuantityPipe } from '../../pipes/format'
 import {
@@ -223,6 +231,50 @@ const MENU: [MenuAction, string][] = [
       }
       <section [appTiles]="tiles()"></section>
 
+      @if (repurchase(); as terms) {
+        @let staffAdmin = session.user()?.role === 'admin';
+        <div tuiCardLarge="compact" appearance="floating">
+          <header tuiHeader="body-l">
+            <tui-icon icon="@tui.hand-coins" />
+            <h3 tuiTitle>
+              Repurchase terms
+              <span tuiSubtitle>{{ terms.summary }}</span>
+            </h3>
+            @if (staffAdmin) {
+              <aside tuiAccessories>
+                <button
+                  tuiButton
+                  appearance="secondary"
+                  size="s"
+                  (click)="editTerms(security)"
+                >
+                  Change
+                </button>
+              </aside>
+            }
+          </header>
+          @for (right of terms.rights; track right.shares) {
+            <p class="right">
+              {{ rightText(right) }}
+              @if (staffAdmin && right.asOf <= today) {
+                @if (right.recordProblem; as problem) {
+                  <small>{{ problem }}.</small>
+                } @else if (!right.problem) {
+                  <button
+                    tuiButton
+                    appearance="secondary"
+                    size="s"
+                    (click)="recordRight(security, right)"
+                  >
+                    Record
+                  </button>
+                }
+              }
+            </p>
+          }
+        </div>
+      }
+
       <app-documents [target]="documentTarget()" />
       @if (security.isIso && security.status !== 'retracted') {
         <article
@@ -402,6 +454,14 @@ const MENU: [MenuAction, string][] = [
     .note {
       color: var(--tui-text-secondary);
     }
+
+    .right {
+      display: flex;
+      gap: 0.75rem;
+      align-items: center;
+      justify-content: space-between;
+      margin: 0;
+    }
   `,
   imports: [
     Documents,
@@ -446,6 +506,33 @@ export default class SecurityDetail {
   protected readonly security = computed(() =>
     this.service.securities()?.get(this.id()),
   )
+  protected readonly rightText = rightText
+  protected readonly repurchase = computed(() => {
+    const pkg = this.service.package()
+    const state = this.service.snapshot()
+    const book = this.service.repurchaseTerms()
+    const security = state?.securities.get(this.id())
+    if (!pkg || !state || !book || security?.kind !== 'stock') return undefined
+    const { effective, own, inherited } = certificateRepurchaseTerms(
+      book,
+      state,
+      security,
+    )
+    const name = ({ source, id }: NonNullable<typeof effective>) =>
+      (source === 'plan'
+        ? this.service.planNames().get(id)
+        : state.securities.get(id)?.customId) ?? id
+    return {
+      own: own?.terms ?? null,
+      inherited: inherited && { name: name(inherited), terms: inherited.terms },
+      summary: effective
+        ? `${describeRepurchaseTerms(effective.terms)}${own ? '' : ` (from ${name(effective)})`}.`
+        : 'None.',
+      rights: repurchaseRights(pkg, book, state, security.stakeholderId).filter(
+        right => right.securityId === security.id,
+      ),
+    }
+  })
   protected readonly documentTarget = computed((): DocumentTarget => ({
     kind: 'security',
     securityId: this.id(),
@@ -655,6 +742,34 @@ export default class SecurityDetail {
     this.dialogs
       .open(action === 'accept' || action === 'retract' ? LIFECYCLE : RECORD, {
         data: { security, action },
+      })
+      .subscribe()
+  }
+
+  protected editTerms(security: SecurityView) {
+    const terms = this.repurchase()
+    if (!terms) return
+    this.dialogs
+      .open(REPURCHASE_TERMS, {
+        data: {
+          subject: 'security',
+          id: security.id,
+          name: security.customId,
+          terms: terms.own,
+          inherited: terms.inherited,
+        },
+      })
+      .subscribe()
+  }
+
+  protected recordRight(security: SecurityView, right: OpenRepurchaseRight) {
+    this.dialogs
+      .open(RECORD, {
+        data: {
+          security,
+          action: right.price === 'FORFEIT' ? 'cancel' : 'repurchase',
+          right,
+        },
       })
       .subscribe()
   }

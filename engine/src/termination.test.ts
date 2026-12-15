@@ -215,6 +215,53 @@ describe('terminating a stakeholder', () => {
     )
   })
 
+  test('a balance certificate issued after a termination does not resume vesting', () => {
+    const done = terminate(
+      referenceCompany,
+      'sh-ben',
+      { date: '2025-08-01', type: 'VOLUNTARY_OTHER', relationship: '' },
+      today,
+      ids(),
+    )
+    const { stock_plan_id, ...template } = issuanceOf(
+      referenceCompany,
+      'sec-cs-6',
+    ) as Extract<Transaction, { object_type: 'TX_STOCK_ISSUANCE' }>
+    assert.equal(stock_plan_id, 'plan-2023')
+    const pkg = withTransactions(done.package, [
+      {
+        ...template,
+        id: 'tx-balance',
+        security_id: 'sec-balance',
+        custom_id: 'CS-9',
+        stakeholder_id: 'sh-ben',
+        date: '2025-09-01',
+        quantity: '3900000',
+        share_price: { amount: '0.0001', currency: 'USD' },
+        vestings: [
+          { date: '2025-09-01', amount: '2500000' },
+          { date: '2026-01-15', amount: '1400000' },
+        ],
+      },
+      {
+        id: 'tx-partial',
+        object_type: 'TX_STOCK_REPURCHASE',
+        security_id: 'sec-cs-2',
+        date: '2025-09-01',
+        quantity: '100000',
+        price: { amount: '0.0001', currency: 'USD' },
+        balance_security_id: 'sec-balance',
+      },
+    ])
+    assertValidOcf(pkg)
+    assert.equal(
+      snapshot(pkg, '2026-06-01')
+        .securities.get('sec-balance')!
+        .unvested.toFixed(),
+      '1400000',
+    )
+  })
+
   test('does not change the current relationship ahead of a departure', () => {
     refuses(
       () =>

@@ -21,6 +21,7 @@ const ACTIONS: Record<string, string> = {
   'issuer.authorized': 'Changed the company’s authorized shares:',
   'stock_class.ratio': 'Changed the conversion ratio of',
   'stock_plan.reserved': 'Changed the reserve of',
+  'repurchase_terms.changed': 'Changed the repurchase terms of',
   'object.added': 'Added',
   'stakeholder.terminated': 'Terminated',
   'object.edited': 'Edited',
