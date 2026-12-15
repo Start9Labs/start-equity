@@ -556,16 +556,30 @@ function* replayDays(
     }
   }
 
-  const stockClass = (id: string, txId: string): ClassState => {
-    const found = stockClasses.get(id)
-    if (!found) throw new EngineError(`${txId}: no stock class ${id}`)
-    return found
+  type Dated = Pick<Transaction, 'id' | 'date'>
+
+  const requireStockApproval = (
+    definitions: ReadonlyMap<string, StockClass | StockPlan>,
+    kind: 'class' | 'plan',
+    id: string,
+    tx: Dated,
+  ) => {
+    const subject = definitions.get(id)
+    if (!subject) throw new EngineError(`${tx.id}: no stock ${kind} ${id}`)
+    if (!approvedBy(subject, tx.date)) {
+      throw new EngineError(`${tx.id}: ${kind} not approved on ${tx.date}`)
+    }
   }
 
-  const stockPlan = (id: string, txId: string): PlanState => {
-    const found = stockPlans.get(id)
-    if (!found) throw new EngineError(`${txId}: no stock plan ${id}`)
-    return found
+  // Replayed transactions never follow the snapshot date.
+  const stockClass = (id: string, tx: Dated): ClassState => {
+    requireStockApproval(classes, 'class', id, tx)
+    return stockClasses.get(id)!
+  }
+
+  const stockPlan = (id: string, tx: Dated): PlanState => {
+    requireStockApproval(plans, 'plan', id, tx)
+    return stockPlans.get(id)!
   }
 
   const retire = (sec: Security, tx: PlanRemoval, quantity: Decimal) => {
@@ -748,8 +762,8 @@ function* replayDays(
         : ('stock_class_id' in tx && tx.stock_class_id) || undefined
     const stockPlanId =
       'stock_plan_id' in tx && tx.stock_plan_id ? tx.stock_plan_id : undefined
-    if (stockClassId !== undefined) stockClass(stockClassId, tx.id)
-    if (stockPlanId) stockPlan(stockPlanId, tx.id)
+    if (stockClassId !== undefined) stockClass(stockClassId, tx)
+    if (stockPlanId) stockPlan(stockPlanId, tx)
     const quantity = issuedQuantity(tx)
     securities.set(tx.security_id, {
       id: tx.security_id,
@@ -986,7 +1000,7 @@ function* replayDays(
         return
       }
       case 'TX_STOCK_PLAN_RETURN_TO_POOL': {
-        stockPlan(tx.stock_plan_id, tx.id)
+        stockPlan(tx.stock_plan_id, tx)
         const sec = security(tx)
         if (sec.stockPlanId !== tx.stock_plan_id) {
           throw new EngineError(
@@ -1008,10 +1022,7 @@ function* replayDays(
         return
       }
       case 'TX_STOCK_PLAN_POOL_ADJUSTMENT':
-        if (!approvedBy(plans.get(tx.stock_plan_id) ?? {}, tx.date)) {
-          throw new EngineError(`${tx.id}: plan not approved on ${tx.date}`)
-        }
-        stockPlan(tx.stock_plan_id, tx.id).reserved = nonNegative(
+        stockPlan(tx.stock_plan_id, tx).reserved = nonNegative(
           dec(tx.shares_reserved),
           `${tx.id}: reserved shares`,
         )
@@ -1021,10 +1032,7 @@ function* replayDays(
         })
         return
       case 'TX_STOCK_CLASS_AUTHORIZED_SHARES_ADJUSTMENT':
-        if (!approvedBy(classes.get(tx.stock_class_id) ?? {}, tx.date)) {
-          throw new EngineError(`${tx.id}: class not approved on ${tx.date}`)
-        }
-        stockClass(tx.stock_class_id, tx.id).authorized = nonNegative(
+        stockClass(tx.stock_class_id, tx).authorized = nonNegative(
           dec(tx.new_shares_authorized),
           `${tx.id}: authorized shares`,
         )
@@ -1034,7 +1042,7 @@ function* replayDays(
         })
         return
       case 'TX_STOCK_CLASS_CONVERSION_RATIO_ADJUSTMENT':
-        stockClass(tx.stock_class_id, tx.id).conversionRatio = checkedRatio(
+        stockClass(tx.stock_class_id, tx).conversionRatio = checkedRatio(
           tx.new_ratio_conversion_mechanism.ratio,
           `${tx.id}: conversion ratio`,
         )
@@ -1051,7 +1059,7 @@ function* replayDays(
         )
         return
       case 'TX_STOCK_CLASS_SPLIT': {
-        const cls = stockClass(tx.stock_class_id, tx.id)
+        const cls = stockClass(tx.stock_class_id, tx)
         const ratio = checkedRatio(tx.split_ratio, `${tx.id}: split ratio`)
         const fractions: FractionalBalances = new Map()
         const balance = (key: string, label: string, shares: Decimal) => {

@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { returnToPool, snapshot, validateShareChange } from './ledger.ts'
-import type { StockIssuance, Transaction } from './ocf/index.ts'
+import {
+  returnToPool,
+  snapshot,
+  validateLedger,
+  validateShareChange,
+} from './ledger.ts'
+import type { StockIssuance, StockPlan, Transaction } from './ocf/index.ts'
 import {
   emptyPackage,
   EngineError,
@@ -310,6 +315,44 @@ describe('snapshot', () => {
     )
     assert.equal(s.securities.get('s1')?.status, 'retracted')
     assert.equal(n(s.totals.outstanding), 0)
+  })
+
+  test('R-FOLD-7: an issuance cannot predate its class approval', () => {
+    const pkg = company(stock('s1', '2024-01-01', '100'))
+    const approved = (date: string): Package => ({
+      ...pkg,
+      stockClasses: pkg.stockClasses.map(c => ({
+        ...c,
+        board_approval_date: date,
+      })),
+    })
+    snapshot(approved('2024-01-01'), '2024-12-31')
+    assert.throws(
+      () => snapshot(approved('2024-06-01'), '2024-12-31'),
+      (e: unknown) =>
+        e instanceof EngineError &&
+        e.message === 'tx-s1: class not approved on 2024-01-01',
+    )
+  })
+
+  test('R-FOLD-7: an issuance cannot predate its plan approval', () => {
+    const date = '2024-01-01'
+    const pkg = company(stock('s1', date, '100', { stock_plan_id: 'plan' }))
+    const plan: StockPlan = {
+      id: 'plan',
+      object_type: 'STOCK_PLAN',
+      plan_name: 'Plan',
+      initial_shares_reserved: '1000',
+      stock_class_ids: ['common'],
+      board_approval_date: date,
+    }
+    pkg.stockPlans = [plan]
+    validateLedger(pkg, date)
+
+    plan.board_approval_date = '2024-06-01'
+    const error = new EngineError(`tx-s1: plan not approved on ${date}`)
+    assert.throws(() => snapshot(pkg, date), error)
+    assert.throws(() => validateLedger(pkg, '2024-12-31'), error)
   })
 
   test('references to unknown securities, classes and stakeholders are errors', () => {
