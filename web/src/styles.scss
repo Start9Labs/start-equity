@@ -86,6 +86,11 @@ router-outlet + * > [tuiCardLarge] + [tuiCardLarge] {
   align-self: center;
 }
 
+// Taiga reserves 60% of a header for its title, which pushes a search box and actions past the card.
+[tuiHeader] > [tuiTitle] {
+  flex-basis: auto;
+}
+
 [tuiCardLarge] {
   overflow: auto !important;
   scrollbar-width: none;

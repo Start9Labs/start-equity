@@ -1,10 +1,5 @@
 import { Component, computed, inject, signal } from '@angular/core'
-import {
-  describeVestingTerms,
-  vestingScheduleReferences,
-  type IsoDate,
-  type TerminationWindow,
-} from '@start-equity/engine'
+import { type IsoDate, type TerminationWindow } from '@start-equity/engine'
 import { TuiTable } from '@taiga-ui/addon-table'
 import {
   TuiButton,
@@ -30,15 +25,12 @@ import { EVENT, type EventKind } from '../../components/event'
 import { OBJECT_FORM } from '../../components/object-form'
 import { OPTION_TERMS } from '../../components/option-terms'
 import { REPURCHASE_TERMS } from '../../components/repurchase-terms'
-import { ScheduleSecurities } from '../../components/schedule-securities'
 import { SortBy } from '../../components/sort'
-import { VESTING_SCHEDULE } from '../../components/vesting-schedule'
 import { QuantityPipe } from '../../pipes/format'
 import { CapTableService, ledgerToday } from '../../services/cap-table.service'
 import { SessionService } from '../../services/session.service'
 
 type PlanRow = ReturnType<Plans['plans']>[number]
-type ScheduleRow = ReturnType<Plans['schedules']>[number]
 
 interface WindowsPreview {
   basedOn: number
@@ -202,67 +194,6 @@ interface WindowsPreview {
           }
         </tui-block-status>
       }
-      <div tuiCardLarge="compact" appearance="floating">
-        <header tuiHeader="body-l">
-          <tui-icon icon="@tui.calendar-clock" />
-          <h3 tuiTitle>Vesting schedules</h3>
-          @if (admin()) {
-            <aside tuiAccessories>
-              <button
-                tuiButton
-                appearance="secondary"
-                size="s"
-                iconStart="@tui.plus"
-                (click)="schedule()"
-              >
-                Add schedule
-              </button>
-            </aside>
-          }
-        </header>
-        <table tuiTable class="g-table">
-          <thead>
-            <tr>
-              <th tuiTh [sorter]="byScheduleName | sortBy">Name</th>
-              <th tuiTh [sorter]="bySchedule | sortBy">Schedule</th>
-              <th tuiTh [sorter]="byUsedBy | sortBy">Used by</th>
-              @if (admin()) {
-                <th tuiTh></th>
-              }
-            </tr>
-          </thead>
-          <tbody>
-            @for (row of schedules() | tuiTableSort; track row.terms.id) {
-              @let terms = row.terms;
-              <tr>
-                <td tuiTd>{{ terms.name }}</td>
-                <td tuiTd data-label="Schedule">{{ row.description }}</td>
-                <td tuiTd data-label="Used by">
-                  <app-schedule-securities [securities]="row.usedBy" />
-                </td>
-                @if (admin()) {
-                  <td tuiTd class="g-num">
-                    <button
-                      tuiButton
-                      appearance="flat"
-                      size="xs"
-                      (click)="schedule(terms.id)"
-                    >
-                      Edit
-                    </button>
-                  </td>
-                }
-              </tr>
-            } @empty {
-              <tr>
-                <td tuiTd colspan="4">
-                  <tui-block-status>No vesting schedules yet.</tui-block-status>
-                </td>
-              </tr>
-            }
-          </tbody>
-        </table>
-      </div>
     } @else if (service.error(); as error) {
       <tui-block-status size="l">
         <h2>The cap table couldn't be computed</h2>
@@ -272,14 +203,8 @@ interface WindowsPreview {
       <tui-loader size="l" />
     }
   `,
-  styles: `
-    tui-block-status + [tuiCardLarge] {
-      margin-block-start: 1rem;
-    }
-  `,
   imports: [
     QuantityPipe,
-    ScheduleSecurities,
     SortBy,
     TuiBlockStatus,
     TuiButton,
@@ -308,16 +233,6 @@ export default class Plans {
       name: this.service.stockPlans().get(key)?.plan_name ?? key,
     })),
   )
-  protected readonly schedules = computed(() => {
-    const pkg = this.service.package()
-    if (!pkg) return []
-    const references = vestingScheduleReferences(pkg)
-    return pkg.vestingTerms.map(terms => ({
-      terms,
-      description: describeVestingTerms(terms),
-      usedBy: references.get(terms.id) ?? [],
-    }))
-  })
 
   protected readonly byPlan = (r: PlanRow) => r.name
   protected readonly byReserved = (r: PlanRow) => r.value.reserved
@@ -325,9 +240,6 @@ export default class Plans {
   protected readonly byIssued = (r: PlanRow) => r.value.issued
   protected readonly byRetired = (r: PlanRow) => r.value.retired
   protected readonly byAvailable = (r: PlanRow) => r.value.available
-  protected readonly byScheduleName = (r: ScheduleRow) => r.terms.name
-  protected readonly bySchedule = (r: ScheduleRow) => r.description
-  protected readonly byUsedBy = (r: ScheduleRow) => r.usedBy.length
   protected readonly applyError = signal('')
   protected readonly windowsPreviews = computed(() => {
     const pkg = this.service.package()
@@ -348,10 +260,6 @@ export default class Plans {
 
   protected edit(kind: 'stockPlan', id?: string) {
     this.dialogs.open(OBJECT_FORM, { data: { kind, id } }).subscribe()
-  }
-
-  protected schedule(id?: string) {
-    this.dialogs.open(VESTING_SCHEDULE, { data: { id } }).subscribe()
   }
 
   protected terms(id: string, name: string) {

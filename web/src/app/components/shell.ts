@@ -359,6 +359,11 @@ export default class Shell {
     { name: 'Stock classes', icon: '@tui.layers', link: 'stock-classes' },
     { name: 'Valuations', icon: '@tui.badge-dollar-sign', link: 'valuations' },
     { name: 'Plans', icon: '@tui.briefcase-business', link: 'plans' },
+    {
+      name: 'Vesting schedules',
+      icon: '@tui.calendar-clock',
+      link: 'vesting-schedules',
+    },
     { name: 'Documents', icon: '@tui.files', link: 'documents' },
     ...(this.service.package()
       ? [{ name: 'Reports', icon: '@tui.file-spreadsheet', link: 'reports' }]
