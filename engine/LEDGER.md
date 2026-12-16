@@ -218,6 +218,26 @@ stop it. (`consume`, `scheduleFor`, ledger.ts)
 **R-VEST-9.** Convertibles and retracted securities have no vesting.
 (`snapshot`, ledger.ts)
 
+**R-VEST-10.** A schedule built from parts vests each part's portion of the
+grant in equal installments over its length, the last at its end, counted from
+the end of the part before it, or the vesting start. Lengths are whole days or
+months, divided evenly by whole installments. Days and months share one
+100-year budget (36,525 days or 1,200 months). Only the first part may vest at
+once, at the vesting start. Editable portions are positive exact fractions or
+percentages of the grant that add up to it, the last part optionally taking the
+rest. The terms round down cumulatively.
+(`buildVestingSchedule`, terms.ts)
+
+**R-VEST-11.** A schedule's description is generated from its conditions. Only
+a chain of parts is described in sequence; other schedules name each relative
+condition's anchor.
+(`describeVestingTerms`, terms.ts; `saveObject`, objects.ts)
+
+**R-VEST-12.** A schedule that a security names, or that the parts editor
+cannot represent, keeps its conditions and allocation type. Only its name can
+change. A security moves to another schedule by modification.
+(`vestingScheduleEdit`, `saveObject`, objects.ts)
+
 ## 6. Early exercise (EARLY)
 
 **R-EARLY-1.** Each exercise of an early grant links its resulting stock to the

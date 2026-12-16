@@ -2,6 +2,7 @@ import { addDays, addMonths } from './dates.ts'
 import { dec, Decimal, sum, ZERO } from './decimal.ts'
 import {
   effectiveVestingTermsId,
+  vestingCliffInstallment,
   type AllocationType,
   type IsoDate,
   type SecurityIssuance,
@@ -146,7 +147,7 @@ function fromTerms(
       }
       case 'VESTING_SCHEDULE_RELATIVE': {
         const { period } = trigger
-        if ((period.cliff_installment ?? 0) >= 2) {
+        if (vestingCliffInstallment(period.cliff_installment) !== undefined) {
           throw new EngineError(
             `${terms.id}: vesting condition ${condition.id} uses unsupported cliff_installment`,
           )

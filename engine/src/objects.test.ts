@@ -4,8 +4,15 @@ import { dec } from './decimal.ts'
 import { classConversionRatio, classSplit } from './events.ts'
 import { referenceCompany } from './fixture/reference-company.ts'
 import { snapshot, validateLedger } from './ledger.ts'
-import { objectFields, packageCurrency, saveObject } from './objects.ts'
+import {
+  objectFields,
+  packageCurrency,
+  saveObject,
+  vestingScheduleEdit,
+} from './objects.ts'
+import type { VestingTerms } from './ocf/index.ts'
 import { assertValidOcf } from './ocf/validate.testing.ts'
+import { describeVestingTerms, monthlyVestingTerms } from './terms.ts'
 import { EngineError, withTransactions, type Package } from './package.ts'
 import { vestingSchedule } from './vesting.ts'
 
@@ -323,26 +330,45 @@ describe('classes, plans and valuations', () => {
 })
 
 describe('vesting terms', () => {
-  test('new terms vest a cliff share at the cliff and the rest monthly', () => {
+  type Part = [
+    portion: string,
+    length: number,
+    installments: number,
+    unit?: 'DAYS' | 'MONTHS',
+  ]
+  const parts = (...list: Part[]) =>
+    JSON.stringify(
+      list.map(([portion, length, installments, unit = 'MONTHS']) => ({
+        portion,
+        length,
+        unit,
+        installments,
+      })),
+    )
+
+  test('R-VEST-10 and R-VEST-11: new terms vest each part in equal installments after the one before, and describe themselves', () => {
     const {
       package: pkg,
       after,
       changes,
     } = saveObject(referenceCompany, 'vestingTerms', 'vt-new', {
       name: 'Four years, one-year cliff',
-      description: 'A quarter after a year, then monthly',
-      months: '48',
-      cliff: '12',
+      schedule: parts(['25%', 12, 1], ['rest', 36, 36]),
     })
     valid(pkg)
     assert.deepEqual(
-      changes
-        .filter(change => change.key === 'months' || change.key === 'cliff')
-        .map(change => [change.key, change.after]),
+      changes.map(change => [change.key, change.after]),
       [
-        ['months', '48'],
-        ['cliff', '12'],
+        ['name', 'Four years, one-year cliff'],
+        [
+          'schedule',
+          '1/4 after 12 months, then 3/4 in 36 equal monthly installments.',
+        ],
       ],
+    )
+    assert.equal(
+      (after as { description: string }).description,
+      '1/4 after 12 months, then 3/4 in 36 equal monthly installments.',
     )
     const schedule = vestingSchedule({
       quantity: dec(4800),
@@ -352,45 +378,253 @@ describe('vesting terms', () => {
     assert.deepEqual(schedule[0], {
       date: '2027-01-15',
       quantity: dec(1200),
-      conditionId: 'cliff',
+      conditionId: 'part-1',
     })
     assert.equal(schedule.length, 37)
     assert.equal(schedule.at(-1)!.date, '2030-01-15')
   })
 
-  test('only the name and description of existing terms change', () => {
+  test('R-VEST-10: common schedules, including ones a cliff and a length cannot express', () => {
+    const described = (schedule: string) =>
+      (
+        saveObject(referenceCompany, 'vestingTerms', 'vt-x', {
+          name: 'x',
+          schedule,
+        }).after as { description: string }
+      ).description
+    assert.equal(
+      described(parts(['3/20', 0, 1], ['rest', 51, 51])),
+      '3/20 at the vesting start, then 17/20 in 51 equal monthly installments.',
+    )
+    assert.equal(
+      described(parts(['rest', 42, 42])),
+      'All in 42 equal monthly installments.',
+    )
+    assert.equal(
+      described(parts(['1/3', 12, 1], ['rest', 24, 24])),
+      '1/3 after 12 months, then 2/3 in 24 equal monthly installments.',
+    )
+    assert.equal(
+      described(parts(['5%', 12, 1], ['15%', 12, 1], ['rest', 24, 4])),
+      '1/20 after 12 months, then 3/20 after 12 months, then 4/5 in 4 equal installments, one every 6 months.',
+    )
+    assert.equal(
+      described(parts(['rest', 48, 16])),
+      'All in 16 equal quarterly installments.',
+    )
+    assert.equal(
+      described(parts(['rest', 28, 4, 'DAYS'])),
+      'All in 4 equal weekly installments.',
+    )
+  })
+
+  test('R-VEST-10: a schedule is refused unless its parts fit together', () => {
+    const save = (schedule: string) =>
+      saveObject(referenceCompany, 'vestingTerms', 'vt-x', {
+        name: 'x',
+        schedule,
+      })
+    refuses(() => save(parts(['1/4', 12, 1])), /add up to the whole grant/)
+    refuses(
+      () => save(parts(['3/4', 12, 1], ['1/2', 12, 1])),
+      /more than the whole grant/,
+    )
+    refuses(() => save(parts(['all', 12, 1])), /fraction such as 1\/4/)
+    refuses(
+      () => save(parts(['rest', 12, 1], ['1/4', 12, 1])),
+      /only the last part can vest the rest/,
+    )
+    refuses(
+      () => save(parts(['1/4', 12, 1], ['rest', 0, 1])),
+      /only the first part can vest at once/,
+    )
+    refuses(() => save(parts(['rest', 12, 5])), /don't divide 12 months/)
+    refuses(() => save(parts(['rest', 1201, 1])), /at most 100 years/)
+    refuses(
+      () => save(parts(['1/2', 1200, 1], ['rest', 1, 1, 'DAYS'])),
+      /at most 100 years/,
+    )
+    refuses(() => save('[{"portion":"rest"}]'), /schedule’s parts/)
+    refuses(
+      () => saveObject(referenceCompany, 'vestingTerms', 'vt-x', { name: 'x' }),
+      /Schedule is required/,
+    )
+  })
+
+  test('R-VEST-12: a schedule a security vests on keeps its parts, but its name can change', () => {
     assert.deepEqual(
       objectFields(referenceCompany, 'vestingTerms', 'vt-4y-1y').map(
         f => f.key,
       ),
-      ['name', 'description'],
+      ['name'],
+    )
+    const renamed = saveObject(referenceCompany, 'vestingTerms', 'vt-4y-1y', {
+      name: 'Standard',
+    })
+    assert.deepEqual(
+      renamed.changes.map(c => c.key),
+      ['name'],
     )
     refuses(
       () =>
         saveObject(referenceCompany, 'vestingTerms', 'vt-4y-1y', {
-          months: '12',
+          schedule: parts(['rest', 12, 12]),
         }),
-      /months can't be set here/,
+      /schedule can't be set here/,
     )
+  })
+
+  test('R-VEST-10: the saved whole grant opens with an editable portion', () => {
+    const added = saveObject(referenceCompany, 'vestingTerms', 'vt-x', {
+      name: 'x',
+      schedule: parts(['rest', 12, 12]),
+    }).package
+    const terms = added.vestingTerms.find(t => t.id === 'vt-x')!
+    const edit = vestingScheduleEdit(added, terms)
+    assert.ok(edit.parts)
+    const changed = saveObject(added, 'vestingTerms', terms.id, {
+      schedule: JSON.stringify(
+        edit.parts.map(part => ({ ...part, length: 24, installments: 24 })),
+      ),
+    })
+    assert.deepEqual(
+      changed.changes.map(c => [c.key, c.before, c.after]),
+      [
+        [
+          'schedule',
+          'All in 12 equal monthly installments.',
+          'All in 24 equal monthly installments.',
+        ],
+      ],
+    )
+  })
+
+  test('R-VEST-12: a different allocation type stays fixed even on an unused chain', () => {
+    const schedule = parts(['rest', 12, 12])
+    const { after } = saveObject(referenceCompany, 'vestingTerms', 'vt-x', {
+      name: 'x',
+      schedule,
+    })
+    const terms: VestingTerms = {
+      ...(after as VestingTerms),
+      description: 'Imported description',
+      allocation_type: 'CUMULATIVE_ROUNDING',
+    }
+    const imported = {
+      ...referenceCompany,
+      vestingTerms: [...referenceCompany.vestingTerms, terms],
+    }
+    assert.ok(vestingScheduleEdit(imported, terms).problem)
     refuses(
       () =>
-        saveObject(referenceCompany, 'vestingTerms', 'vt-x', {
-          name: 'x',
-          description: 'x',
-          months: '12',
-          cliff: '12',
-        }),
-      /cliff must come before the last month/,
+        saveObject(imported, 'vestingTerms', terms.id, { name: 'y', schedule }),
+      /schedule can't be set here/,
     )
-    refuses(
-      () =>
-        saveObject(referenceCompany, 'vestingTerms', 'vt-x', {
-          name: 'x',
-          description: 'x',
-          months: '1201',
-          cliff: '12',
-        }),
-      /vesting must complete within 1200 months/,
+    const renamed = saveObject(imported, 'vestingTerms', terms.id, {
+      name: 'y',
+    })
+    assert.deepEqual(renamed.after, {
+      ...terms,
+      name: 'y',
+      description: 'All in 12 equal monthly installments.',
+    })
+  })
+
+  test('R-VEST-10: the monthly import retains a cliff that delays vesting without vesting shares', () => {
+    const terms = monthlyVestingTerms('vt-imported', 'Delayed', {
+      months: 3,
+      cliff: { months: 12, portion: { numerator: '0', denominator: '1' } },
+    })
+    const schedule = vestingSchedule({
+      quantity: dec(3),
+      issuanceDate: '2026-01-15',
+      terms,
+    })
+    assert.deepEqual(
+      schedule.map(tranche => [tranche.date, tranche.quantity.toFixed()]),
+      [
+        ['2027-02-15', '1'],
+        ['2027-03-15', '1'],
+        ['2027-04-15', '1'],
+      ],
+    )
+  })
+
+  test('R-VEST-11: terms outside the part model are described condition by condition', () => {
+    const terms: VestingTerms = {
+      id: 'vt-dated',
+      object_type: 'VESTING_TERMS',
+      name: 'Dated',
+      description: 'Anything',
+      allocation_type: 'CUMULATIVE_ROUND_DOWN',
+      vesting_conditions: [
+        {
+          id: 'start',
+          quantity: '0',
+          trigger: { type: 'VESTING_START_DATE' },
+          next_condition_ids: ['on-date'],
+        },
+        {
+          id: 'on-date',
+          portion: { numerator: '1', denominator: '2', remainder: true },
+          trigger: {
+            type: 'VESTING_SCHEDULE_ABSOLUTE',
+            date: '2027-01-01',
+          },
+          next_condition_ids: [],
+        },
+      ],
+    }
+    assert.equal(
+      describeVestingTerms(terms),
+      '1/2 of what remains on 2027-01-01.',
+    )
+  })
+
+  test('R-VEST-11: parallel relative conditions describe their anchor, not a sequence', () => {
+    const terms: VestingTerms = {
+      id: 'vt-parallel',
+      object_type: 'VESTING_TERMS',
+      name: 'Parallel',
+      description: '',
+      allocation_type: 'CUMULATIVE_ROUND_DOWN',
+      vesting_conditions: [
+        {
+          id: 'start',
+          quantity: '0',
+          trigger: { type: 'VESTING_START_DATE' },
+          next_condition_ids: ['early', 'late'],
+        },
+        {
+          id: 'early',
+          portion: { numerator: '1', denominator: '2' },
+          trigger: {
+            type: 'VESTING_SCHEDULE_RELATIVE',
+            relative_to_condition_id: 'start',
+            period: { length: 28, type: 'DAYS', occurrences: 1 },
+          },
+          next_condition_ids: [],
+        },
+        {
+          id: 'late',
+          portion: { numerator: '1', denominator: '2' },
+          trigger: {
+            type: 'VESTING_SCHEDULE_RELATIVE',
+            relative_to_condition_id: 'start',
+            period: {
+              length: 12,
+              type: 'MONTHS',
+              occurrences: 1,
+              day_of_month: '31_OR_LAST_DAY_OF_MONTH',
+            },
+          },
+          next_condition_ids: [],
+        },
+      ],
+    }
+    assert.equal(
+      describeVestingTerms(terms),
+      'Condition "start": the vesting start; 1/2 28 days after condition "start" last occurs; 1/2 12 months after condition "start" last occurs, vesting on day 31 of the month (or the last day of shorter months).',
     )
   })
 })

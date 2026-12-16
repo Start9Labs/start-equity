@@ -22,13 +22,25 @@ import type {
   VestingTerms,
 } from './ocf/index.ts'
 import { EngineError, type Package } from './package.ts'
-import { monthlyVestingTerms } from './terms.ts'
+import {
+  buildVestingSchedule,
+  describeVestingTerms,
+  scheduleParts,
+  type SchedulePart,
+} from './terms.ts'
 
 /** The objects besides transactions that an admin adds and edits. */
 export type ObjectKind = keyof typeof OBJECTS
 
 export type ObjectFieldType =
-  'text' | 'email' | 'date' | 'decimal' | 'whole' | 'choice' | 'stockClass'
+  | 'text'
+  | 'email'
+  | 'date'
+  | 'decimal'
+  | 'whole'
+  | 'choice'
+  | 'stockClass'
+  | 'vestingSchedule'
 
 /** One field of an object's form. Values are text; empty means none. */
 export interface ObjectField {
@@ -38,8 +50,6 @@ export interface ObjectField {
   optional: boolean
   /** For `choice`: each value and its label. */
   choices?: Record<string, string>
-  /** Set when the object is added, then fixed. */
-  onAdd?: boolean
 }
 
 interface Lens extends ObjectField {
@@ -101,6 +111,71 @@ const money = (key: string, label: string, optional = false): Lens => ({
   set: (object, value, pkg) =>
     setMonetaryAmount(object, key, value, () => packageCurrency(pkg)),
 })
+
+/** The editable parts of an existing schedule, or why only its name can change (R-VEST-12). */
+export function vestingScheduleEdit(
+  pkg: Package,
+  terms: VestingTerms,
+):
+  | { parts: SchedulePart[]; problem?: never }
+  | { problem: string; parts?: never } {
+  const users = pkg.transactions.filter(
+    tx => 'vesting_terms_id' in tx && tx.vesting_terms_id === terms.id,
+  ).length
+  if (users) {
+    return {
+      problem: `${users} ${users === 1 ? 'security references' : 'securities reference'} this schedule, so only its name can change. Modify a security to move it to another schedule.`,
+    }
+  }
+  const parts = scheduleParts(terms)
+  return parts
+    ? { parts }
+    : {
+        problem:
+          'The parts editor cannot reproduce this schedule. Only its name can change.',
+      }
+}
+
+/** Read as the schedule in words; written as its parts in JSON (R-VEST-10, R-VEST-11). */
+const schedule: Lens = {
+  key: 'schedule',
+  label: 'Schedule',
+  type: 'vestingSchedule',
+  optional: false,
+  supports: (object, pkg) =>
+    !!vestingScheduleEdit(pkg, object as unknown as VestingTerms).parts,
+  get: object => describeVestingTerms(object as unknown as VestingTerms),
+  set: (object, value) => {
+    const built = buildVestingSchedule(parseParts(value))
+    if ('problem' in built) throw new EngineError(built.problem)
+    Object.assign(object, built)
+  },
+}
+
+function parseParts(value: string): SchedulePart[] {
+  let parts: unknown
+  try {
+    parts = JSON.parse(value)
+  } catch {
+    throw new EngineError('Expected the schedule’s parts')
+  }
+  if (
+    !Array.isArray(parts) ||
+    !parts.every(
+      t =>
+        t &&
+        typeof t === 'object' &&
+        typeof t.portion === 'string' &&
+        typeof t.length === 'number' &&
+        typeof t.unit === 'string' &&
+        typeof t.installments === 'number' &&
+        Object.keys(t).length === 4,
+    )
+  ) {
+    throw new EngineError('Expected the schedule’s parts')
+  }
+  return parts as SchedulePart[]
+}
 
 const dates: Lens[] = [
   field('board_approval_date', 'Board approval', 'date', true),
@@ -399,13 +474,7 @@ const OBJECTS = {
   vestingTerms: {
     collection: 'vestingTerms',
     objectType: 'VESTING_TERMS',
-    defaults: { months: '48', cliff: '12' },
-    fields: [
-      field('name', 'Name', 'text'),
-      field('description', 'Description', 'text'),
-      { ...field('months', 'Months to vest in full', 'whole'), onAdd: true },
-      { ...field('cliff', 'Cliff (months)', 'whole', true), onAdd: true },
-    ],
+    fields: [field('name', 'Name', 'text'), schedule],
   },
   valuation: {
     collection: 'valuations',
@@ -451,7 +520,7 @@ export function objectName(kind: ObjectKind, object: object): string {
 
 const lensesFor = (pkg: Package, kind: ObjectKind, object?: Loose) =>
   definition(kind).fields.filter(
-    lens => !object || (!lens.onAdd && (lens.supports?.(object, pkg) ?? true)),
+    lens => !object || (lens.supports?.(object, pkg) ?? true),
   )
 
 /** An object's form fields with their current values; without an ID, a new object's. */
@@ -473,7 +542,6 @@ export function objectFields(
       type: lens.type,
       optional: lens.optional,
       ...(lens.choices && { choices: lens.choices }),
-      ...(lens.onAdd && { onAdd: true }),
       value: object
         ? lens.get(object)
         : (definition(kind).defaults?.[lens.key] ?? ''),
@@ -489,29 +557,6 @@ function check(lens: Lens, value: string, pkg: Package): void {
   }
   if (lens.type === 'stockClass' && !findObject(pkg, 'stockClass', value)) {
     throw new EngineError(`No stock class ${value}`)
-  }
-}
-
-function newVestingTerms(id: string, draft: Loose): VestingTerms {
-  const months = Number(draft['months'])
-  const cliff = Number(draft['cliff'] ?? 0)
-  if (months < 1) {
-    throw new EngineError('Months to vest in full must be at least 1')
-  }
-  if (cliff >= months) {
-    throw new EngineError('The cliff must come before the last month')
-  }
-  return {
-    ...monthlyVestingTerms(id, text(draft['name']), {
-      months: months - cliff,
-      ...(cliff && {
-        cliff: {
-          months: cliff,
-          portion: { numerator: String(cliff), denominator: String(months) },
-        },
-      }),
-    }),
-    description: text(draft['description']),
   }
 }
 
@@ -600,9 +645,13 @@ export function saveObject(
   }
   const changes = changedFields(lenses, before, draft)
   if (before && !changes.length) throw new EngineError('Nothing changed')
-  const after = (
-    !before && kind === 'vestingTerms' ? newVestingTerms(id, draft) : draft
-  ) as Loose
+  const after =
+    kind === 'vestingTerms'
+      ? {
+          ...draft,
+          description: describeVestingTerms(draft as unknown as VestingTerms),
+        }
+      : draft
   const next = replaceObject(pkg, kind, after)
   definition(kind).validateCandidate?.(next, before, after)
   return {
