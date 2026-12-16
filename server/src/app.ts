@@ -227,7 +227,7 @@ const KIND_NAMES = {
   stakeholder: 'stakeholder',
   stockClass: 'stock class',
   stockPlan: 'plan',
-  vestingTerms: 'vesting terms',
+  vestingTerms: 'vesting schedule',
   valuation: 'valuation',
 } as const
 

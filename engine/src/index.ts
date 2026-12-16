@@ -128,11 +128,17 @@ export {
   objectName,
   packageCurrency,
   saveObject,
+  vestingScheduleEdit,
   type ObjectField,
   type ObjectFieldType,
   type ObjectKind,
 } from './objects.ts'
-export { monthlyVestingTerms, type MonthlySchedule } from './terms.ts'
+export {
+  buildVestingSchedule,
+  describeVestingTerms,
+  type SchedulePart,
+  type ScheduleUnit,
+} from './terms.ts'
 export {
   CONVERTIBLE_TERM_LABELS,
   relationshipLabel,

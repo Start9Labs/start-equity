@@ -22,11 +22,13 @@ import {
   recordedOptionTerms,
 } from '@start-equity/engine/option-terms'
 import { recordedRepurchaseTerms } from '@start-equity/engine/repurchase'
+import { describeVestingTerms } from '@start-equity/engine'
 import { QuantityPipe } from '../../pipes/format'
 import { EVENT, type EventKind } from '../../components/event'
 import { OBJECT_FORM } from '../../components/object-form'
 import { OPTION_TERMS } from '../../components/option-terms'
 import { REPURCHASE_TERMS } from '../../components/repurchase-terms'
+import { VESTING_SCHEDULE } from '../../components/vesting-schedule'
 import { CapTableService, ledgerToday } from '../../services/cap-table.service'
 import { SessionService } from '../../services/session.service'
 
@@ -189,7 +191,7 @@ interface WindowsPreview {
       <div tuiCardLarge="compact" appearance="floating">
         <header tuiHeader="body-l">
           <tui-icon icon="@tui.calendar-clock" />
-          <h3 tuiTitle>Vesting terms</h3>
+          <h3 tuiTitle>Vesting schedules</h3>
           @if (admin()) {
             <aside tuiAccessories>
               <button
@@ -197,9 +199,9 @@ interface WindowsPreview {
                 appearance="secondary"
                 size="s"
                 iconStart="@tui.plus"
-                (click)="edit('vestingTerms')"
+                (click)="schedule()"
               >
-                Add terms
+                Add schedule
               </button>
             </aside>
           }
@@ -208,7 +210,7 @@ interface WindowsPreview {
           <thead>
             <tr>
               <th tuiTh>Name</th>
-              <th tuiTh>Description</th>
+              <th tuiTh>Schedule</th>
               @if (admin()) {
                 <th tuiTh></th>
               }
@@ -218,14 +220,14 @@ interface WindowsPreview {
             @for (terms of service.package()?.vestingTerms; track terms.id) {
               <tr>
                 <td tuiTd>{{ terms.name }}</td>
-                <td tuiTd data-label="Description">{{ terms.description }}</td>
+                <td tuiTd data-label="Schedule">{{ describe(terms) }}</td>
                 @if (admin()) {
                   <td tuiTd class="g-num">
                     <button
                       tuiButton
                       appearance="flat"
                       size="xs"
-                      (click)="edit('vestingTerms', terms.id)"
+                      (click)="schedule(terms.id)"
                     >
                       Edit
                     </button>
@@ -235,7 +237,7 @@ interface WindowsPreview {
             } @empty {
               <tr>
                 <td tuiTd colspan="3">
-                  <tui-block-status>No vesting terms yet.</tui-block-status>
+                  <tui-block-status>No vesting schedules yet.</tui-block-status>
                 </td>
               </tr>
             }
@@ -298,8 +300,14 @@ export default class Plans {
     )
   })
 
-  protected edit(kind: 'stockPlan' | 'vestingTerms', id?: string) {
+  protected readonly describe = describeVestingTerms
+
+  protected edit(kind: 'stockPlan', id?: string) {
     this.dialogs.open(OBJECT_FORM, { data: { kind, id } }).subscribe()
+  }
+
+  protected schedule(id?: string) {
+    this.dialogs.open(VESTING_SCHEDULE, { data: { id } }).subscribe()
   }
 
   protected terms(id: string, name: string) {

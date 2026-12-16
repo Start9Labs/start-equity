@@ -25,6 +25,11 @@ export const isBoundedPeriod = (
 ): period is number =>
   isPeriodType(type) && isWholePeriod(period) && period <= MAX_PERIOD[type]
 
+/** Whether whole days and months fit one combined 100-year budget. */
+export const isBoundedDayMonthSpan = (days: number, months: number) =>
+  days * MAX_PERIOD.MONTHS + months * MAX_PERIOD.DAYS <=
+  MAX_PERIOD.DAYS * MAX_PERIOD.MONTHS
+
 const PERIOD_LABELS: Record<PeriodType, [string, string]> = {
   DAYS: ['day', 'days'],
   MONTHS: ['month', 'months'],
@@ -80,20 +85,23 @@ export const addDays = (date: IsoDate, days: number): IsoDate => {
   )
 }
 
+export const SAME_VESTING_DAY = 'VESTING_START_DAY_OR_LAST_DAY_OF_MONTH'
+
+/** The fixed day number, absent when the day comes from the start. */
+export const fixedVestingDay = (day: VestingDayOfMonth) =>
+  day === SAME_VESTING_DAY ? undefined : Number(day.slice(0, 2))
+
 /** Day rule for the shifted month; the start's own day is the default. */
 export const addMonths = (
   date: IsoDate,
   months: number,
-  dayOfMonth: VestingDayOfMonth = 'VESTING_START_DAY_OR_LAST_DAY_OF_MONTH',
+  dayOfMonth: VestingDayOfMonth = SAME_VESTING_DAY,
 ): IsoDate => {
   const [y, m, d] = parseDate(date)
   const index = y * 12 + (m - 1) + months
   const year = Math.floor(index / 12)
   const month = (index % 12) + 1
-  const wanted =
-    dayOfMonth === 'VESTING_START_DAY_OR_LAST_DAY_OF_MONTH'
-      ? d
-      : Number(dayOfMonth.slice(0, 2))
+  const wanted = fixedVestingDay(dayOfMonth) ?? d
   return iso(year, month, Math.min(wanted, daysInMonth(year, month)))
 }
 

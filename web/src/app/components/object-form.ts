@@ -35,22 +35,24 @@ import { injectContext, PolymorpheusComponent } from '@taiga-ui/polymorpheus'
 import { CapTableService } from '../services/cap-table.service'
 import { newEntityId } from '../services/entity-id'
 
+/** Vesting schedules have their own dialog. */
+type FormKind = Exclude<ObjectKind, 'vestingTerms'>
+
 export interface ObjectFormData {
-  kind: ObjectKind
+  kind: FormKind
   /** Absent to add one. */
   id?: string
 }
 
-const NAMES: Record<ObjectKind, string> = {
+const NAMES: Record<FormKind, string> = {
   issuer: 'the company',
   stakeholder: 'a stakeholder',
   stockClass: 'a stock class',
   stockPlan: 'an equity plan',
-  vestingTerms: 'vesting terms',
   valuation: 'a valuation',
 }
 
-/** Adds or edits the company, a stakeholder, class, plan, vesting terms or valuation. */
+/** Adds or edits the company, a stakeholder, class, plan or valuation. */
 @Component({
   template: `
     <header tuiHeader>

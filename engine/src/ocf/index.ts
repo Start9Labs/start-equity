@@ -214,6 +214,10 @@ export function effectiveVestingTermsId(issuance: SecurityIssuance) {
   return 'vesting_terms_id' in issuance ? issuance.vesting_terms_id : undefined
 }
 
+/** The cliff installment, absent for a period without a cliff. */
+export const vestingCliffInstallment = (installment: number | undefined) =>
+  installment !== undefined && installment >= 2 ? installment : undefined
+
 const optionTypes = ['OPTION_ISO', 'OPTION_NSO', 'OPTION'] as const
 const options = new Set<string>(optionTypes)
 
