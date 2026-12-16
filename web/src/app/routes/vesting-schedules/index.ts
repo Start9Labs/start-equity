@@ -8,6 +8,7 @@ import {
   TuiLoader,
   TuiTitle,
 } from '@taiga-ui/core'
+import { TuiFade } from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
 import { matches, Search, searchText } from '../../components/search'
 import { SortBy } from '../../components/sort'
@@ -52,8 +53,12 @@ type Row = ReturnType<VestingSchedules['rows']>[number]
           <tbody>
             @for (row of rows() | tuiTableSort; track row.id) {
               <tr>
-                <td tuiTd>{{ row.name }}</td>
-                <td tuiTd data-label="Schedule">{{ row.description }}</td>
+                <td tuiTd>
+                  <span tuiFade>{{ row.name }}</span>
+                </td>
+                <td tuiTd data-label="Schedule">
+                  <span tuiFade>{{ row.description }}</span>
+                </td>
                 @if (admin()) {
                   <td tuiTd class="g-num">
                     <button
@@ -102,6 +107,7 @@ type Row = ReturnType<VestingSchedules['rows']>[number]
     TuiBlockStatus,
     TuiButton,
     TuiCardLarge,
+    TuiFade,
     TuiHeader,
     TuiIcon,
     TuiLoader,

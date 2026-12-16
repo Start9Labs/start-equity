@@ -11,6 +11,7 @@ import {
   TuiLoader,
   TuiTitle,
 } from '@taiga-ui/core'
+import { TuiFade } from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
 import { OBJECT_FORM } from '../../components/object-form'
 import { matches, Search, searchText } from '../../components/search'
@@ -55,15 +56,19 @@ type Row = ReturnType<Stakeholders['rows']>[number]
             @for (row of rows() | tuiTableSort; track row.id) {
               <tr>
                 <td tuiTd>
-                  <a tuiLink [routerLink]="['/stakeholders', row.id]">
+                  <a tuiFade tuiLink [routerLink]="['/stakeholders', row.id]">
                     {{ row.name }}
                   </a>
                 </td>
-                <td tuiTd data-label="Type">{{ row.type }}</td>
-                <td tuiTd data-label="Relationship">
-                  {{ row.relationship }}
+                <td tuiTd data-label="Type">
+                  <span tuiFade>{{ row.type }}</span>
                 </td>
-                <td tuiTd data-label="Email">{{ row.email }}</td>
+                <td tuiTd data-label="Relationship">
+                  <span tuiFade>{{ row.relationship }}</span>
+                </td>
+                <td tuiTd data-label="Email">
+                  <span tuiFade>{{ row.email }}</span>
+                </td>
               </tr>
             } @empty {
               <tr>
@@ -93,6 +98,7 @@ type Row = ReturnType<Stakeholders['rows']>[number]
     TuiBlockStatus,
     TuiButton,
     TuiCardLarge,
+    TuiFade,
     TuiHeader,
     TuiIcon,
     TuiLink,

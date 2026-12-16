@@ -15,6 +15,7 @@ import {
   TuiLoader,
   TuiTitle,
 } from '@taiga-ui/core'
+import { TuiFade } from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
 import { AuthorizedPipe, QuantityPipe } from '../../pipes/format'
 import { EVENT, type EventKind } from '../../components/event'
@@ -69,8 +70,12 @@ type ClassRow = ReturnType<StockClasses['classes']>[number]
             @for (cls of classes() | tuiTableSort; track cls.key) {
               @let stockClass = cls.stockClass;
               <tr>
-                <td tuiTd>{{ stockClass.name }}</td>
-                <td tuiTd data-label="Type">{{ cls.type }}</td>
+                <td tuiTd>
+                  <span tuiFade>{{ stockClass.name }}</span>
+                </td>
+                <td tuiTd data-label="Type">
+                  <span tuiFade>{{ cls.type }}</span>
+                </td>
                 <td tuiTd class="g-num" data-label="Authorized">
                   {{ cls.value.authorized | authorized }}
                 </td>
@@ -200,6 +205,7 @@ type ClassRow = ReturnType<StockClasses['classes']>[number]
     TuiCardLarge,
     TuiDataList,
     TuiDropdown,
+    TuiFade,
     TuiHeader,
     TuiIcon,
     TuiLoader,

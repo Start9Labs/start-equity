@@ -61,6 +61,20 @@ ng-component {
   tfoot td {
     font-weight: bold;
   }
+
+  [tuiFade],
+  .g-wrap {
+    display: block;
+    max-inline-size: 18rem;
+  }
+
+  [tuiFade] {
+    white-space: nowrap;
+  }
+
+  .g-wrap {
+    overflow-wrap: anywhere;
+  }
 }
 
 [tuiTheme='dark'] .g-table tr:nth-child(even) {
@@ -103,6 +117,15 @@ router-outlet + * > [tuiCardLarge] + [tuiCardLarge] {
   }
 }
 
+tui-root._mobile [tuiCardLarge] > [tuiHeader] {
+  flex-wrap: wrap;
+
+  > [tuiAccessories] {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+  }
+}
+
 tui-root._mobile .g-table {
   thead {
     display: none;
@@ -125,6 +148,13 @@ tui-root._mobile .g-table {
     block-size: auto;
     padding-block: 0.25rem;
     border: 0;
+  }
+
+  td[data-label] [tuiFade],
+  td[data-label] .g-wrap {
+    flex: 1 1 0;
+    inline-size: 0;
+    text-align: end;
   }
 
   td[data-label]::before {

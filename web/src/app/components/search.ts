@@ -38,6 +38,11 @@ export function matches(
       display: block;
       inline-size: min(16rem, 40vw);
     }
+
+    :host-context(tui-root._mobile) {
+      flex: 1 1 10rem;
+      inline-size: auto;
+    }
   `,
   imports: [FormsModule, TuiInput, TuiTextfield],
 })
