@@ -1,4 +1,4 @@
-import { Component, computed, inject, resource } from '@angular/core'
+import { Component, computed, inject, input, resource } from '@angular/core'
 import { RouterLink } from '@angular/router'
 import { MODIFICATION_REASONS } from '@start-equity/engine'
 import { TuiTable } from '@taiga-ui/addon-table'
@@ -6,8 +6,12 @@ import { TuiIcon, TuiLink, TuiTitle } from '@taiga-ui/core'
 import { TuiSkeleton } from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
 import { actionLabel, changeLines } from '../../components/changes'
+import { matches, Search, searchText } from '../../components/search'
+import { SortBy } from '../../components/sort'
 import { ApiService } from '../../services/api.service'
 import { CapTableService } from '../../services/cap-table.service'
+
+type Row = ReturnType<Activity['rows']>[number]
 
 @Component({
   template: `
@@ -15,18 +19,19 @@ import { CapTableService } from '../../services/cap-table.service'
       <header tuiHeader="body-l">
         <tui-icon icon="@tui.history" />
         <h3 tuiTitle>Activity</h3>
+        <aside tuiAccessories><app-search [q]="q()" /></aside>
       </header>
       <table tuiTable class="g-table" [tuiSkeleton]="log.isLoading()">
         <thead>
           <tr>
-            <th tuiTh>When</th>
-            <th tuiTh>Who</th>
-            <th tuiTh>What</th>
-            <th tuiTh>Details</th>
+            <th tuiTh [sorter]="byWhen | sortBy">When</th>
+            <th tuiTh [sorter]="byWho | sortBy">Who</th>
+            <th tuiTh [sorter]="byWhat | sortBy">What</th>
+            <th tuiTh [sorter]="byDetails | sortBy">Details</th>
           </tr>
         </thead>
         <tbody>
-          @for (row of rows(); track row.id) {
+          @for (row of rows() | tuiTableSort; track row.id) {
             <tr>
               <td tuiTd>{{ row.at }}</td>
               <td tuiTd data-label="Who">{{ row.username ?? '–' }}</td>
@@ -53,7 +58,9 @@ import { CapTableService } from '../../services/cap-table.service'
                   {{
                     log.error()
                       ? 'The activity couldn’t be loaded.'
-                      : 'No activity yet.'
+                      : q().trim()
+                        ? 'No matches.'
+                        : 'No activity yet.'
                   }}
                 </tui-block-status>
               </td>
@@ -65,6 +72,8 @@ import { CapTableService } from '../../services/cap-table.service'
   `,
   imports: [
     RouterLink,
+    Search,
+    SortBy,
     TuiBlockStatus,
     TuiCardLarge,
     TuiHeader,
@@ -87,7 +96,7 @@ export default class Activity {
     if (!this.log.hasValue()) return []
     const { lineage, entries } = this.log.value()
     const seq = this.capTable.packageSeq() ?? 0
-    return entries.map(entry => {
+    const rows = entries.map(entry => {
       const current =
         seq >= lineage &&
         entry.packageSeq !== null &&
@@ -109,5 +118,22 @@ export default class Activity {
         ],
       }
     })
+    return rows.filter(row =>
+      matches(
+        this.q(),
+        row.at,
+        row.username,
+        row.action,
+        row.label,
+        ...row.details,
+      ),
+    )
   })
+
+  protected readonly byWhen = (r: Row) => r.at
+  protected readonly byWho = (r: Row) => r.username
+  protected readonly byWhat = (r: Row) => `${r.action} ${r.label}`
+  protected readonly byDetails = (r: Row) => r.details.join(' ')
+
+  public readonly q = input('', { transform: searchText })
 }

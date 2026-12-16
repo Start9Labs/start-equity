@@ -1,8 +1,10 @@
-import { Component, computed, inject, signal } from '@angular/core'
+import { Component, computed, inject, input, signal } from '@angular/core'
+import { FormsModule } from '@angular/forms'
 import { RouterLink } from '@angular/router'
 import {
   documentName,
   isIssuance,
+  MAX_DOCUMENT_BYTES,
   objectsByReference,
   referenceKey,
   type DocumentTarget,
@@ -16,9 +18,11 @@ import {
   TuiNotification,
   TuiTitle,
 } from '@taiga-ui/core'
-import { TuiButtonLoading } from '@taiga-ui/kit'
+import { TuiButtonLoading, TuiFiles } from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
-import { Documents } from '../../components/documents'
+import { DocumentActions } from '../../components/documents'
+import { matches, Search, searchText } from '../../components/search'
+import { SortBy } from '../../components/sort'
 import { ApiService } from '../../services/api.service'
 import { CapTableService } from '../../services/cap-table.service'
 import { SessionService } from '../../services/session.service'
@@ -45,13 +49,16 @@ function attachment(
   }
 }
 
+type Row = ReturnType<AllDocuments['rows']>[number]
+
 @Component({
   template: `
     <div tuiCardLarge="compact" appearance="floating">
       <header tuiHeader="body-l">
         <tui-icon icon="@tui.files" />
-        <h3 tuiTitle>All documents</h3>
+        <h3 tuiTitle>Documents</h3>
         <aside tuiAccessories>
+          <app-search [q]="q()" />
           @if (hasArchive()) {
             <button
               tuiButton
@@ -77,18 +84,18 @@ function attachment(
           }
         </aside>
       </header>
-      @if (error(); as error) {
-        <div tuiNotification appearance="negative">{{ error }}</div>
-      }
       <table tuiTable class="g-table">
         <thead>
           <tr>
-            <th tuiTh>Document</th>
-            <th tuiTh>Attached to</th>
+            <th tuiTh [sorter]="byName | sortBy">Document</th>
+            <th tuiTh [sorter]="byAttachment | sortBy">Attached to</th>
+            @if (admin()) {
+              <th tuiTh></th>
+            }
           </tr>
         </thead>
         <tbody>
-          @for (row of rows(); track row.id) {
+          @for (row of rows() | tuiTableSort; track row.id) {
             <tr>
               <td tuiTd>
                 <a tuiLink [href]="api.documentUrl(row.id)">{{ row.name }}</a>
@@ -105,22 +112,69 @@ function attachment(
                   }
                 }
               </td>
+              @if (admin()) {
+                <td tuiTd class="g-num">
+                  <button
+                    tuiIconButton
+                    appearance="flat-grayscale"
+                    size="xs"
+                    iconStart="@tui.trash"
+                    type="button"
+                    (click)="actions.remove(row.id)"
+                  >
+                    Remove
+                  </button>
+                </td>
+              }
             </tr>
           } @empty {
             <tr>
-              <td tuiTd colspan="2">
-                <tui-block-status>No documents yet.</tui-block-status>
+              <td tuiTd colspan="3">
+                <tui-block-status>
+                  {{ q().trim() ? 'No matches.' : 'No documents yet.' }}
+                </tui-block-status>
               </td>
             </tr>
           }
         </tbody>
       </table>
+      @if (admin()) {
+        <label tuiInputFiles>
+          <input
+            #picker="ngModel"
+            tuiInputFiles
+            multiple
+            [disabled]="actions.busy()"
+            [maxFileSize]="maxDocumentBytes"
+            [ngModel]="null"
+            (ngModelChange)="
+              actions.attach(company, $event);
+              picker.control.setValue(null, { emitViewToModelChange: false })
+            "
+          />
+          <ng-template>
+            {{
+              actions.busy()
+                ? 'Attaching…'
+                : 'Drop company documents here, or choose them'
+            }}
+          </ng-template>
+        </label>
+      }
+      @if (actions.error(); as error) {
+        <div tuiNotification appearance="negative">{{ error }}</div>
+      }
+      @if (error(); as error) {
+        <div tuiNotification appearance="negative">{{ error }}</div>
+      }
     </div>
-    <app-documents title="Company documents" [target]="company" />
   `,
+  providers: [DocumentActions],
   imports: [
-    Documents,
+    FormsModule,
     RouterLink,
+    Search,
+    SortBy,
     TuiButton,
     TuiButtonLoading,
     TuiNotification,
@@ -129,6 +183,7 @@ function attachment(
     TuiHeader,
     TuiIcon,
     TuiLink,
+    TuiFiles,
     TuiTable,
     TuiTitle,
   ],
@@ -144,6 +199,8 @@ export default class AllDocuments {
   protected readonly error = signal('')
 
   protected readonly api = inject(ApiService)
+  protected readonly actions = inject(DocumentActions)
+  protected readonly maxDocumentBytes = MAX_DOCUMENT_BYTES
   protected readonly company: DocumentTarget = { kind: 'issuer' }
   protected readonly hasArchive = computed(() =>
     this.capTable.package()?.documents.some(doc => doc.path !== undefined),
@@ -165,8 +222,17 @@ export default class AllDocuments {
           ).values(),
         ],
       }))
+      .filter(row =>
+        matches(this.q(), row.name, ...row.attachedTo.map(to => to.label)),
+      )
       .sort((a, b) => a.name.localeCompare(b.name))
   })
+
+  protected readonly byName = (r: Row) => r.name
+  protected readonly byAttachment = (r: Row) =>
+    r.attachedTo.map(to => to.label).join(', ')
+
+  public readonly q = input('', { transform: searchText })
 
   protected async exportAll() {
     this.exporting.set(true)

@@ -13,11 +13,11 @@ const KINDS: Record<SecurityKind, string> = {
   warrant: 'Warrant',
 }
 
+export const kindLabel = (kind: SecurityKind): string => KINDS[kind]
+
 @Pipe({ name: 'kind' })
 export class KindPipe implements PipeTransform {
-  transform(kind: SecurityKind): string {
-    return KINDS[kind]
-  }
+  transform = kindLabel
 }
 
 const STATUS_APPEARANCE: Record<SecurityStatus, string> = {

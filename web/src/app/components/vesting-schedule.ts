@@ -1,15 +1,28 @@
 import { Component, computed, inject, signal } from '@angular/core'
 import { toSignal } from '@angular/core/rxjs-interop'
-import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
+import {
+  NonNullableFormBuilder,
+  ReactiveFormsModule,
+  type ValidatorFn,
+} from '@angular/forms'
 import {
   buildVestingSchedule,
   describeVestingTerms,
   vestingScheduleEdit,
   type SchedulePart,
+  type SchedulePartField,
+  type ScheduleProblem,
 } from '@start-equity/engine'
+import {
+  tuiMarkControlAsTouchedAndValidate,
+  TuiMapperPipe,
+  TuiValidationError,
+  TuiValidator,
+} from '@taiga-ui/cdk'
 import {
   TuiButton,
   type TuiDialogContext,
+  TuiError,
   TuiInput,
   TuiLabel,
   TuiNotification,
@@ -27,6 +40,7 @@ import { injectContext, PolymorpheusComponent } from '@taiga-ui/polymorpheus'
 import { map } from 'rxjs'
 import { CapTableService } from '../services/cap-table.service'
 import { newEntityId } from '../services/entity-id'
+import { ScheduleSecurities } from './schedule-securities'
 
 type Unit = 'DAYS' | 'MONTHS' | 'YEARS'
 
@@ -80,14 +94,33 @@ const STANDARD: SchedulePart[] = [
                   </button>
                 }
               </legend>
-              <tui-textfield>
-                <label tuiLabel>Portion: 1/4, 25% or rest</label>
-                <input tuiInput formControlName="portion" />
-              </tui-textfield>
-              <tui-textfield>
-                <label tuiLabel>Over</label>
-                <input tuiInput inputmode="numeric" formControlName="length" />
-              </tui-textfield>
+              <div tuiForm="m">
+                <tui-textfield>
+                  <label tuiLabel>Portion: 1/4, 25% or rest</label>
+                  <input
+                    tuiInput
+                    formControlName="portion"
+                    [tuiValidator]="
+                      problems() | tuiMapper: validator : i : 'portion'
+                    "
+                  />
+                </tui-textfield>
+                <tui-error formControlName="portion" />
+              </div>
+              <div tuiForm="m">
+                <tui-textfield>
+                  <label tuiLabel>Over</label>
+                  <input
+                    tuiInput
+                    inputmode="numeric"
+                    formControlName="length"
+                    [tuiValidator]="
+                      problems() | tuiMapper: validator : i : 'length'
+                    "
+                  />
+                </tui-textfield>
+                <tui-error formControlName="length" />
+              </div>
               <tui-textfield
                 tuiChevron
                 [stringify]="unitName"
@@ -97,14 +130,20 @@ const STANDARD: SchedulePart[] = [
                 <input tuiSelect formControlName="unit" />
                 <tui-data-list-wrapper *tuiDropdown [items]="units" />
               </tui-textfield>
-              <tui-textfield>
-                <label tuiLabel>Installments</label>
-                <input
-                  tuiInput
-                  inputmode="numeric"
-                  formControlName="installments"
-                />
-              </tui-textfield>
+              <div tuiForm="m">
+                <tui-textfield>
+                  <label tuiLabel>Installments</label>
+                  <input
+                    tuiInput
+                    inputmode="numeric"
+                    formControlName="installments"
+                    [tuiValidator]="
+                      problems() | tuiMapper: validator : i : 'installments'
+                    "
+                  />
+                </tui-textfield>
+                <tui-error formControlName="installments" />
+              </div>
             </fieldset>
           }
         </ng-container>
@@ -118,16 +157,29 @@ const STANDARD: SchedulePart[] = [
         >
           Add a part
         </button>
-        @let summary = preview();
-        <div
-          tuiNotification
-          [appearance]="summary.problem ? 'warning' : 'info'"
-        >
-          {{ summary.text }}
-        </div>
+        @if (summary(); as summary) {
+          <div tuiHeader="body-l">
+            <h3 tuiTitle>
+              Summary
+              <span tuiSubtitle>{{ summary }}</span>
+            </h3>
+          </div>
+        } @else if (form.touched && scheduleProblems().length) {
+          <div tuiNotification appearance="warning">
+            @for (problem of scheduleProblems(); track problem.message) {
+              <div>{{ problem.message }}</div>
+            }
+          </div>
+        }
       } @else if (terms) {
         <p>{{ describe(terms) }}</p>
         <p>{{ editProblem }}</p>
+        @if (edit?.references; as references) {
+          <p>
+            Used by&ngsp;
+            <app-schedule-securities [securities]="references" />
+          </p>
+        }
       }
       @if (error(); as error) {
         <div tuiNotification appearance="negative">{{ error }}</div>
@@ -147,15 +199,19 @@ const STANDARD: SchedulePart[] = [
   `,
   imports: [
     ReactiveFormsModule,
+    ScheduleSecurities,
     TuiButton,
     TuiButtonLoading,
     TuiChevron,
     TuiDataListWrapper,
+    TuiError,
     TuiForm,
     TuiHeader,
     TuiInput,
     TuiLabel,
+    TuiMapperPipe,
     TuiNotification,
+    TuiValidator,
     TuiSelect,
     TuiTextfield,
     TuiTitle,
@@ -172,7 +228,7 @@ class VestingScheduleDialog {
   protected readonly terms = this.pkg?.vestingTerms.find(
     t => t.id === this.context.data.id,
   )
-  private readonly edit =
+  protected readonly edit =
     this.pkg && this.terms
       ? vestingScheduleEdit(this.pkg, this.terms)
       : undefined
@@ -218,12 +274,33 @@ class VestingScheduleDialog {
     }))
   })
 
-  protected readonly preview = computed(() => {
-    const built = buildVestingSchedule(this.parts())
-    return 'problem' in built
-      ? { problem: true, text: built.problem }
-      : { problem: false, text: describeVestingTerms(built) }
+  private readonly built = computed(() => buildVestingSchedule(this.parts()))
+  protected readonly problems = computed(
+    () => {
+      const built = this.built()
+      return 'problems' in built ? built.problems : []
+    },
+    { equal: (a, b) => JSON.stringify(a) === JSON.stringify(b) },
+  )
+  protected readonly scheduleProblems = computed(() =>
+    this.problems().filter(problem => problem.part === undefined),
+  )
+  protected readonly summary = computed(() => {
+    const built = this.built()
+    return 'problems' in built ? '' : describeVestingTerms(built)
   })
+  protected readonly validator =
+    (
+      problems: readonly ScheduleProblem[],
+      part: number,
+      field: SchedulePartField,
+    ): ValidatorFn =>
+    () => {
+      const problem = problems.find(p => p.part === part && p.field === field)
+      return problem
+        ? { schedule: new TuiValidationError(problem.message) }
+        : null
+    }
 
   protected addPart() {
     this.form.controls.parts.push(
@@ -244,7 +321,8 @@ class VestingScheduleDialog {
       ...(schedule !== undefined &&
         schedule !== JSON.stringify(this.edit?.parts) && { schedule }),
     }
-    if (values.schedule && this.preview().problem) return
+    tuiMarkControlAsTouchedAndValidate(this.form)
+    if (values.schedule && this.problems().length) return
     if (this.terms && !Object.keys(values).length) {
       this.context.$implicit.complete()
       return

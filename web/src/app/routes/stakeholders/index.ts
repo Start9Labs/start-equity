@@ -1,8 +1,8 @@
 import { TitleCasePipe } from '@angular/common'
-import { Component, computed, inject } from '@angular/core'
+import { Component, computed, inject, input } from '@angular/core'
 import { RouterLink } from '@angular/router'
-import type { Stakeholder } from '@start-equity/engine'
-import { TuiComparator, TuiTable } from '@taiga-ui/addon-table'
+import { relationshipLabel } from '@start-equity/engine'
+import { TuiTable } from '@taiga-ui/addon-table'
 import {
   TuiButton,
   TuiDialogService,
@@ -13,19 +13,23 @@ import {
 } from '@taiga-ui/core'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
 import { OBJECT_FORM } from '../../components/object-form'
-import { RelationshipPipe } from '../../pipes/labels'
+import { matches, Search, searchText } from '../../components/search'
+import { SortBy } from '../../components/sort'
 import { CapTableService } from '../../services/cap-table.service'
 import { SessionService } from '../../services/session.service'
 
+type Row = ReturnType<Stakeholders['rows']>[number]
+
 @Component({
   template: `
-    @if (service.package(); as pkg) {
+    @if (service.package()) {
       <div tuiCardLarge="compact" appearance="floating">
         <header tuiHeader="body-l">
           <tui-icon icon="@tui.users" />
           <h3 tuiTitle>Stakeholders</h3>
-          @if (admin()) {
-            <aside tuiAccessories>
+          <aside tuiAccessories>
+            <app-search [q]="q()" />
+            @if (admin()) {
               <button
                 tuiButton
                 appearance="secondary"
@@ -35,43 +39,36 @@ import { SessionService } from '../../services/session.service'
               >
                 Add stakeholder
               </button>
-            </aside>
-          }
+            }
+          </aside>
         </header>
         <table tuiTable class="g-table">
           <thead>
             <tr>
-              <th tuiTh [sorter]="byName">Name</th>
-              <th tuiTh>Type</th>
-              <th tuiTh>Relationship</th>
-              <th tuiTh>Email</th>
+              <th tuiTh [sorter]="byName | sortBy">Name</th>
+              <th tuiTh [sorter]="byType | sortBy">Type</th>
+              <th tuiTh [sorter]="byRelationship | sortBy">Relationship</th>
+              <th tuiTh [sorter]="byEmail | sortBy">Email</th>
             </tr>
           </thead>
           <tbody>
-            @for (
-              stakeholder of pkg.stakeholders | tuiTableSort;
-              track stakeholder.id
-            ) {
+            @for (row of rows() | tuiTableSort; track row.id) {
               <tr>
                 <td tuiTd>
-                  <a tuiLink [routerLink]="stakeholder.id">
-                    {{ stakeholder.name.legal_name }}
-                  </a>
+                  <a tuiLink [routerLink]="row.id">{{ row.name }}</a>
                 </td>
-                <td tuiTd data-label="Type">
-                  {{ stakeholder.stakeholder_type | titlecase }}
-                </td>
+                <td tuiTd data-label="Type">{{ row.type }}</td>
                 <td tuiTd data-label="Relationship">
-                  {{ stakeholder.current_relationship | relationship }}
+                  {{ row.relationship }}
                 </td>
-                <td tuiTd data-label="Email">
-                  {{ stakeholder.contact_info?.emails?.[0]?.email_address }}
-                </td>
+                <td tuiTd data-label="Email">{{ row.email }}</td>
               </tr>
             } @empty {
               <tr>
                 <td tuiTd colspan="4">
-                  <tui-block-status>No stakeholders yet.</tui-block-status>
+                  <tui-block-status>
+                    {{ q().trim() ? 'No matches.' : 'No stakeholders yet.' }}
+                  </tui-block-status>
                 </td>
               </tr>
             }
@@ -88,9 +85,9 @@ import { SessionService } from '../../services/session.service'
     }
   `,
   imports: [
-    RelationshipPipe,
     RouterLink,
-    TitleCasePipe,
+    Search,
+    SortBy,
     TuiBlockStatus,
     TuiButton,
     TuiCardLarge,
@@ -114,6 +111,24 @@ export default class Stakeholders {
     this.dialogs.open(OBJECT_FORM, { data: { kind } }).subscribe()
   }
 
-  protected readonly byName: TuiComparator<Stakeholder> = (a, b) =>
-    a.name.legal_name.localeCompare(b.name.legal_name)
+  protected readonly rows = computed(() =>
+    (this.service.package()?.stakeholders ?? [])
+      .map(stakeholder => ({
+        id: stakeholder.id,
+        name: stakeholder.name.legal_name,
+        type: new TitleCasePipe().transform(stakeholder.stakeholder_type),
+        relationship: relationshipLabel(stakeholder.current_relationship),
+        email: stakeholder.contact_info?.emails?.[0]?.email_address ?? '',
+      }))
+      .filter(row =>
+        matches(this.q(), row.name, row.type, row.relationship, row.email),
+      ),
+  )
+
+  protected readonly byName = (r: Row) => r.name
+  protected readonly byType = (r: Row) => r.type
+  protected readonly byRelationship = (r: Row) => r.relationship
+  protected readonly byEmail = (r: Row) => r.email
+
+  public readonly q = input('', { transform: searchText })
 }

@@ -2,40 +2,47 @@ import { TitleCasePipe } from '@angular/common'
 import { Component, computed, inject, input } from '@angular/core'
 import { RouterLink } from '@angular/router'
 import { dec, type SecurityView } from '@start-equity/engine'
-import {
-  TuiComparator,
-  TuiTable,
-  TuiTableDirective,
-} from '@taiga-ui/addon-table'
+import { TuiTable, TuiTableDirective } from '@taiga-ui/addon-table'
 import { TuiLink } from '@taiga-ui/core'
 import { TuiBadge } from '@taiga-ui/kit'
 import { TuiBlockStatus } from '@taiga-ui/layout'
-import { QuantityPipe } from '../pipes/format'
-import { KindPipe, StatusAppearancePipe } from '../pipes/labels'
+import { formatQuantity } from '../pipes/format'
+import { kindLabel, StatusAppearancePipe } from '../pipes/labels'
 import { CapTableService } from '../services/cap-table.service'
+import { matches } from './search'
+import { SortBy } from './sort'
 
 interface Row {
   security: SecurityView
   holder: string
   instrument: string
+  kind: string
+  status: string
+  quantity: string
+  outstanding: string
+  vested: string
 }
+
+const titleCase = new TitleCasePipe()
 
 @Component({
   selector: 'table[appSecurities]',
   template: `
     <thead>
       <tr>
-        <th tuiTh [sorter]="byId">ID</th>
-        <th tuiTh>Kind</th>
+        <th tuiTh [sorter]="byId | sortBy">ID</th>
+        <th tuiTh [sorter]="byKind | sortBy">Kind</th>
         @if (holder()) {
-          <th tuiTh [sorter]="byHolder">Holder</th>
+          <th tuiTh [sorter]="byHolder | sortBy">Holder</th>
         }
-        <th tuiTh>Instrument</th>
-        <th tuiTh [sorter]="byDate">Issued</th>
-        <th tuiTh class="g-num" [sorter]="byQuantity">Quantity</th>
-        <th tuiTh class="g-num" [sorter]="byOutstanding">Outstanding</th>
-        <th tuiTh class="g-num">Vested</th>
-        <th tuiTh>Status</th>
+        <th tuiTh [sorter]="byInstrument | sortBy">Instrument</th>
+        <th tuiTh [sorter]="byDate | sortBy">Issued</th>
+        <th tuiTh class="g-num" [sorter]="byQuantity | sortBy">Quantity</th>
+        <th tuiTh class="g-num" [sorter]="byOutstanding | sortBy">
+          Outstanding
+        </th>
+        <th tuiTh class="g-num" [sorter]="byVested | sortBy">Vested</th>
+        <th tuiTh [sorter]="byStatus | sortBy">Status</th>
       </tr>
     </thead>
     <tbody>
@@ -46,7 +53,7 @@ interface Row {
               {{ row.security.customId }}
             </a>
           </td>
-          <td tuiTd data-label="Kind">{{ row.security.kind | kind }}</td>
+          <td tuiTd data-label="Kind">{{ row.kind }}</td>
           @if (holder()) {
             <td tuiTd data-label="Holder">
               <a
@@ -59,31 +66,26 @@ interface Row {
           }
           <td tuiTd data-label="Instrument">{{ row.instrument }}</td>
           <td tuiTd data-label="Issued">{{ row.security.date }}</td>
-          <td tuiTd class="g-num" data-label="Quantity">
-            {{ row.security.quantity | quantity }} {{ row.security.currency }}
-          </td>
+          <td tuiTd class="g-num" data-label="Quantity">{{ row.quantity }}</td>
           <td tuiTd class="g-num" data-label="Outstanding">
-            {{ row.security.outstanding | quantity }}
-            {{ row.security.currency }}
+            {{ row.outstanding }}
           </td>
-          <td tuiTd class="g-num" data-label="Vested">
-            @if (row.security.kind !== 'convertible') {
-              {{ row.security.vested | quantity }}
-            }
-          </td>
+          <td tuiTd class="g-num" data-label="Vested">{{ row.vested }}</td>
           <td tuiTd data-label="Status">
             <span
               tuiBadge
               [appearance]="row.security.status | statusAppearance"
             >
-              {{ row.security.status | titlecase }}
+              {{ row.status }}
             </span>
           </td>
         </tr>
       } @empty {
         <tr>
           <td tuiTd [attr.colspan]="holder() ? 9 : 8">
-            <tui-block-status>No securities.</tui-block-status>
+            <tui-block-status>
+              {{ search().trim() ? 'No matches.' : 'No securities.' }}
+            </tui-block-status>
           </td>
         </tr>
       }
@@ -92,11 +94,9 @@ interface Row {
   host: { class: 'g-table', tuiTable: '' },
   hostDirectives: [TuiTableDirective],
   imports: [
-    KindPipe,
-    QuantityPipe,
     RouterLink,
+    SortBy,
     StatusAppearancePipe,
-    TitleCasePipe,
     TuiBadge,
     TuiBlockStatus,
     TuiLink,
@@ -109,28 +109,62 @@ export class SecuritiesTable {
   public readonly securities = input.required<SecurityView[]>({
     alias: 'appSecurities',
   })
-  readonly holder = input(true)
+  public readonly holder = input(true)
+  public readonly search = input('')
 
-  protected readonly rows = computed((): Row[] =>
-    this.securities().map(security => ({
-      security,
-      holder:
-        this.service.stakeholders().get(security.stakeholderId)?.name
-          .legal_name ?? security.stakeholderId,
-      instrument: this.instrument(security),
-    })),
+  private readonly displayed = computed((): Row[] =>
+    this.securities().map(security => {
+      const amount = (value: string) =>
+        [formatQuantity(value), security.currency].filter(Boolean).join(' ')
+      return {
+        security,
+        holder:
+          this.service.stakeholders().get(security.stakeholderId)?.name
+            .legal_name ?? security.stakeholderId,
+        instrument: this.instrument(security),
+        kind: kindLabel(security.kind),
+        status: titleCase.transform(security.status),
+        quantity: amount(security.quantity),
+        outstanding: amount(security.outstanding),
+        vested:
+          security.kind === 'convertible'
+            ? ''
+            : formatQuantity(security.vested),
+      }
+    }),
   )
 
-  protected readonly byId: TuiComparator<Row> = (a, b) =>
-    a.security.customId.localeCompare(b.security.customId)
-  protected readonly byHolder: TuiComparator<Row> = (a, b) =>
-    a.holder.localeCompare(b.holder)
-  protected readonly byDate: TuiComparator<Row> = (a, b) =>
-    a.security.date.localeCompare(b.security.date)
-  protected readonly byQuantity: TuiComparator<Row> = (a, b) =>
-    dec(a.security.quantity).comparedTo(b.security.quantity)
-  protected readonly byOutstanding: TuiComparator<Row> = (a, b) =>
-    dec(a.security.outstanding).comparedTo(b.security.outstanding)
+  protected readonly rows = computed(() => {
+    const search = this.search()
+    const displayed = this.displayed()
+    return search.trim()
+      ? displayed.filter(row =>
+          matches(
+            search,
+            row.security.customId,
+            row.kind,
+            this.holder() ? row.holder : '',
+            row.instrument,
+            row.security.date,
+            row.quantity,
+            row.outstanding,
+            row.vested,
+            row.status,
+          ),
+        )
+      : displayed
+  })
+
+  protected readonly byId = (r: Row) => r.security.customId
+  protected readonly byKind = (r: Row) => r.kind
+  protected readonly byHolder = (r: Row) => r.holder
+  protected readonly byInstrument = (r: Row) => r.instrument
+  protected readonly byDate = (r: Row) => r.security.date
+  protected readonly byQuantity = (r: Row) => dec(r.security.quantity)
+  protected readonly byOutstanding = (r: Row) => dec(r.security.outstanding)
+  protected readonly byVested = (r: Row) =>
+    r.vested ? dec(r.security.vested) : null
+  protected readonly byStatus = (r: Row) => r.status
 
   private instrument({
     instrumentType,

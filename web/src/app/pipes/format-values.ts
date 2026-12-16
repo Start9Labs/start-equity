@@ -1,5 +1,6 @@
 import {
   dec,
+  exerciseCost,
   NUMERIC_DECIMAL_PLACES,
   type Decimal,
   type Monetary,
@@ -52,7 +53,7 @@ export const formatExerciseCost = (
 ): string =>
   formatMoney(
     {
-      amount: dec(quantity).mul(price.amount).toFixed(),
+      amount: exerciseCost(quantity, price).toFixed(),
       currency: price.currency,
     },
     NUMERIC_DECIMAL_PLACES * 2,

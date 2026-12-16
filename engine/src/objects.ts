@@ -14,17 +14,20 @@ import {
   ratioConversionRight,
   validateNewPlanSplits,
 } from './ledger.ts'
-import type {
-  OcfObject,
-  StockClass,
-  StockPlan,
-  Transaction,
-  VestingTerms,
+import {
+  isIssuance,
+  type OcfObject,
+  type SecurityIssuance,
+  type StockClass,
+  type StockPlan,
+  type Transaction,
+  type VestingTerms,
 } from './ocf/index.ts'
 import { EngineError, type Package } from './package.ts'
 import {
   buildVestingSchedule,
   describeVestingTerms,
+  scheduleProblemText,
   scheduleParts,
   type SchedulePart,
 } from './terms.ts'
@@ -112,19 +115,39 @@ const money = (key: string, label: string, optional = false): Lens => ({
     setMonetaryAmount(object, key, value, () => packageCurrency(pkg)),
 })
 
+/** Issuances naming each schedule, even when explicit vestings override it (R-VEST-12). */
+export function vestingScheduleReferences(
+  pkg: Package,
+): ReadonlyMap<string, readonly SecurityIssuance[]> {
+  const references = new Map<string, SecurityIssuance[]>()
+  for (const tx of pkg.transactions) {
+    if (!isIssuance(tx) || !('vesting_terms_id' in tx)) continue
+    const id = tx.vesting_terms_id
+    if (id === undefined) continue
+    const issuances = references.get(id)
+    if (issuances) issuances.push(tx)
+    else references.set(id, [tx])
+  }
+  return references
+}
+
 /** The editable parts of an existing schedule, or why only its name can change (R-VEST-12). */
 export function vestingScheduleEdit(
   pkg: Package,
   terms: VestingTerms,
 ):
-  | { parts: SchedulePart[]; problem?: never }
-  | { problem: string; parts?: never } {
-  const users = pkg.transactions.filter(
-    tx => 'vesting_terms_id' in tx && tx.vesting_terms_id === terms.id,
-  ).length
-  if (users) {
+  | { parts: SchedulePart[]; problem?: never; references?: never }
+  | {
+      problem: string
+      parts?: never
+      references?: readonly SecurityIssuance[]
+    } {
+  const references = vestingScheduleReferences(pkg).get(terms.id)
+  if (references) {
+    const count = references.length
     return {
-      problem: `${users} ${users === 1 ? 'security references' : 'securities reference'} this schedule, so only its name can change. Modify a security to move it to another schedule.`,
+      references,
+      problem: `${count} ${count === 1 ? 'security references' : 'securities reference'} this schedule, so only its name can change. Modify a security to move it to another schedule.`,
     }
   }
   const parts = scheduleParts(terms)
@@ -147,7 +170,9 @@ const schedule: Lens = {
   get: object => describeVestingTerms(object as unknown as VestingTerms),
   set: (object, value) => {
     const built = buildVestingSchedule(parseParts(value))
-    if ('problem' in built) throw new EngineError(built.problem)
+    if ('problems' in built) {
+      throw new EngineError(scheduleProblemText(built.problems[0]!))
+    }
     Object.assign(object, built)
   },
 }

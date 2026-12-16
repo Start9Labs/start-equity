@@ -1,6 +1,11 @@
-import { KeyValuePipe, TitleCasePipe } from '@angular/common'
+import { TitleCasePipe } from '@angular/common'
 import { Component, computed, inject } from '@angular/core'
-import { ratioConversionRight, type ClassState } from '@start-equity/engine'
+import {
+  dec,
+  ratioConversionRight,
+  type ClassState,
+  type Valuation,
+} from '@start-equity/engine'
 import { TuiTable } from '@taiga-ui/addon-table'
 import {
   TuiButton,
@@ -15,8 +20,11 @@ import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
 import { AuthorizedPipe, MoneyPipe, QuantityPipe } from '../../pipes/format'
 import { EVENT, type EventKind } from '../../components/event'
 import { OBJECT_FORM } from '../../components/object-form'
+import { SortBy } from '../../components/sort'
 import { CapTableService } from '../../services/cap-table.service'
 import { SessionService } from '../../services/session.service'
+
+type ClassRow = ReturnType<StockClasses['classes']>[number]
 
 @Component({
   template: `
@@ -42,24 +50,28 @@ import { SessionService } from '../../services/session.service'
         <table tuiTable class="g-table">
           <thead>
             <tr>
-              <th tuiTh>Class</th>
-              <th tuiTh>Type</th>
-              <th tuiTh class="g-num">Authorized</th>
-              <th tuiTh class="g-num">Outstanding</th>
-              <th tuiTh class="g-num">As converted</th>
+              <th tuiTh [sorter]="byClass | sortBy">Class</th>
+              <th tuiTh [sorter]="byType | sortBy">Type</th>
+              <th tuiTh class="g-num" [sorter]="byAuthorized | sortBy">
+                Authorized
+              </th>
+              <th tuiTh class="g-num" [sorter]="byOutstanding | sortBy">
+                Outstanding
+              </th>
+              <th tuiTh class="g-num" [sorter]="byAsConverted | sortBy">
+                As converted
+              </th>
               @if (admin()) {
                 <th tuiTh></th>
               }
             </tr>
           </thead>
           <tbody>
-            @for (cls of s.stockClasses | keyvalue: asIs; track cls.key) {
-              @let stockClass = service.stockClasses().get(cls.key)!;
+            @for (cls of classes() | tuiTableSort; track cls.key) {
+              @let stockClass = cls.stockClass;
               <tr>
                 <td tuiTd>{{ stockClass.name }}</td>
-                <td tuiTd data-label="Type">
-                  {{ stockClass.class_type | titlecase }}
-                </td>
+                <td tuiTd data-label="Type">{{ cls.type }}</td>
                 <td tuiTd class="g-num" data-label="Authorized">
                   {{ cls.value.authorized | authorized }}
                 </td>
@@ -192,18 +204,23 @@ import { SessionService } from '../../services/session.service'
         <table tuiTable class="g-table">
           <thead>
             <tr>
-              <th tuiTh>Effective</th>
-              <th tuiTh>Class</th>
-              <th tuiTh class="g-num">Price per share</th>
-              <th tuiTh>Type</th>
-              <th tuiTh>Provider</th>
+              <th tuiTh [sorter]="byEffective | sortBy">Effective</th>
+              <th tuiTh [sorter]="byValuationClass | sortBy">Class</th>
+              <th tuiTh class="g-num" [sorter]="byPrice | sortBy">
+                Price per share
+              </th>
+              <th tuiTh [sorter]="byValuationType | sortBy">Type</th>
+              <th tuiTh [sorter]="byProvider | sortBy">Provider</th>
               @if (admin()) {
                 <th tuiTh></th>
               }
             </tr>
           </thead>
           <tbody>
-            @for (valuation of valuations(); track valuation.id) {
+            @for (
+              valuation of valuations() | tuiTableSort;
+              track valuation.id
+            ) {
               <tr>
                 <td tuiTd>{{ valuation.effective_date }}</td>
                 <td tuiTd data-label="Class">
@@ -248,10 +265,9 @@ import { SessionService } from '../../services/session.service'
   `,
   imports: [
     AuthorizedPipe,
-    KeyValuePipe,
     MoneyPipe,
     QuantityPipe,
-    TitleCasePipe,
+    SortBy,
     TuiBlockStatus,
     TuiButton,
     TuiCardLarge,
@@ -271,12 +287,39 @@ export default class StockClasses {
   protected readonly admin = computed(
     () => this.session.user()?.role === 'admin',
   )
-  protected readonly asIs = () => 0
+  protected readonly classes = computed(() =>
+    [...(this.service.snapshot()?.stockClasses ?? [])].map(([key, value]) => {
+      const stockClass = this.service.stockClasses().get(key)!
+      return {
+        key,
+        value,
+        stockClass,
+        type: new TitleCasePipe().transform(stockClass.class_type),
+      }
+    }),
+  )
   protected readonly valuations = computed(() =>
     [...(this.service.package()?.valuations ?? [])].sort((a, b) =>
       b.effective_date.localeCompare(a.effective_date),
     ),
   )
+
+  protected readonly byClass = (r: ClassRow) => r.stockClass.name
+  protected readonly byType = (r: ClassRow) => r.type
+  protected readonly byAuthorized = ({ value }: ClassRow) =>
+    typeof value.authorized !== 'string'
+      ? value.authorized
+      : value.authorized === 'UNLIMITED'
+        ? dec(Infinity)
+        : null
+  protected readonly byOutstanding = (r: ClassRow) => r.value.outstanding
+  protected readonly byAsConverted = (r: ClassRow) => r.value.asConverted
+  protected readonly byEffective = (v: Valuation) => v.effective_date
+  protected readonly byValuationClass = (v: Valuation) =>
+    this.service.classNames().get(v.stock_class_id)
+  protected readonly byPrice = (v: Valuation) => dec(v.price_per_share.amount)
+  protected readonly byValuationType = (v: Valuation) => v.valuation_type
+  protected readonly byProvider = (v: Valuation) => v.provider
 
   protected edit(kind: 'stockClass' | 'valuation', id?: string) {
     this.dialogs.open(OBJECT_FORM, { data: { kind, id } }).subscribe()

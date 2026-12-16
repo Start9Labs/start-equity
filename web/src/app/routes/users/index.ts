@@ -1,4 +1,4 @@
-import { Component, inject } from '@angular/core'
+import { Component, computed, inject, input } from '@angular/core'
 import { RouterLink } from '@angular/router'
 import { TuiTable } from '@taiga-ui/addon-table'
 import {
@@ -15,6 +15,8 @@ import { TUI_CONFIRM, TuiBadge, TuiSkeleton } from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
 import { filter, switchMap } from 'rxjs'
 import type { Role, User } from '../../services/api.service'
+import { matches, Search, searchText } from '../../components/search'
+import { SortBy } from '../../components/sort'
 import { CapTableService } from '../../services/cap-table.service'
 import { SessionService } from '../../services/session.service'
 import { UsersService } from '../../services/users.service'
@@ -23,6 +25,25 @@ import { LINK } from './link'
 
 const ROLES = { admin: 'Admin', viewer: 'Viewer', holder: 'Holder' }
 
+type Row = ReturnType<Users['rows']>[number]
+
+function userBadges(user: User, previous: boolean) {
+  const badges: {
+    label: string
+    appearance: 'warning' | 'positive' | 'info'
+  }[] = []
+  if (previous)
+    badges.push({ label: 'Previous cap table', appearance: 'warning' })
+  else if (user.invited) {
+    badges.push({
+      label: `Invited until ${user.invitationExpiresAt?.slice(0, 10) ?? '–'}`,
+      appearance: 'warning',
+    })
+  } else if (!user.sso) badges.push({ label: 'Active', appearance: 'positive' })
+  if (user.sso) badges.push({ label: 'Single sign-on', appearance: 'info' })
+  return badges
+}
+
 @Component({
   template: `
     <div tuiCardLarge="compact" appearance="floating">
@@ -30,6 +51,7 @@ const ROLES = { admin: 'Admin', viewer: 'Viewer', holder: 'Holder' }
         <tui-icon icon="@tui.user-cog" />
         <h3 tuiTitle>Users</h3>
         <aside tuiAccessories>
+          <app-search [q]="q()" />
           <button tuiButton iconStart="@tui.user-plus" (click)="invite()">
             Invite
           </button>
@@ -38,44 +60,32 @@ const ROLES = { admin: 'Admin', viewer: 'Viewer', holder: 'Holder' }
       <table tuiTable class="g-table" [tuiSkeleton]="!users.users()">
         <thead>
           <tr>
-            <th tuiTh>Sign-in</th>
-            <th tuiTh>Role</th>
-            <th tuiTh>Stakeholder</th>
-            <th tuiTh>Status</th>
+            <th tuiTh [sorter]="bySignIn | sortBy">Sign-in</th>
+            <th tuiTh [sorter]="byRole | sortBy">Role</th>
+            <th tuiTh [sorter]="byStakeholder | sortBy">Stakeholder</th>
+            <th tuiTh [sorter]="byStatus | sortBy">Status</th>
             <th tuiTh></th>
           </tr>
         </thead>
         <tbody>
-          @for (user of users.users(); track user.id) {
-            @let previous = !user.current && user.role === 'holder';
+          @for (user of rows() | tuiTableSort; track user.id) {
             @let self = user.username === session.user()?.username;
-            @let stakeholderId = user.current ? user.stakeholderId : null;
+            @let stakeholderId = user.linkedStakeholderId;
             <tr>
               <td tuiTd>{{ user.username }}</td>
               <td tuiTd data-label="Role">{{ roles[user.role] }}</td>
               <td tuiTd data-label="Stakeholder">
                 @if (stakeholderId !== null) {
                   <a tuiLink [routerLink]="['/stakeholders', stakeholderId]">
-                    {{
-                      capTable.stakeholders().get(stakeholderId)?.name
-                        ?.legal_name ?? stakeholderId
-                    }}
+                    {{ user.stakeholder }}
                   </a>
                 }
               </td>
               <td tuiTd data-label="Status">
-                @if (previous) {
-                  <span tuiBadge appearance="warning">Previous cap table</span>
-                } @else if (user.invited) {
-                  <span tuiBadge appearance="warning">
-                    Invited until
-                    {{ user.invitationExpiresAt?.slice(0, 10) ?? '–' }}
+                @for (badge of user.badges; track badge.label) {
+                  <span tuiBadge [appearance]="badge.appearance">
+                    {{ badge.label }}
                   </span>
-                } @else if (!user.sso) {
-                  <span tuiBadge appearance="positive">Active</span>
-                }
-                @if (user.sso) {
-                  <span tuiBadge appearance="info">Single sign-on</span>
                 }
               </td>
               <td tuiTd>
@@ -95,7 +105,7 @@ const ROLES = { admin: 'Admin', viewer: 'Viewer', holder: 'Holder' }
                       size="s"
                       (click)="close()"
                     >
-                      @if (!self && user.invited && !previous) {
+                      @if (!self && user.invited && !user.previous) {
                         <button
                           tuiOption
                           iconStart="@tui.mail"
@@ -104,7 +114,9 @@ const ROLES = { admin: 'Admin', viewer: 'Viewer', holder: 'Holder' }
                           New invitation link
                         </button>
                       }
-                      @if (!self && !user.invited && !previous && !user.sso) {
+                      @if (
+                        !self && !user.invited && !user.previous && !user.sso
+                      ) {
                         <button
                           tuiOption
                           iconStart="@tui.key-round"
@@ -187,7 +199,9 @@ const ROLES = { admin: 'Admin', viewer: 'Viewer', holder: 'Holder' }
           } @empty {
             <tr>
               <td tuiTd colspan="5">
-                <tui-block-status>{{ users.error() }}</tui-block-status>
+                <tui-block-status>
+                  {{ users.error() || (q().trim() ? 'No matches.' : '') }}
+                </tui-block-status>
               </td>
             </tr>
           }
@@ -197,6 +211,8 @@ const ROLES = { admin: 'Admin', viewer: 'Viewer', holder: 'Holder' }
   `,
   imports: [
     RouterLink,
+    Search,
+    SortBy,
     TuiBadge,
     TuiBlockStatus,
     TuiButton,
@@ -219,6 +235,41 @@ export default class Users {
   protected readonly capTable = inject(CapTableService)
   protected readonly session = inject(SessionService)
   protected readonly roles = ROLES
+  protected readonly rows = computed(() =>
+    (this.users.users() ?? [])
+      .map(user => {
+        const previous = !user.current && user.role === 'holder'
+        const linkedStakeholderId = user.current ? user.stakeholderId : null
+        return {
+          ...user,
+          previous,
+          linkedStakeholderId,
+          stakeholder:
+            linkedStakeholderId === null
+              ? ''
+              : (this.capTable.stakeholders().get(linkedStakeholderId)?.name
+                  .legal_name ?? linkedStakeholderId),
+          badges: userBadges(user, previous),
+        }
+      })
+      .filter(row =>
+        matches(
+          this.q(),
+          row.username,
+          ROLES[row.role],
+          row.stakeholder,
+          ...row.badges.map(badge => badge.label),
+        ),
+      ),
+  )
+
+  protected readonly bySignIn = (r: Row) => r.username
+  protected readonly byRole = (r: Row) => ROLES[r.role]
+  protected readonly byStakeholder = (r: Row) => r.stakeholder
+  protected readonly byStatus = (r: Row) =>
+    r.badges.map(badge => badge.label).join(', ')
+
+  public readonly q = input('', { transform: searchText })
 
   constructor() {
     void this.users.load()

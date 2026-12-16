@@ -64,6 +64,10 @@ export interface ExerciseRequest {
   packageSeq: number | null
 }
 
+/** The exact cost of exercising the quoted quantity at its strike price. */
+export const exerciseCost = (quantity: string, price: Monetary): Decimal =>
+  dec(quantity).mul(price.amount)
+
 /** The terms the holder saw, including any shares exercised before vesting. */
 export const exerciseTermsKey = ({
   stockClassId,

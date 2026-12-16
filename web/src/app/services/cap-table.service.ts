@@ -327,8 +327,8 @@ export class CapTableService {
       )
   }
 
-  async removeDocument(id: string): Promise<void> {
-    const ledger = this.loadedLedger()
+  async removeDocument(id: string, basedOn: number): Promise<void> {
+    const ledger = this.loadedLedger(basedOn)
     const { seq } = await this.api.removeDocument(id, ledger.seq)
     if (seq > (this.packageSeq() ?? 0))
       this.acceptPackage(
