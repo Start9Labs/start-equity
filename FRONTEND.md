@@ -35,8 +35,8 @@ From the repo root: `npm run check`, `npm test`.
   `base-alt` carries the contrast.
 - Heavy libraries load on demand: `await import('exceljs')`, `await import('fflate')`.
 - Engine features only lazy pages use are subpath exports, never re-exported from the engine's
-  root index: `@start-equity/engine/round`, `/closing`, `/report` and `/import/pulley`. Anything
-  the root index re-exports lands in the initial bundle, since root services import it. Root code
-  reaches a subpath with `await import(…)` or `import type`.
+  root index: `@start-equity/engine/round`, `/closing`, `/report`, `/repurchase`, `/option-terms`
+  and `/import/pulley`. Anything the root index re-exports lands in the initial bundle, since
+  root services import it. Root code reaches a subpath with `await import(…)` or `import type`.
 - Textfields default to size `s` (`app.config.ts`); only a `tuiForm="m"` raises them. A labelled
   textfield outside a `tuiForm` therefore takes the skill's size-`s` label pattern.

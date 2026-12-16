@@ -23,6 +23,10 @@ import type {
   RepurchaseTermsBook,
   RepurchaseTermsSubject,
 } from '@start-equity/engine/repurchase'
+import type {
+  OptionTerms,
+  OptionTermsBook,
+} from '@start-equity/engine/option-terms'
 import type { RoundModel } from '@start-equity/engine/round'
 import type { ImportDraft } from '../routes/import/draft'
 
@@ -178,6 +182,7 @@ interface CapTableVersion {
 /** No package or version before the first save. */
 export type CapTable = ImportState & {
   repurchaseTerms: RepurchaseTermsBook
+  optionTerms: OptionTermsBook
 } & (
     | (CapTableVersion & { lineage: number })
     | { package: null; seq: null; lineage: null }
@@ -312,6 +317,17 @@ export abstract class ApiService {
     terms: RepurchaseTerms | null,
     basedOn: number,
   ): Promise<RepurchaseTermsBook>
+  abstract setOptionTerms(
+    planId: string,
+    terms: OptionTerms | null,
+    basedOn: number,
+  ): Promise<OptionTermsBook>
+  /** Records only the plan windows reviewed at the given ledger version and date. */
+  abstract applyOptionWindows(
+    planId: string,
+    basedOn: number,
+    windowsKey: string,
+  ): Promise<CapTableVersion>
   abstract drafts(): Promise<Draft[]>
   abstract saveDraft(edit: DraftEdit, basedOn: number): Promise<void>
   abstract deleteDraft(id: string, revision: number): Promise<void>
@@ -527,6 +543,30 @@ export class LiveApiService implements ApiService {
       'PUT',
       `/_api/repurchase-terms/${subject}/${encodeURIComponent(id)}`,
       { terms, basedOn },
+    )
+  }
+
+  setOptionTerms(
+    planId: string,
+    terms: OptionTerms | null,
+    basedOn: number,
+  ): Promise<OptionTermsBook> {
+    return this.call(
+      'PUT',
+      `/_api/option-terms/plan/${encodeURIComponent(planId)}`,
+      { terms, basedOn },
+    )
+  }
+
+  applyOptionWindows(
+    planId: string,
+    basedOn: number,
+    windowsKey: string,
+  ): Promise<CapTableVersion> {
+    return this.call(
+      'POST',
+      `/_api/option-terms/plan/${encodeURIComponent(planId)}/apply`,
+      { basedOn, windowsKey },
     )
   }
 

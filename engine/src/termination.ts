@@ -1,4 +1,11 @@
-import { addDays, addPeriod, earliest, isIsoDate } from './dates.ts'
+import {
+  addDays,
+  addPeriod,
+  earliest,
+  isIsoDate,
+  isPeriodType,
+  isWholePeriod,
+} from './dates.ts'
 import { pastExpiration } from './exercise.ts'
 import {
   returnsToPoolByDefault,
@@ -38,6 +45,30 @@ export const isTerminationType = (
   value: unknown,
 ): value is TerminationWindowType =>
   typeof value === 'string' && Object.hasOwn(TERMINATION_TYPES, value)
+
+/** The first invalid exercise window in a draft or plan default, if any. */
+export function windowsProblem(windows: unknown): string | undefined {
+  if (!Array.isArray(windows)) return 'Expected exercise windows'
+  const reasons = new Set<TerminationWindowType>()
+  for (const window of windows) {
+    const { reason, period, period_type, ...extra } = (window ?? {}) as Record<
+      string,
+      unknown
+    >
+    if (!isTerminationType(reason)) return 'Invalid termination type'
+    if (reasons.has(reason))
+      return `Two windows for ${TERMINATION_TYPES[reason]}`
+    reasons.add(reason)
+    if (
+      !isWholePeriod(period) ||
+      !isPeriodType(period_type) ||
+      Object.keys(extra).length
+    ) {
+      return `The ${TERMINATION_TYPES[reason]} window needs a whole, non-negative number of days, months or years`
+    }
+  }
+  return undefined
+}
 
 const FORMER: Partial<
   Record<StakeholderRelationshipType, StakeholderRelationshipType>
@@ -87,7 +118,7 @@ function windowEnd(
   date: IsoDate,
   { period, period_type }: TerminationWindow,
 ): IsoDate {
-  if (!Number.isSafeInteger(period) || period < 0) {
+  if (!isWholePeriod(period)) {
     throw new EngineError(`${customId} has an invalid exercise window`)
   }
   const end = addPeriod(date, period, period_type)

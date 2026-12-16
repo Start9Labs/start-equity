@@ -1,4 +1,10 @@
-import { addPeriod } from './dates.ts'
+import {
+  addPeriod,
+  describePeriod,
+  isBoundedPeriod,
+  isPeriodType,
+  type PeriodType,
+} from './dates.ts'
 import {
   dec,
   NUMERIC_DECIMAL_PLACES,
@@ -12,13 +18,12 @@ import {
   type Monetary,
   type Ratio,
   type StockIssuance,
-  type TerminationWindow,
 } from './ocf/index.ts'
 import type { Package } from './package.ts'
 import { vestedRepurchaseBalance } from './stock-balance.ts'
 import { splitsSinceValuation, valuationAt } from './valuation.ts'
 
-export type PeriodType = TerminationWindow['period_type']
+export { describePeriod, type PeriodType } from './dates.ts'
 
 /** How the company pays for the shares it takes back: nothing when forfeited. */
 export type RepurchasePrice =
@@ -68,13 +73,6 @@ export function recordedRepurchaseTerms(
   return Object.hasOwn(entries, id) ? entries[id] : undefined
 }
 
-const MAX_PERIOD: Record<PeriodType, number> = {
-  DAYS: 36525,
-  MONTHS: 1200,
-  YEARS: 100,
-}
-const PERIOD_TYPES = Object.keys(MAX_PERIOD) as PeriodType[]
-
 function rightProblem(
   value: unknown,
   shares: 'unvested' | 'vested',
@@ -85,14 +83,10 @@ function rightProblem(
   if (!REPURCHASE_PRICES[shares].includes(price as RepurchasePrice)) {
     return `Invalid price for ${shares} shares`
   }
-  if (!PERIOD_TYPES.includes(period_type as PeriodType)) {
+  if (!isPeriodType(period_type)) {
     return `Invalid period for ${shares} shares`
   }
-  if (
-    !Number.isSafeInteger(period) ||
-    (period as number) < 0 ||
-    (period as number) > MAX_PERIOD[period_type as PeriodType]
-  ) {
+  if (!isBoundedPeriod(period, period_type)) {
     return `The ${shares} right needs a whole number of periods, at most 100 years`
   }
   return Object.keys(value).length === 3
@@ -117,15 +111,6 @@ export const REPURCHASE_PRICE_LABELS: Record<RepurchasePrice, string> = {
   FMV: 'at fair market value',
   FORFEIT: 'forfeited',
 }
-
-const PERIOD_LABELS: Record<PeriodType, [string, string]> = {
-  DAYS: ['day', 'days'],
-  MONTHS: ['month', 'months'],
-  YEARS: ['year', 'years'],
-}
-
-export const describePeriod = (period: number, type: PeriodType) =>
-  `${period} ${PERIOD_LABELS[type][period === 1 ? 0 : 1]}`
 
 /** The terms in one sentence, for the change log and summaries. */
 export function describeRepurchaseTerms({

@@ -22,6 +22,10 @@
       "types": "./dist/report.d.ts",
       "import": "./dist/report.js"
     },
+    "./option-terms": {
+      "types": "./dist/option-terms.d.ts",
+      "import": "./dist/option-terms.js"
+    },
     "./repurchase": {
       "types": "./dist/repurchase.d.ts",
       "import": "./dist/repurchase.js"

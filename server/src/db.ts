@@ -2,7 +2,12 @@ import { mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
-import { isIsoDate, returnToPool, type Package } from '@start-equity/engine'
+import {
+  draftDayWindows,
+  isIsoDate,
+  returnToPool,
+  type Package,
+} from '@start-equity/engine'
 
 const migrations = fileURLToPath(new URL('../migrations/', import.meta.url))
 
@@ -78,6 +83,16 @@ const steps: Record<string, (db: DatabaseSync) => void> = {
         row['at']!,
         seq,
       )
+    }
+  },
+  '018-draft-windows': db => {
+    const update = db.prepare('UPDATE draft SET fields = ? WHERE id = ?')
+    for (const { id, fields } of db
+      .prepare('SELECT id, fields FROM draft')
+      .all() as { id: string; fields: string }[]) {
+      const { window_days, ...rest } = JSON.parse(fields)
+      const windows = draftDayWindows(String(window_days ?? ''))
+      update.run(JSON.stringify({ ...rest, windows }), id)
     }
   },
 }

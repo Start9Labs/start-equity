@@ -1,9 +1,10 @@
 import { NgTemplateOutlet } from '@angular/common'
 import { Component, computed, inject, signal } from '@angular/core'
-import { toSignal } from '@angular/core/rxjs-interop'
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop'
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
 import { ActivatedRoute, Router } from '@angular/router'
 import {
+  defaultDraftWindows,
   draftInputProblem,
   emptyDraft,
   isIsoDate,
@@ -13,6 +14,10 @@ import {
   type DraftValue,
   type SecurityKind,
 } from '@start-equity/engine'
+import {
+  optionExpiration,
+  recordedOptionTerms,
+} from '@start-equity/engine/option-terms'
 import { TuiDay, tuiMarkControlAsTouchedAndValidate } from '@taiga-ui/cdk'
 import {
   TuiButton,
@@ -35,7 +40,14 @@ import {
   TuiSelect,
 } from '@taiga-ui/kit'
 import { TuiCardLarge, TuiForm, TuiHeader } from '@taiga-ui/layout'
-import { map, startWith } from 'rxjs'
+import { map, merge, startWith } from 'rxjs'
+import {
+  EXERCISE_WINDOW_HELP,
+  ExerciseWindow,
+  filledWindows,
+  windowRows,
+  windowsForm,
+} from '../../components/exercise-windows'
 import { CapTableService } from '../../services/cap-table.service'
 import { DraftsService } from '../../services/drafts.service'
 import { newEntityId } from '../../services/entity-id'
@@ -124,18 +136,21 @@ const label =
               context: { $implicit: awardPriceLabel() }
             "
           />
-          <fieldset>
-            <tui-textfield>
-              <label tuiLabel>Expires</label>
-              <input tuiInputDate formControlName="expiration_date" />
-              <tui-calendar *tuiDropdown />
-            </tui-textfield>
-            <tui-textfield>
-              <label tuiLabel>Days to exercise after leaving</label>
-              <input tuiInput formControlName="window_days" />
-            </tui-textfield>
-          </fieldset>
+          <tui-textfield>
+            <label tuiLabel>Expires</label>
+            <input tuiInputDate formControlName="expiration_date" />
+            <tui-calendar *tuiDropdown />
+          </tui-textfield>
           <tui-error formControlName="expiration_date" />
+          <div tuiHeader="body-l">
+            <h3 tuiTitle>
+              Exercise after termination
+              <span tuiSubtitle>{{ windowHelp }}</span>
+            </h3>
+          </div>
+          @for (row of form.controls.windows.controls; track row) {
+            <fieldset [appExerciseWindow]="row"></fieldset>
+          }
           <ng-container *ngTemplateOutlet="vesting" />
           @if (option()) {
             <label tuiLabel>
@@ -314,6 +329,7 @@ const label =
     }
   `,
   imports: [
+    ExerciseWindow,
     NgTemplateOutlet,
     ReactiveFormsModule,
     TuiButton,
@@ -368,6 +384,7 @@ export class DraftForm {
   protected readonly compensationType = label(COMPENSATION_TYPES)
   protected readonly timings = Object.keys(TIMINGS)
   protected readonly timing = label(TIMINGS)
+  protected readonly windowHelp = EXERCISE_WINDOW_HELP
   protected readonly stakeholderIds = computed(() => [
     ...this.capTable.stakeholders().keys(),
   ])
@@ -409,7 +426,7 @@ export class DraftForm {
     vesting_terms_id: [this.initial.vesting_terms_id],
     issuance_type: [this.initial.issuance_type],
     compensation_type: [this.initial.compensation_type],
-    window_days: [this.initial.window_days],
+    windows: windowsForm(this.fb, this.initial.windows),
     early_exercisable: [this.initial.early_exercisable ?? false],
     purchase_price: [this.initial.purchase_price],
     cap: [this.initial.cap],
@@ -422,9 +439,11 @@ export class DraftForm {
     this.form.valueChanges.pipe(
       startWith(null),
       map((): DraftValue => {
-        const { date, expiration_date, ...fields } = this.form.getRawValue()
+        const { date, expiration_date, windows, ...fields } =
+          this.form.getRawValue()
         return {
           ...fields,
+          windows: filledWindows(windows),
           kind: this.kind,
           stakeholder_id: fields.stakeholder_id ?? '',
           date: date?.toJSON() ?? '',
@@ -434,6 +453,45 @@ export class DraftForm {
     ),
     { requireSync: true },
   )
+  private readonly optionDefaults = merge(
+    this.form.controls.stock_plan_id.valueChanges,
+    this.form.controls.compensation_type.valueChanges,
+    this.form.controls.date.valueChanges,
+  )
+    .pipe(takeUntilDestroyed())
+    .subscribe(() => {
+      if (this.kind !== 'equity_compensation') return
+      const {
+        stock_plan_id,
+        compensation_type,
+        date,
+        windows,
+        expiration_date,
+      } = this.form.controls
+      const terms = isOptionType(compensation_type.value)
+        ? recordedOptionTerms(this.capTable.optionTerms(), stock_plan_id.value)
+        : undefined
+      const savedPlan =
+        this.saved && stock_plan_id.value === this.initial.stock_plan_id
+      if (windows.pristine) {
+        windows.setValue(
+          windowRows(
+            savedPlan
+              ? this.initial.windows
+              : (terms?.windows ?? defaultDraftWindows()),
+          ),
+          { emitEvent: false },
+        )
+      }
+      if (expiration_date.pristine && !this.initial.expiration_date) {
+        expiration_date.setValue(
+          date.value && terms?.term
+            ? day(optionExpiration(date.value.toJSON(), terms.term) ?? '')
+            : null,
+          { emitEvent: false },
+        )
+      }
+    })
   protected readonly suggestedId = computed(() => {
     const pkg = this.capTable.package()
     return pkg

@@ -1,10 +1,10 @@
-import { isIsoDate } from './dates.ts'
+import { isIsoDate, isPeriodType } from './dates.ts'
 import { dec, isUnsignedDecimal } from './decimal.ts'
 import {
   customIdTaken,
+  draftDayWindows,
   nextCustomId,
   safeConversionTriggers,
-  terminationWindows,
   warrantExerciseTriggers,
 } from './issue.ts'
 import { issuanceKind, type SecurityKind } from './ledger.ts'
@@ -16,8 +16,10 @@ import {
   type CompensationType,
   type SecurityIssuance,
   type StockIssuanceType,
+  type TerminationWindow,
 } from './ocf/index.ts'
 import { EngineError, type Package } from './package.ts'
+import { isTerminationType, windowsProblem } from './termination.ts'
 
 const PREFIXES: Record<SecurityKind, string> = {
   stock: 'CS-',
@@ -25,6 +27,12 @@ const PREFIXES: Record<SecurityKind, string> = {
   convertible: 'SAFE-',
   warrant: 'W-',
 }
+
+/** An exercise window with its period as typed. */
+export type DraftWindow = Omit<TerminationWindow, 'period'> & { period: string }
+
+/** The windows for a new draft without plan terms. */
+export const defaultDraftWindows = () => draftDayWindows('90')
 
 /** Editable fields, including empty or unfinished values. Not an OCF transaction. */
 export interface DraftValue {
@@ -41,7 +49,7 @@ export interface DraftValue {
   issuance_type: StockIssuanceType | ''
   compensation_type: CompensationType
   expiration_date: string
-  window_days: string
+  windows: DraftWindow[]
   /** Options only: exercisable before vesting. Absent on older drafts. */
   early_exercisable?: boolean
   purchase_price: string
@@ -69,7 +77,7 @@ export const emptyDraft = (
   issuance_type: '',
   compensation_type: 'OPTION_NSO',
   expiration_date: '',
-  window_days: '90',
+  windows: defaultDraftWindows(),
   early_exercisable: false,
   purchase_price: '0',
   cap: '',
@@ -96,6 +104,14 @@ export function isDraftValue(value: unknown): value is DraftValue {
       compensation_type === 'RSU' ||
       isSar(compensation_type)) &&
     (timing === 'PRE_MONEY' || timing === 'POST_MONEY') &&
+    Array.isArray(fields['windows']) &&
+    fields['windows'].every(
+      w =>
+        isTerminationType(w?.reason) &&
+        typeof w.period === 'string' &&
+        isPeriodType(w.period_type) &&
+        Object.keys(w).length === 3,
+    ) &&
     Object.entries(emptyDraft(kind, '')).every(
       ([key, initial]) =>
         typeof fields[key] === typeof initial ||
@@ -106,6 +122,14 @@ export function isDraftValue(value: unknown): value is DraftValue {
 
 const whole = (value: string) =>
   /^\d+$/.test(value) && Number.isSafeInteger(Number(value))
+
+/** NaN for incomplete or non-whole input. */
+export const draftPeriod = (value: string): number =>
+  whole(value) ? Number(value) : NaN
+
+/** The windows with their periods as numbers. */
+export const draftWindows = (windows: readonly DraftWindow[]) =>
+  windows.map(w => ({ ...w, period: draftPeriod(w.period) }))
 
 /** The first incomplete or invalid editable field, before any ledger checks. */
 export function draftInputProblem(v: DraftValue): string | undefined {
@@ -125,8 +149,8 @@ export function draftInputProblem(v: DraftValue): string | undefined {
     return 'Choose a stock class'
   if (v.kind === 'equity_compensation') {
     if (!isIsoDate(v.expiration_date)) return 'Enter an expiration date'
-    if (!whole(v.window_days))
-      return 'Enter a whole number of days to exercise after leaving'
+    const problem = windowsProblem(draftWindows(v.windows))
+    if (problem !== undefined) return problem
   }
   if (v.kind === 'convertible') {
     if (!whole(v.seniority)) return 'Enter whole-number seniority'
@@ -213,7 +237,7 @@ export function draftIssuance(
           [exercisePriceKey(v.compensation_type)]: money(v.price),
         }),
         expiration_date: v.expiration_date,
-        termination_exercise_windows: terminationWindows(Number(v.window_days)),
+        termination_exercise_windows: draftWindows(v.windows),
         ...(v.early_exercisable &&
           isOptionType(v.compensation_type) && { early_exercisable: true }),
       }

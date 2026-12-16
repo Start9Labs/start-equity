@@ -22,6 +22,7 @@ export {
   daysInMonth,
   isIsoDate,
   parseDate,
+  type PeriodType,
 } from './dates.ts'
 export {
   emptyPackage,
@@ -60,18 +61,23 @@ export {
   type ModificationReason,
 } from './modify.ts'
 export {
+  defaultDraftWindows,
   draftInputProblem,
   draftIssuance,
+  draftPeriod,
+  draftWindows,
   emptyDraft,
   isDraftKind,
   isDraftValue,
   suggestedCustomId,
   type DraftValue,
+  type DraftWindow,
 } from './draft.ts'
 export {
   acceptAtIssuance,
   acceptance,
   awaitingAcceptanceIds,
+  draftDayWindows,
   isAcceptance,
   isRetraction,
   nextCustomId,

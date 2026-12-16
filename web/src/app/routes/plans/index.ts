@@ -1,5 +1,6 @@
 import { KeyValuePipe } from '@angular/common'
-import { Component, computed, inject } from '@angular/core'
+import { Component, computed, inject, signal } from '@angular/core'
+import type { IsoDate, TerminationWindow } from '@start-equity/engine'
 import { TuiTable } from '@taiga-ui/addon-table'
 import {
   TuiButton,
@@ -8,16 +9,33 @@ import {
   TuiDropdown,
   TuiIcon,
   TuiLoader,
+  TuiNotification,
   TuiTitle,
 } from '@taiga-ui/core'
+import { TUI_CONFIRM } from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
+import { filter } from 'rxjs'
+import {
+  describeWindows,
+  grantsWithoutWindows,
+  optionWindowsKey,
+  recordedOptionTerms,
+} from '@start-equity/engine/option-terms'
 import { recordedRepurchaseTerms } from '@start-equity/engine/repurchase'
 import { QuantityPipe } from '../../pipes/format'
 import { EVENT, type EventKind } from '../../components/event'
 import { OBJECT_FORM } from '../../components/object-form'
+import { OPTION_TERMS } from '../../components/option-terms'
 import { REPURCHASE_TERMS } from '../../components/repurchase-terms'
-import { CapTableService } from '../../services/cap-table.service'
+import { CapTableService, ledgerToday } from '../../services/cap-table.service'
 import { SessionService } from '../../services/session.service'
+
+interface WindowsPreview {
+  basedOn: number
+  asOf: IsoDate
+  windows: readonly TerminationWindow[]
+  count: number
+}
 
 @Component({
   template: `
@@ -41,6 +59,9 @@ import { SessionService } from '../../services/session.service'
               </aside>
             }
           </header>
+          @if (applyError(); as error) {
+            <div tuiNotification appearance="negative">{{ error }}</div>
+          }
           <table tuiTable class="g-table">
             <thead>
               <tr>
@@ -117,6 +138,21 @@ import { SessionService } from '../../services/session.service'
                           <button tuiOption (click)="terms(plan.key, name)">
                             Repurchase terms
                           </button>
+                          <button
+                            tuiOption
+                            (click)="optionTerms(plan.key, name)"
+                          >
+                            Option terms
+                          </button>
+                          @let missing = windowsPreviews()?.get(plan.key);
+                          @if (missing) {
+                            <button
+                              tuiOption
+                              (click)="applyWindows(plan.key, missing)"
+                            >
+                              Record windows on options without any
+                            </button>
+                          }
                           @if (!plan.value.retired.isZero()) {
                             <button
                               tuiOption
@@ -231,6 +267,7 @@ import { SessionService } from '../../services/session.service'
     TuiHeader,
     TuiIcon,
     TuiLoader,
+    TuiNotification,
     TuiTable,
     TuiTitle,
   ],
@@ -243,6 +280,23 @@ export default class Plans {
     () => this.session.user()?.role === 'admin',
   )
   protected readonly asIs = () => 0
+  protected readonly applyError = signal('')
+  protected readonly windowsPreviews = computed(() => {
+    const pkg = this.service.package()
+    const basedOn = this.service.packageSeq()
+    const plans = Object.entries(
+      this.service.optionTerms()?.plans ?? {},
+    ).filter(([, terms]) => terms.windows.length)
+    if (!pkg || basedOn == null || !plans.length) return undefined
+    const asOf = ledgerToday()
+    const grants = grantsWithoutWindows(pkg, asOf)
+    return new Map<string, WindowsPreview>(
+      plans.flatMap(([id, { windows }]) => {
+        const count = grants.get(id)?.length
+        return count ? [[id, { basedOn, asOf, windows, count }] as const] : []
+      }),
+    )
+  })
 
   protected edit(kind: 'stockPlan' | 'vestingTerms', id?: string) {
     this.dialogs.open(OBJECT_FORM, { data: { kind, id } }).subscribe()
@@ -261,6 +315,41 @@ export default class Plans {
         },
       })
       .subscribe()
+  }
+
+  protected optionTerms(id: string, name: string) {
+    this.dialogs
+      .open(OPTION_TERMS, {
+        data: {
+          id,
+          name,
+          terms: recordedOptionTerms(this.service.optionTerms(), id) ?? null,
+        },
+      })
+      .subscribe()
+  }
+
+  protected applyWindows(
+    id: string,
+    { basedOn, asOf, windows, count }: WindowsPreview,
+  ) {
+    this.dialogs
+      .open<boolean>(TUI_CONFIRM, {
+        label: 'Record exercise windows?',
+        size: 's',
+        data: {
+          content: `Record ${describeWindows(windows)} on ${count} outstanding option${count === 1 ? '' : 's'} without windows? This does not change any expiration dates.`,
+          yes: 'Record',
+          no: 'Cancel',
+        },
+      })
+      .pipe(filter(Boolean))
+      .subscribe(() => {
+        this.applyError.set('')
+        void this.service
+          .applyOptionWindows(id, basedOn, optionWindowsKey(windows, asOf))
+          .catch((error: Error) => this.applyError.set(error.message))
+      })
   }
 
   protected record(

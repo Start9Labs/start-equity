@@ -320,6 +320,24 @@ at that point in the fold; otherwise attributing it is refused.
 a whole reserve after every split that applies to it. (`validateNewPlanSplits`,
 ledger.ts)
 
+**R-PLAN-8.** A plan's option terms travel beside the package. Each termination
+type has at most one window, a whole non-negative period. The option term is a
+positive whole period or none. Both are capped at 100 years.
+(`optionTermsProblem`, option-terms.ts)
+
+**R-PLAN-9.** Option terms reach a grant only by being written on it. A new
+option drafted in the plan starts with its windows and, given a term, the
+expiration the day before the term ends from the grant date. A date outside
+the OCF calendar is not proposed. The draft may change both defaults. Draft
+exercise windows take whole non-negative periods without the plan's cap.
+(`optionExpiration`, option-terms.ts; `draftInputProblem`, draft.ts)
+
+**R-PLAN-10.** Applying a plan's windows writes a non-empty set of windows as
+clerical modifications on its outstanding options that record none. The write
+requires the reviewed ledger version, UTC date, and windows. An option with any
+window keeps its own; expiration dates do not change. (`applyPlanWindows`,
+option-terms.ts; `POST /_api/option-terms/plan/:id/apply`, server/src/app.ts)
+
 ## 9. Authorization and capacity (CAP)
 
 **R-CAP-1.** A class's authorized shares are its initial figure, then its

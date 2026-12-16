@@ -102,12 +102,21 @@ export const warrantExerciseTriggers = (
   },
 ]
 
-/** One post-termination exercise window, except none after a termination for cause. */
-export const terminationWindows = (days: number): TerminationWindow[] => [
+const legacyWindows = <Period extends number | string>(
+  days: Period,
+  zero: Period,
+): (Omit<TerminationWindow, 'period'> & { period: Period })[] => [
   { reason: 'VOLUNTARY_OTHER', period: days, period_type: 'DAYS' },
   { reason: 'INVOLUNTARY_OTHER', period: days, period_type: 'DAYS' },
-  { reason: 'INVOLUNTARY_WITH_CAUSE', period: 0, period_type: 'DAYS' },
+  { reason: 'INVOLUNTARY_WITH_CAUSE', period: zero, period_type: 'DAYS' },
 ]
+
+/** The legacy day-count windows. The for-cause one ends on the termination date. */
+export const terminationWindows = (days: number): TerminationWindow[] =>
+  legacyWindows(days, 0)
+
+/** The legacy windows with the day count as typed. */
+export const draftDayWindows = (days: string) => legacyWindows(days, '0')
 
 const customIds = (pkg: Package) =>
   new Set(
