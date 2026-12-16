@@ -22,6 +22,7 @@ import type {
 } from './ocf/index.ts'
 import {
   effectiveVestingTermsId,
+  explicitVestings,
   isEquityCompensationExercise,
   isIssuance,
   isOption,
@@ -1499,10 +1500,7 @@ function scheduleFor(
 ) {
   const { issuance } = sec
   if (sec.vestsWith) {
-    if (
-      effectiveVestingTermsId(issuance) ||
-      ('vestings' in issuance && issuance.vestings)
-    ) {
+    if (effectiveVestingTermsId(issuance) || explicitVestings(issuance)) {
       throw new EngineError(
         `${sec.customId} cannot have a separate vesting schedule`,
       )

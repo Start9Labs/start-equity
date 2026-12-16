@@ -3,6 +3,7 @@ import { describe, test } from 'node:test'
 import { classSplit } from './events.ts'
 import { exercisable, exercise } from './exercise.ts'
 import { referenceCompany } from './fixture/reference-company.ts'
+import { holderEquity } from './holder.ts'
 import { snapshot, validateAppendedVesting, validateLedger } from './ledger.ts'
 import { modifyIssuance } from './modify.ts'
 import { isEquityCompensationExercise, type VestingTerms } from './ocf/index.ts'
@@ -206,6 +207,27 @@ describe('early exercise', () => {
     const dec1 = snapshot(pkg, '2025-12-01')
     assert.equal(dec1.securities.get(id)!.unvested.toFixed(), '0')
     assert.equal(dec1.securities.get('sec-opt-1')!.vested.toFixed(), '2500')
+  })
+
+  test('R-EARLY-2: linked stock names its grant’s fixed-date schedule', () => {
+    const date = '2025-07-01'
+    const fixedDates: Package = {
+      ...earlyExercisable,
+      transactions: earlyExercisable.transactions.map(tx =>
+        tx.object_type === 'TX_EQUITY_COMPENSATION_ISSUANCE' &&
+        tx.security_id === 'sec-opt-1'
+          ? {
+              ...tx,
+              vestings: [{ date: '2027-07-01', amount: tx.quantity }],
+            }
+          : tx,
+      ),
+    }
+    const pkg = early(fixedDates, date, '10000')
+    const view = holderEquity(pkg, 'sh-dev', date)!
+    const stock = view.securities.find(s => s.id === stockOf(pkg, date))!
+    assert.equal(stock.unvested, '10000')
+    assert.equal(stock.vestingSchedule?.name, 'Fixed dates')
   })
 
   test('an acceleration of the grant vests the exercised shares first', () => {

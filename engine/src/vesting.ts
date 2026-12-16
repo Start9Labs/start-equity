@@ -2,6 +2,7 @@ import { addDays, addMonths } from './dates.ts'
 import { dec, Decimal, sum, ZERO } from './decimal.ts'
 import {
   effectiveVestingTermsId,
+  explicitVestings,
   vestingCliffInstallment,
   type AllocationType,
   type IsoDate,
@@ -40,7 +41,7 @@ export function issuanceVesting(
   return {
     issuanceDate: issuance.date,
     terms: vestingTerms,
-    vestings: 'vestings' in issuance ? issuance.vestings : undefined,
+    vestings: explicitVestings(issuance),
   }
 }
 

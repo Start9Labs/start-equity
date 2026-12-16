@@ -395,7 +395,12 @@ const MENU: [MenuAction, string][] = [
         <div tuiCardLarge="compact" appearance="floating">
           <header tuiHeader="body-l">
             <tui-icon icon="@tui.calendar-clock" />
-            <h3 tuiTitle>Vesting schedule</h3>
+            <hgroup tuiTitle>
+              <h3>Vesting schedule</h3>
+              @if (security.vestingSchedule; as vesting) {
+                <p tuiSubtitle>{{ vesting.name }}: {{ vesting.description }}</p>
+              }
+            </hgroup>
           </header>
           <table tuiTable class="g-table">
             <thead>
@@ -573,7 +578,13 @@ export default class SecurityDetail {
   protected readonly tiles = computed((): Tile[] => {
     const security = this.security()
     if (!security) return []
-    const { currency, exerciseTerms, stockClassId, stockPlanId } = security
+    const {
+      currency,
+      exerciseTerms,
+      stockClassId,
+      stockPlanId,
+      vestingSchedule,
+    } = security
     const price = exerciseTerms?.price ?? security.price
     const amount = (value: string) =>
       `${formatQuantity(value)}${currency ? ` ${currency}` : ''}`
@@ -629,6 +640,9 @@ export default class SecurityDetail {
               value: this.service.planNames().get(stockPlanId) ?? stockPlanId,
             },
           ]
+        : []),
+      ...(vestingSchedule
+        ? [{ label: 'Vesting schedule', value: vestingSchedule.name }]
         : []),
     ]
   })

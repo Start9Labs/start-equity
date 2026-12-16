@@ -10,7 +10,9 @@ import {
   type Snapshot,
 } from './ledger.ts'
 import {
+  effectiveVestingTermsId,
   exercisePriceKey,
+  explicitVestings,
   isIsoOption,
   isOption,
   relatedSecurityIds,
@@ -20,8 +22,10 @@ import {
   type SecurityIssuance,
   type SecurityTransaction,
   type StockPlan,
+  type VestingTerms,
 } from './ocf/index.ts'
 import type { Package } from './package.ts'
+import { describeVestingTerms } from './terms.ts'
 
 const money = ({ amount, currency }: Monetary): Monetary => ({
   amount,
@@ -57,10 +61,26 @@ const historyAmount = (
   return undefined
 }
 
+function vestingScheduleView(
+  issuance: SecurityIssuance,
+  vestingTerms: readonly VestingTerms[],
+) {
+  const termsId = effectiveVestingTermsId(issuance)
+  const terms = vestingTerms.find(t => t.id === termsId)
+  if (terms) {
+    return { name: terms.name, description: describeVestingTerms(terms) }
+  }
+  if (explicitVestings(issuance)) {
+    return { name: 'Fixed dates', description: 'Vests on the dates listed.' }
+  }
+  return null
+}
+
 function securityView(
   security: Security,
   visible: ReadonlyMap<string, Security>,
   stockPlans: readonly StockPlan[],
+  vestingTerms: readonly VestingTerms[],
   state: Pick<Snapshot, 'asOf' | 'stockClasses' | 'securities'>,
   awaitingAcceptance: boolean,
 ) {
@@ -113,6 +133,11 @@ function securityView(
     unvested: security.unvested.toFixed(),
     accelerable: accelerable(security, state).toFixed(),
     vestsWith: grant && { id: grant.id, customId: grant.customId },
+    /** Linked stock names the grant's schedule. */
+    vestingSchedule: vestingScheduleView(
+      grant?.issuance ?? issuance,
+      vestingTerms,
+    ),
     schedule: security.schedule.map(({ date, quantity }) => ({
       date,
       quantity: quantity.toFixed(),
@@ -141,6 +166,7 @@ export function securityViews(
       security,
       visible,
       pkg.stockPlans,
+      pkg.vestingTerms,
       state,
       waiting.has(security.id),
     ),
