@@ -328,4 +328,75 @@ describe('documents', () => {
       [{ object_type: 'VALUATION', object_id: 'val-2024' }],
     )
   })
+
+  test("a document attaches to a transaction in the package, and the security's holder downloads it", async () => {
+    const admin = await signIn('admin')
+    const { seq } = await latest(admin)
+    const notice = await upload(admin, 'the exercise notice')
+    const attach = (
+      object_type: Parameters<typeof document>[3],
+      object_id: string,
+    ) =>
+      call(
+        'POST',
+        '/documents',
+        {
+          basedOn: seq,
+          documents: [
+            document(
+              'exercise-notice',
+              'exercise notice.pdf',
+              notice.md5,
+              object_type,
+              object_id,
+            ),
+          ],
+        },
+        admin,
+      )
+    assert.equal(
+      (await attach('TX_EQUITY_COMPENSATION_EXERCISE', 'tx-sec-opt-9-exercise'))
+        .status,
+      422,
+    )
+    assert.equal(
+      (await attach('TX_STOCK_REPURCHASE', 'tx-sec-opt-3-exercise')).status,
+      422,
+    )
+    assert.equal(
+      (await attach('TX_EQUITY_COMPENSATION_EXERCISE', 'tx-sec-opt-3-exercise'))
+        .status,
+      200,
+    )
+
+    const holder = async (email: string, stakeholderId: string) => {
+      const created = await (
+        await call(
+          'POST',
+          '/users',
+          {
+            email,
+            role: 'holder',
+            stakeholderId,
+            packageSeq: (await latest(admin)).seq,
+          },
+          admin,
+        )
+      ).json()
+      await call(
+        'POST',
+        `/invitations/${created.inviteUrl.split('/invite/')[1]}`,
+        { password: 'a long holder password' },
+      )
+      return signIn(email, 'a long holder password')
+    }
+    const download = async (auth: { cookie: string }) =>
+      (await call('GET', '/documents/exercise-notice/file', undefined, auth))
+        .status
+    assert.equal(await download(await holder('eve@example.com', 'sh-eve')), 200)
+    assert.equal(
+      await download(await holder('cleo@example.com', 'sh-cleo')),
+      404,
+    )
+  })
 })

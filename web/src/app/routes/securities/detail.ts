@@ -46,7 +46,7 @@ import {
 } from '@start-equity/engine/repurchase'
 import { filter } from 'rxjs'
 import { changeLines } from '../../components/changes'
-import { Documents } from '../../components/documents'
+import { DOCUMENTS, Documents } from '../../components/documents'
 import { Iso } from '../../components/iso'
 import { rightText } from '../../components/repurchase-right'
 import { REPURCHASE_TERMS } from '../../components/repurchase-terms'
@@ -55,6 +55,7 @@ import { formatMoney, formatQuantity, QuantityPipe } from '../../pipes/format'
 import {
   KindPipe,
   StatusAppearancePipe,
+  transactionAttachmentLabel,
   TransactionTypePipe,
 } from '../../pipes/labels'
 import { ApiService } from '../../services/api.service'
@@ -336,6 +337,7 @@ const MENU: [MenuAction, string][] = [
         </header>
         <table tuiTable class="g-table">
           @let full = service.snapshot();
+          @let attachments = admin || documented();
           <thead>
             <tr>
               <th tuiTh>Date</th>
@@ -345,7 +347,7 @@ const MENU: [MenuAction, string][] = [
                 <th tuiTh>Details</th>
               }
               <th tuiTh>Related</th>
-              @if (admin) {
+              @if (attachments) {
                 <th tuiTh></th>
               }
             </tr>
@@ -373,9 +375,37 @@ const MENU: [MenuAction, string][] = [
                     }
                   }
                 </td>
-                @if (admin) {
-                  <td tuiTd class="g-num">
-                    @if (row.reversible) {
+                @if (attachments) {
+                  <td
+                    tuiTd
+                    class="g-num"
+                    [class._empty]="!admin && !row.documentCount"
+                  >
+                    @if (row.documentCount; as count) {
+                      <button
+                        tuiButton
+                        appearance="flat"
+                        size="xs"
+                        iconStart="@tui.paperclip"
+                        [attr.aria-label]="
+                          count + (count === 1 ? ' document' : ' documents')
+                        "
+                        (click)="openDocuments(security, row)"
+                      >
+                        {{ count }}
+                      </button>
+                    } @else if (admin && row.documentCount === 0) {
+                      <button
+                        tuiIconButton
+                        appearance="flat"
+                        size="xs"
+                        iconStart="@tui.paperclip"
+                        (click)="openDocuments(security, row)"
+                      >
+                        Attach documents
+                      </button>
+                    }
+                    @if (admin && row.reversible) {
                       <button
                         tuiButton
                         appearance="flat"
@@ -680,19 +710,27 @@ export default class SecurityDetail {
     const details = new Map(raw?.transactions.map(tx => [tx.id, detailsOf(tx)]))
     return [...security.history]
       .sort((a, b) => a.date.localeCompare(b.date))
-      .map(({ id, date, objectType, amount, relatedIds }) => ({
-        id,
-        date,
-        objectType,
-        reversible: isReversible({ object_type: objectType }),
-        amount: formatAmount(amount),
-        details: details.get(id),
-        related: relatedIds.map(id => ({
+      .map(row => {
+        const { id, date, objectType, amount, relatedIds } = row
+        return {
           id,
-          label: securities?.get(id)?.customId ?? id,
-        })),
-      }))
+          date,
+          objectType,
+          documentCount: this.service.transactionDocumentCount(row),
+          reversible: isReversible({ object_type: objectType }),
+          amount: formatAmount(amount),
+          details: details.get(id),
+          related: relatedIds.map(id => ({
+            id,
+            label: securities?.get(id)?.customId ?? id,
+          })),
+        }
+      })
   })
+
+  protected readonly documented = computed(() =>
+    this.history().some(row => row.documentCount),
+  )
 
   protected readonly showSchedule = linkedSignal({
     source: this.id,
@@ -828,6 +866,24 @@ export default class SecurityDetail {
           security,
           action: 'reverse',
           removal: { id, date, objectType },
+        },
+      })
+      .subscribe()
+  }
+
+  protected openDocuments(
+    security: SecurityView,
+    { id, date, objectType }: { id: string; date: string; objectType: string },
+  ) {
+    this.dialogs
+      .open(DOCUMENTS, {
+        data: {
+          label: transactionAttachmentLabel(
+            security.customId,
+            objectType,
+            date,
+          ),
+          target: { kind: 'transaction', transactionId: id },
         },
       })
       .subscribe()

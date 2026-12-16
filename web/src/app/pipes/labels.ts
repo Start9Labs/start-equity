@@ -39,6 +39,12 @@ export class StatusAppearancePipe implements PipeTransform {
   }
 }
 
+export const transactionAttachmentLabel = (
+  security: string,
+  objectType: string,
+  date: string,
+): string => `${security} · ${transactionTypeLabel(objectType)} · ${date}`
+
 @Pipe({ name: 'transactionType' })
 export class TransactionTypePipe implements PipeTransform {
   transform = transactionTypeLabel

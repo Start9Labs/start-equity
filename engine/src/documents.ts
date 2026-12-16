@@ -1,5 +1,6 @@
 import {
   isIssuance,
+  isSecurityTransaction,
   type Document,
   type ObjectReference,
   type OcfObject,
@@ -8,10 +9,11 @@ import {
 import { OCF_COLLECTIONS } from './ocf/files.ts'
 import { EngineError, issuanceOf, type Package } from './package.ts'
 
-/** What a document is attached to: a security's issuance, a stakeholder, a plan, a valuation, or the company. */
+/** What a document is attached to: a security's issuance, another transaction, a stakeholder, a plan, a valuation, or the company. */
 export type DocumentTarget =
   | { kind: 'issuer' }
   | { kind: 'security'; securityId: string }
+  | { kind: 'transaction'; transactionId: string }
   | { kind: 'stakeholder'; stakeholderId: string }
   | { kind: 'plan'; planId: string }
   | { kind: 'valuation'; valuationId: string }
@@ -56,6 +58,10 @@ export function targetReference(
       const issuance = issuanceOf(pkg, target.securityId)
       return issuance && referenceOf(issuance)
     }
+    case 'transaction': {
+      const tx = pkg.transactions.find(t => t.id === target.transactionId)
+      return tx && !isIssuance(tx) ? referenceOf(tx) : undefined
+    }
     case 'stakeholder':
       return pkg.stakeholders.some(s => s.id === target.stakeholderId)
         ? { object_type: 'STAKEHOLDER', object_id: target.stakeholderId }
@@ -81,12 +87,25 @@ export function attachedTo(doc: Document, ref: ObjectReference): boolean {
 export const documentsFor = (pkg: Package, ref: ObjectReference) =>
   pkg.documents.filter(doc => attachedTo(doc, ref))
 
-/** Current attachments to the holder's record or issuances, independent of the viewing date. */
+/** Current attachments to the holder's record, issuances or their securities' other transactions, independent of the viewing date. */
 export function documentsForHolder(pkg: Package, stakeholderId: string) {
   const securities = new Map(
     pkg.transactions.flatMap(tx =>
       isIssuance(tx) && tx.stakeholder_id === stakeholderId
         ? [[referenceKey(referenceOf(tx)), tx.security_id] as const]
+        : [],
+    ),
+  )
+  const own = new Set(securities.values())
+  const transactions = new Map(
+    pkg.transactions.flatMap(tx =>
+      isSecurityTransaction(tx) && !isIssuance(tx) && own.has(tx.security_id)
+        ? [
+            [
+              referenceKey(referenceOf(tx)),
+              { id: tx.id, securityId: tx.security_id },
+            ] as const,
+          ]
         : [],
     ),
   )
@@ -99,9 +118,22 @@ export function documentsForHolder(pkg: Package, stakeholderId: string) {
       const id = securities.get(referenceKey(ref))
       return id === undefined ? [] : [id]
     })
+    const attachedTransactions = (doc.related_objects ?? []).flatMap(ref => {
+      const tx = transactions.get(referenceKey(ref))
+      return tx === undefined ? [] : [tx]
+    })
     const attachedToStakeholder = attachedTo(doc, stakeholder)
-    return securityIds.length || attachedToStakeholder
-      ? [{ doc, securityIds, attachedToStakeholder }]
+    return securityIds.length ||
+      attachedTransactions.length ||
+      attachedToStakeholder
+      ? [
+          {
+            doc,
+            securityIds,
+            transactions: attachedTransactions,
+            attachedToStakeholder,
+          },
+        ]
       : []
   })
 }

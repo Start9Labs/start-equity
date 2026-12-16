@@ -7,6 +7,7 @@ import {
 } from './decimal.ts'
 import { documentsFor, referenceOf } from './documents.ts'
 import { acceptance, customIdTaken, isAcceptance } from './issue.ts'
+import { transactionTypeLabel } from './labels.ts'
 import {
   accelerable,
   poolReturnFor,
@@ -549,7 +550,7 @@ export function reverseRemoval(pkg: Package, transactionId: string) {
   for (const tx of removed) {
     if (documentsFor(pkg, referenceOf(tx)).length) {
       throw new EngineError(
-        `${'custom_id' in tx ? tx.custom_id : tx.id} has documents attached`,
+        `${'custom_id' in tx ? tx.custom_id : `The ${transactionTypeLabel(tx.object_type).toLowerCase()}`} has documents attached`,
       )
     }
   }

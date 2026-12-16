@@ -4,12 +4,14 @@ import { RouterLink } from '@angular/router'
 import {
   documentName,
   isIssuance,
+  issuanceOf,
   objectName,
   MAX_DOCUMENT_BYTES,
   objectsByReference,
   referenceKey,
   type DocumentTarget,
   type ObjectReference,
+  type Package,
 } from '@start-equity/engine'
 import { TuiTable } from '@taiga-ui/addon-table'
 import {
@@ -24,11 +26,13 @@ import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
 import { DocumentActions } from '../../components/documents'
 import { matches, Search, searchText } from '../../components/search'
 import { SortBy } from '../../components/sort'
+import { transactionAttachmentLabel } from '../../pipes/labels'
 import { ApiService } from '../../services/api.service'
 import { CapTableService } from '../../services/cap-table.service'
 import { SessionService } from '../../services/session.service'
 
 function attachment(
+  pkg: Package,
   objects: ReturnType<typeof objectsByReference>,
   ref: ObjectReference,
 ) {
@@ -49,9 +53,26 @@ function attachment(
         link: ['/valuations', ref.object_id],
       }
     default:
-      return object && isIssuance(object)
-        ? { label: object.custom_id, link: ['/securities', object.security_id] }
-        : { label: ref.object_id, link: null }
+      if (object && isIssuance(object))
+        return {
+          label: object.custom_id,
+          link: ['/securities', object.security_id],
+        }
+      if (
+        object &&
+        'security_id' in object &&
+        typeof object.security_id === 'string'
+      )
+        return {
+          label: transactionAttachmentLabel(
+            issuanceOf(pkg, object.security_id)?.custom_id ??
+              object.security_id,
+            object.object_type,
+            String(object.date),
+          ),
+          link: ['/securities', object.security_id],
+        }
+      return { label: ref.object_id, link: null }
   }
 }
 
@@ -228,7 +249,7 @@ export default class AllDocuments {
           ...new Map(
             (doc.related_objects ?? []).map(ref => {
               const key = referenceKey(ref)
-              return [key, { key, ...attachment(objects, ref) }]
+              return [key, { key, ...attachment(pkg, objects, ref) }]
             }),
           ).values(),
         ],
