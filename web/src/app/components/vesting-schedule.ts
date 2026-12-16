@@ -42,7 +42,6 @@ import { injectContext, PolymorpheusComponent } from '@taiga-ui/polymorpheus'
 import { filter, map } from 'rxjs'
 import { CapTableService } from '../services/cap-table.service'
 import { newEntityId } from '../services/entity-id'
-import { ScheduleSecurities } from './schedule-securities'
 
 type Unit = 'DAYS' | 'MONTHS' | 'YEARS'
 
@@ -176,12 +175,6 @@ const STANDARD: SchedulePart[] = [
       } @else if (terms) {
         <p>{{ describe(terms) }}</p>
         <p>{{ editProblem }}</p>
-        @if (edit?.references; as references) {
-          <p>
-            Used by&ngsp;
-            <app-schedule-securities [securities]="references" />
-          </p>
-        }
       }
       @if (error(); as error) {
         <div tuiNotification appearance="negative">{{ error }}</div>
@@ -219,7 +212,6 @@ const STANDARD: SchedulePart[] = [
   `,
   imports: [
     ReactiveFormsModule,
-    ScheduleSecurities,
     TuiButton,
     TuiButtonLoading,
     TuiChevron,
