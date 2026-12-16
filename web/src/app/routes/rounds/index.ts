@@ -56,7 +56,9 @@ type Row = NonNullable<ReturnType<Rounds['rows']>>[number]
                   {{ row.name }}
                 </a>
               </td>
-              <td tuiTd data-label="Closing">{{ row.model.date }}</td>
+              <td tuiTd class="g-nowrap" data-label="Closing">
+                {{ row.model.date }}
+              </td>
               @if (row.problem) {
                 <td tuiTd colspan="2" data-label="Result">
                   <span
@@ -77,7 +79,11 @@ type Row = NonNullable<ReturnType<Rounds['rows']>>[number]
                 </td>
               }
               <td tuiTd data-label="Last saved">
-                {{ row.updatedAt.slice(0, 10) }} by {{ row.updatedBy ?? '–' }}
+                <span class="g-wrap">
+                  <time class="g-nowrap">{{ row.updatedAt.slice(0, 10) }}</time>
+                  &ngsp;by
+                  {{ row.updatedBy ?? '–' }}
+                </span>
               </td>
             </tr>
           } @empty {

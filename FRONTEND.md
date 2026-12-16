@@ -40,8 +40,10 @@ From the repo root: `npm run check`, `npm test`.
   root services import it. Root code reaches a subpath with `await import(…)` or `import type`.
 - Textfields default to size `s` (`app.config.ts`); only a `tuiForm="m"` raises them. A labelled
   textfield outside a `tuiForm` therefore takes the skill's size-`s` label pattern.
-- A list table's text cell holds its value in a `tuiFade` element (the cell's link, or a `span`), which
-  `.g-table` caps at 18rem on one line, so longer text fades and scrolls sideways. A column that
-  must wrap uses `g-wrap` instead, with the same cap even for unbroken text: the Securities
-  table's Kind, Holder and Plan, and the cap table's Stakeholder. A `td` ignores
-  `max-inline-size`, so the cap can't sit on the cell itself.
+- A list table's text cell holds its value in a `tuiFade` element (the cell's link, or a `span`) on
+  one line. `.g-table` caps how wide the value asks its column to be at 18rem, and the value fills
+  whatever width the column gets, so text fades and scrolls sideways only when the column is
+  narrower than it. A column that must wrap uses `g-wrap` instead, with the same cap even for
+  unbroken text: the Securities table's Kind, Holder and Plan, the cap table's Stakeholder, and
+  Activity's What and Details. Numeric cells (`g-num`) and values marked `g-nowrap` (such as dates)
+  also stay on one line. A `td` ignores `max-inline-size`, so the cap can't sit on the cell itself.

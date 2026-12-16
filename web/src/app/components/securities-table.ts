@@ -82,7 +82,9 @@ const TYPES: Partial<
           <td tuiTd data-label="Plan">
             <span class="g-wrap">{{ row.plan }}</span>
           </td>
-          <td tuiTd data-label="Issued">{{ row.security.date }}</td>
+          <td tuiTd class="g-nowrap" data-label="Issued">
+            {{ row.security.date }}
+          </td>
           <td tuiTd class="g-num" data-label="Quantity">{{ row.quantity }}</td>
           <td tuiTd class="g-num" data-label="Outstanding">
             {{ row.outstanding }}

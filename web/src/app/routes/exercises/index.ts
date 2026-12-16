@@ -67,7 +67,7 @@ type Row = ReturnType<Exercises['rows']>[number]
         <tbody>
           @for (row of rows() | tuiTableSort; track row.request.id) {
             <tr>
-              <td tuiTd>{{ row.requestedOn }}</td>
+              <td tuiTd class="g-nowrap">{{ row.requestedOn }}</td>
               <td tuiTd data-label="Security">
                 <a
                   tuiFade

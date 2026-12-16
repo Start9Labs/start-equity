@@ -76,7 +76,9 @@ type Row = NonNullable<ReturnType<Drafts['rows']>>[number]
               <td tuiTd data-label="Holder">
                 <span tuiFade>{{ row.holder }}</span>
               </td>
-              <td tuiTd data-label="Issue date">{{ row.date }}</td>
+              <td tuiTd class="g-nowrap" data-label="Issue date">
+                {{ row.date }}
+              </td>
               <td tuiTd class="g-num" data-label="Amount">
                 {{ row.amount }}
               </td>
@@ -89,7 +91,10 @@ type Row = NonNullable<ReturnType<Drafts['rows']>>[number]
                 </span>
               </td>
               <td tuiTd data-label="Last saved">
-                {{ row.savedOn }} by {{ row.updatedBy ?? '–' }}
+                <span class="g-wrap">
+                  <time class="g-nowrap">{{ row.savedOn }}</time>
+                  &ngsp;by {{ row.updatedBy ?? '–' }}
+                </span>
               </td>
             </tr>
           } @empty {

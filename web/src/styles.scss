@@ -45,7 +45,6 @@ ng-component {
   th,
   td {
     block-size: var(--tui-height-m);
-    padding: 0 1rem;
     text-align: start;
     // Taiga's tuiTh/tuiTd put a full border and an opaque background on every cell.
     background: transparent;
@@ -62,13 +61,17 @@ ng-component {
     font-weight: bold;
   }
 
+  // The cap limits how wide a column asks to be; the value still fills the width it gets.
   [tuiFade],
   .g-wrap {
     display: block;
     max-inline-size: 18rem;
+    min-inline-size: 100%;
   }
 
-  [tuiFade] {
+  [tuiFade],
+  td.g-num,
+  .g-nowrap {
     white-space: nowrap;
   }
 
@@ -150,15 +153,21 @@ tui-root._mobile .g-table {
     border: 0;
   }
 
-  td[data-label] [tuiFade],
-  td[data-label] .g-wrap {
+  td [tuiFade],
+  td .g-wrap {
     flex: 1 1 0;
     inline-size: 0;
+    min-inline-size: 0;
+  }
+
+  td[data-label] [tuiFade],
+  td[data-label] .g-wrap {
     text-align: end;
   }
 
   td[data-label]::before {
     content: attr(data-label);
+    white-space: normal;
     color: var(--tui-text-secondary);
     text-align: start;
   }
