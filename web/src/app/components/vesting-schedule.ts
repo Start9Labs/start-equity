@@ -22,6 +22,7 @@ import {
 import {
   TuiButton,
   type TuiDialogContext,
+  TuiDialogService,
   TuiError,
   TuiInput,
   TuiLabel,
@@ -30,6 +31,7 @@ import {
   TuiTitle,
 } from '@taiga-ui/core'
 import {
+  TUI_CONFIRM,
   TuiButtonLoading,
   TuiChevron,
   TuiDataListWrapper,
@@ -37,7 +39,7 @@ import {
 } from '@taiga-ui/kit'
 import { TuiForm, TuiHeader } from '@taiga-ui/layout'
 import { injectContext, PolymorpheusComponent } from '@taiga-ui/polymorpheus'
-import { map } from 'rxjs'
+import { filter, map } from 'rxjs'
 import { CapTableService } from '../services/cap-table.service'
 import { newEntityId } from '../services/entity-id'
 import { ScheduleSecurities } from './schedule-securities'
@@ -185,6 +187,18 @@ const STANDARD: SchedulePart[] = [
         <div tuiNotification appearance="negative">{{ error }}</div>
       }
       <footer>
+        @if (terms && !edit?.references) {
+          <button
+            tuiButton
+            appearance="flat-destructive"
+            type="button"
+            [disabled]="pending() !== null"
+            [loading]="pending() === 'delete'"
+            (click)="remove(terms.id)"
+          >
+            Delete schedule
+          </button>
+        }
         <button
           tuiButton
           appearance="flat"
@@ -193,7 +207,13 @@ const STANDARD: SchedulePart[] = [
         >
           Cancel
         </button>
-        <button tuiButton [loading]="saving()">Save</button>
+        <button
+          tuiButton
+          [disabled]="pending() !== null"
+          [loading]="pending() === 'save'"
+        >
+          Save
+        </button>
       </footer>
     </form>
   `,
@@ -237,7 +257,8 @@ class VestingScheduleDialog {
   protected readonly unitName = (unit: Unit) => UNITS[unit]
   protected readonly describe = describeVestingTerms
 
-  protected readonly saving = signal(false)
+  protected readonly pending = signal<'save' | 'delete' | null>(null)
+  private readonly dialogs = inject(TuiDialogService)
   protected readonly error = signal('')
 
   private part({ portion, length, unit, installments }: SchedulePart) {
@@ -313,7 +334,27 @@ class VestingScheduleDialog {
     )
   }
 
-  protected async submit() {
+  protected remove(id: string) {
+    this.dialogs
+      .open<boolean>(TUI_CONFIRM, {
+        label: 'Delete this schedule?',
+        size: 's',
+        data: {
+          content: 'No security uses it. The change log records its deletion.',
+          yes: 'Delete',
+          no: 'Keep',
+          appearance: ['primary-destructive', 'flat'],
+        },
+      })
+      .pipe(filter(Boolean))
+      .subscribe(() =>
+        this.commit('delete', () =>
+          this.capTable.removeVestingSchedule(id, this.basedOn),
+        ),
+      )
+  }
+
+  protected submit() {
     const name = this.form.controls.name.value
     const schedule = this.editProblem ? undefined : JSON.stringify(this.parts())
     const values = {
@@ -323,24 +364,28 @@ class VestingScheduleDialog {
     }
     tuiMarkControlAsTouchedAndValidate(this.form)
     if (values.schedule && this.problems().length) return
-    if (this.terms && !Object.keys(values).length) {
-      this.context.$implicit.complete()
-      return
-    }
-    this.saving.set(true)
-    this.error.set('')
-    try {
+    return this.commit('save', async () => {
+      if (this.terms && !Object.keys(values).length) return
       await this.capTable.saveObject(
         'vestingTerms',
         this.terms?.id ?? newEntityId(),
         this.basedOn,
         values,
       )
+    })
+  }
+
+  private async commit(action: 'save' | 'delete', write: () => Promise<void>) {
+    if (this.pending() !== null) return
+    this.pending.set(action)
+    this.error.set('')
+    try {
+      await write()
       this.context.$implicit.complete()
     } catch (error) {
       this.error.set((error as Error).message)
     } finally {
-      this.saving.set(false)
+      this.pending.set(null)
     }
   }
 }

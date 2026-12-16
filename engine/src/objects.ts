@@ -1,3 +1,4 @@
+import { documentsFor, referenceOf } from './documents.ts'
 import {
   changedFields,
   checkField,
@@ -131,6 +132,9 @@ export function vestingScheduleReferences(
   return references
 }
 
+const scheduleReferenceText = (count: number) =>
+  `${count} ${count === 1 ? 'security references' : 'securities reference'} this schedule`
+
 /** The editable parts of an existing schedule, or why only its name can change (R-VEST-12). */
 export function vestingScheduleEdit(
   pkg: Package,
@@ -144,10 +148,9 @@ export function vestingScheduleEdit(
     } {
   const references = vestingScheduleReferences(pkg).get(terms.id)
   if (references) {
-    const count = references.length
     return {
       references,
-      problem: `${count} ${count === 1 ? 'security references' : 'securities reference'} this schedule, so only its name can change. Modify a security to move it to another schedule.`,
+      problem: `${scheduleReferenceText(references.length)}, so only its name can change. Modify a security to move it to another schedule.`,
     }
   }
   const parts = scheduleParts(terms)
@@ -157,6 +160,30 @@ export function vestingScheduleEdit(
         problem:
           'The parts editor cannot reproduce this schedule. Only its name can change.',
       }
+}
+
+/** The package and removed schedule, or a refusal for a referenced schedule (R-VEST-12). */
+export function removeVestingSchedule(pkg: Package, id: string) {
+  const before = pkg.vestingTerms.find(t => t.id === id)
+  if (!before) throw new EngineError(`No vesting schedule ${id}`)
+  const references = vestingScheduleReferences(pkg).get(id)
+  if (references) {
+    throw new EngineError(
+      `${scheduleReferenceText(references.length)}, so it can't be deleted`,
+    )
+  }
+  if (documentsFor(pkg, referenceOf(before)).length) {
+    throw new EngineError(
+      "A document is attached to this schedule, so it can't be deleted",
+    )
+  }
+  return {
+    package: {
+      ...pkg,
+      vestingTerms: pkg.vestingTerms.filter(t => t.id !== id),
+    },
+    before,
+  }
 }
 
 /** Read as the schedule in words; written as its parts in JSON (R-VEST-10, R-VEST-11). */

@@ -17,6 +17,7 @@ import {
   MAX_DOCUMENT_BYTES,
   modifyIssuance,
   reverseRemoval,
+  removeVestingSchedule,
   saveObject,
   securityViews,
   snapshot,
@@ -338,6 +339,13 @@ export class CapTableService {
         },
         seq,
       )
+  }
+
+  async removeVestingSchedule(id: string, basedOn: number): Promise<void> {
+    const ledger = this.loadedLedger(basedOn)
+    const { seq } = await this.api.removeVestingSchedule(id, ledger.seq)
+    if (seq > (this.packageSeq() ?? 0))
+      this.acceptPackage(removeVestingSchedule(ledger.package, id).package, seq)
   }
 
   async issueDraft(edit: DraftEdit): Promise<SecurityIssuance> {

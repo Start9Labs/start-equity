@@ -230,15 +230,18 @@ rest. The terms round down cumulatively.
 
 **R-VEST-11.** A schedule's description is generated from its conditions. Only
 a chain of parts is described in sequence; other schedules name each relative
-condition's anchor.
+condition's anchor. A written fraction includes its exact percentage if it
+terminates, or its percentage rounded to two places and marked with `~`.
 (`describeVestingTerms`, terms.ts; `saveObject`, objects.ts)
 
 **R-VEST-12.** A schedule that a security names, or that the parts editor
 cannot represent, keeps its conditions and allocation type. Only its name can
-change. A security moves to another schedule by modification. Both the edit lock
-and the reference list count a named schedule even when explicit vestings
-override it.
-(`vestingScheduleReferences`, `vestingScheduleEdit`, `saveObject`, objects.ts)
+change. A security moves to another schedule by modification. A schedule can
+be deleted only if no issuance names it and no document is attached to it.
+The edit lock and the reference list count a named schedule even when explicit
+vestings override it.
+(`vestingScheduleReferences`, `vestingScheduleEdit`, `removeVestingSchedule`,
+`saveObject`, objects.ts)
 
 ## 6. Early exercise (EARLY)
 

@@ -74,7 +74,7 @@ test('a security names its vesting schedule and describes it', () => {
     {
       name: '4 years, 1 year cliff',
       description:
-        '1/4 after 12 months, then 3/4 in 36 equal monthly installments.',
+        '1/4 (25%) after 12 months, then 3/4 (75%) in 36 equal monthly installments.',
     },
   )
 })

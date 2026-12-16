@@ -26,6 +26,7 @@ const ACTIONS: Record<string, string> = {
   'object.added': 'Added',
   'stakeholder.terminated': 'Terminated',
   'object.edited': 'Edited',
+  'object.removed': 'Deleted',
   'ledger.appended': 'Recorded a transaction on',
   'cap_table.replaced': 'Replaced the cap table',
   'draft.deleted': 'Deleted a draft',

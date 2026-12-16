@@ -4,6 +4,7 @@ import { after, before, describe, test } from 'node:test'
 import {
   cancellation,
   classSplit,
+  emptyDraft,
   exercise,
   snapshot,
   transferStock,
@@ -350,6 +351,68 @@ describe('recording against a security', () => {
     assert.deepEqual(
       [entries[0].action, entries[0].subject, entries[0].label],
       ['stock_class.split', 'cls-common', 'Common Stock'],
+    )
+  })
+
+  test('an admin deletes a vesting schedule nothing uses', async () => {
+    const admin = await signIn('admin')
+    const { seq } = await latest(admin)
+    const schedule = JSON.stringify([
+      { portion: 'rest', length: 12, unit: 'MONTHS', installments: 12 },
+    ])
+    const added = await call(
+      'PUT',
+      '/objects/vestingTerms/vt-spare',
+      { basedOn: seq, values: { name: 'Spare', schedule } },
+      admin,
+    )
+    const addedSeq = (await added.json()).seq as number
+    const remove = (id: string, basedOn: number, cookie = admin) =>
+      call('DELETE', `/vesting-terms/${id}`, { basedOn }, cookie)
+    assert.equal((await remove('vt-4y-1y', addedSeq)).status, 422)
+    const fields = {
+      ...emptyDraft('equity_compensation', 'USD'),
+      vesting_terms_id: 'vt-spare',
+    }
+    const drafted = await call(
+      'PUT',
+      '/drafts/d-spare',
+      { basedOn: addedSeq, fields, revision: null },
+      admin,
+    )
+    assert.equal(drafted.status, 204)
+    const blocked = await remove('vt-spare', addedSeq)
+    assert.equal(blocked.status, 422)
+    assert.match((await blocked.json()).error, /A draft uses this schedule/)
+    assert.equal((await remove('vt-spare', addedSeq - 1)).status, 409)
+    assert.equal(
+      (await remove('vt-spare', addedSeq, await signIn('viewer'))).status,
+      403,
+    )
+    const replaced = await call(
+      'PUT',
+      '/package',
+      { package: (await latest(admin)).package, note: 'Reimported' },
+      admin,
+    )
+    assert.equal(replaced.status, 200)
+    const { seq: replacedSeq } = (await replaced.json()) as { seq: number }
+    const drafts = (await (
+      await call('GET', '/drafts', undefined, admin)
+    ).json()) as { id: string; current: boolean }[]
+    assert.equal(drafts.find(d => d.id === 'd-spare')?.current, false)
+    assert.equal((await remove('vt-spare', replacedSeq)).status, 200)
+    const now = await latest(admin)
+    assert.equal(
+      now.package.vestingTerms.some(t => t.id === 'vt-spare'),
+      false,
+    )
+    const { entries } = await (
+      await call('GET', '/activity', undefined, admin)
+    ).json()
+    assert.deepEqual(
+      [entries[0].action, entries[0].label],
+      ['object.removed', 'Spare'],
     )
   })
 

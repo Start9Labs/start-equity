@@ -128,6 +128,7 @@ export {
   objectFields,
   objectName,
   packageCurrency,
+  removeVestingSchedule,
   saveObject,
   vestingScheduleEdit,
   vestingScheduleReferences,
