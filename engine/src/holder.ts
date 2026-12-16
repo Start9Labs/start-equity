@@ -208,14 +208,20 @@ export function holderEquity(
   const classes = new Set(securities.map(security => security.stockClassId))
   const plans = new Set(securities.map(security => security.stockPlanId))
   const documents = documentsForHolder(pkg, stakeholderId).flatMap(
-    ({ doc, securityIds, attachedToStakeholder }) => {
+    ({ doc, securityIds, transactions, attachedToStakeholder }) => {
       const visibleSecurities = securityIds.filter(id => own.has(id))
-      return visibleSecurities.length || attachedToStakeholder
+      const transactionIds = transactions
+        .filter(tx => own.has(tx.securityId))
+        .map(tx => tx.id)
+      return visibleSecurities.length ||
+        transactionIds.length ||
+        attachedToStakeholder
         ? [
             {
               id: String(doc.id),
               name: documentName(doc),
               securityIds: visibleSecurities,
+              transactionIds,
               attachedToStakeholder,
             },
           ]

@@ -727,7 +727,10 @@ describe('reversing a cancellation or repurchase', () => {
         },
       ],
     }
-    refuses(() => reverseRemoval(pkg, removal.id), /has documents attached/)
+    refuses(
+      () => reverseRemoval(pkg, removal.id),
+      /The stock repurchase has documents attached/,
+    )
   })
 
   test('refuses what it cannot take back', () => {

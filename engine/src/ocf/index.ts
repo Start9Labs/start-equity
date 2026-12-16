@@ -201,7 +201,9 @@ export const relatedSecurityIds = (tx: SecurityTransaction): string[] => [
     : []),
 ]
 
-export const isIssuance = (object: OcfObject): object is SecurityIssuance =>
+export const isIssuance = (object: {
+  object_type: string
+}): object is SecurityIssuance =>
   object.object_type === 'TX_STOCK_ISSUANCE' ||
   object.object_type === 'TX_EQUITY_COMPENSATION_ISSUANCE' ||
   object.object_type === 'TX_PLAN_SECURITY_ISSUANCE' ||

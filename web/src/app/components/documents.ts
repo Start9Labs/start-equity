@@ -11,18 +11,20 @@ import { MAX_DOCUMENT_BYTES, type DocumentTarget } from '@start-equity/engine'
 import { TuiTable } from '@taiga-ui/addon-table'
 import {
   TuiButton,
+  type TuiDialogContext,
   TuiDialogService,
   TuiIcon,
   TuiLink,
   TuiNotification,
   TuiTitle,
 } from '@taiga-ui/core'
-import { TUI_CONFIRM, TuiFiles } from '@taiga-ui/kit'
+import { TUI_CONFIRM, TuiFade, TuiFiles } from '@taiga-ui/kit'
 import {
   TuiCardLarge,
   tuiCardOptionsProvider,
   TuiHeader,
 } from '@taiga-ui/layout'
+import { injectContext, PolymorpheusComponent } from '@taiga-ui/polymorpheus'
 import { filter } from 'rxjs'
 import { ApiService } from '../services/api.service'
 import { CapTableService } from '../services/cap-table.service'
@@ -76,21 +78,19 @@ export class DocumentActions {
   }
 }
 
-/** The documents attached to one object; admins attach and remove them here. */
+/** A target's documents to download; admins remove them and attach more. */
 @Component({
-  selector: 'app-documents',
+  selector: 'app-document-list',
   template: `
-    <header tuiHeader="body-l">
-      <tui-icon icon="@tui.paperclip" />
-      <h3 tuiTitle>{{ title() }}</h3>
-    </header>
     @if (documents().length) {
       <table tuiTable class="g-table">
         <tbody>
           @for (doc of documents(); track doc.id) {
             <tr>
               <td tuiTd>
-                <a tuiLink [href]="api.documentUrl(doc.id)">{{ doc.name }}</a>
+                <a tuiFade tuiLink [href]="api.documentUrl(doc.id)">
+                  {{ doc.name }}
+                </a>
               </td>
               @if (admin()) {
                 <td tuiTd class="actions">
@@ -137,8 +137,10 @@ export class DocumentActions {
     }
   `,
   styles: `
-    :host._empty {
-      display: none;
+    :host {
+      display: flex;
+      flex-direction: column;
+      gap: var(--t-space, 1rem);
     }
 
     .actions {
@@ -146,25 +148,18 @@ export class DocumentActions {
       text-align: end;
     }
   `,
-  host: { '[class._empty]': '!documents().length && !admin()' },
-  providers: [
-    DocumentActions,
-    tuiCardOptionsProvider({ space: 'compact', appearance: 'floating' }),
-  ],
-  hostDirectives: [TuiCardLarge],
+  providers: [DocumentActions],
   imports: [
     FormsModule,
     TuiButton,
+    TuiFade,
     TuiFiles,
-    TuiHeader,
-    TuiIcon,
     TuiLink,
     TuiNotification,
     TuiTable,
-    TuiTitle,
   ],
 })
-export class Documents {
+export class DocumentList {
   private readonly capTable = inject(CapTableService)
   private readonly session = inject(SessionService)
 
@@ -179,5 +174,62 @@ export class Documents {
   )
 
   public readonly target = input.required<DocumentTarget>()
+}
+
+/** The documents attached to one object; admins attach and remove them here. */
+@Component({
+  selector: 'app-documents',
+  template: `
+    <header tuiHeader="body-l">
+      <tui-icon icon="@tui.paperclip" />
+      <h3 tuiTitle>{{ title() }}</h3>
+    </header>
+    <app-document-list [target]="target()" />
+  `,
+  styles: `
+    :host._empty {
+      display: none;
+    }
+  `,
+  host: { '[class._empty]': 'empty()' },
+  providers: [
+    tuiCardOptionsProvider({ space: 'compact', appearance: 'floating' }),
+  ],
+  hostDirectives: [TuiCardLarge],
+  imports: [DocumentList, TuiHeader, TuiIcon, TuiTitle],
+})
+export class Documents {
+  private readonly capTable = inject(CapTableService)
+  private readonly session = inject(SessionService)
+
+  protected readonly empty = computed(
+    () =>
+      this.session.user()?.role !== 'admin' &&
+      !this.capTable.documents(this.target()).length,
+  )
+
+  public readonly target = input.required<DocumentTarget>()
   public readonly title = input('Documents')
 }
+
+/** One transaction's documents in a dialog, titled by what the transaction is. */
+@Component({
+  template: `
+    <header tuiHeader>
+      <hgroup tuiTitle>
+        <h2 [id]="context.id">Documents</h2>
+        <p tuiSubtitle>{{ context.data.label }}</p>
+      </hgroup>
+    </header>
+    <app-document-list [target]="context.data.target" />
+  `,
+  imports: [DocumentList, TuiHeader, TuiTitle],
+})
+class DocumentsDialog {
+  protected readonly context =
+    injectContext<
+      TuiDialogContext<void, { label: string; target: DocumentTarget }>
+    >()
+}
+
+export const DOCUMENTS = new PolymorpheusComponent(DocumentsDialog)

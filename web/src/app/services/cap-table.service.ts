@@ -11,11 +11,12 @@ import { ActivatedRoute, Router } from '@angular/router'
 import {
   documentArchive,
   documentName,
-  documentsFor,
   holdingView,
+  isIssuance,
   isIsoDate,
   MAX_DOCUMENT_BYTES,
   modifyIssuance,
+  referenceKey,
   reverseRemoval,
   removeVestingSchedule,
   saveObject,
@@ -32,6 +33,7 @@ import {
   type ObjectReference,
   type Package,
   type SecurityIssuance,
+  type SecurityView,
   type TerminationInput,
   type Transaction,
 } from '@start-equity/engine'
@@ -56,6 +58,8 @@ import { zipFiles } from './zip'
 
 /** The ledger's today: the server dates and validates by the UTC day. */
 export const ledgerToday = (): IsoDate => new Date().toISOString().slice(0, 10)
+
+type DocumentSummary = { id: string; name: string }
 
 @Service()
 export class CapTableService {
@@ -101,6 +105,26 @@ export class CapTableService {
   private readonly equity = computed(() =>
     this.holderResource.hasValue() ? this.holderResource.value() : undefined,
   )
+
+  /** Holder keys are transaction IDs; package keys are typed OCF references. */
+  private readonly documentIndex = computed(() => {
+    const view = this.equity()
+    const entries = view
+      ? view.documents.map(doc => ({ doc, keys: doc.transactionIds }))
+      : (this.package()?.documents ?? []).map(doc => ({
+          doc: { id: String(doc.id), name: documentName(doc) },
+          keys: (doc.related_objects ?? []).map(referenceKey),
+        }))
+    const index = new Map<string, DocumentSummary[]>()
+    for (const { doc, keys } of entries) {
+      for (const key of new Set(keys)) {
+        const documents = index.get(key)
+        if (documents) documents.push(doc)
+        else index.set(key, [doc])
+      }
+    }
+    return index
+  })
 
   /** The stakeholder link in the same lineage as the displayed cap table. */
   readonly ownStakeholder = computed(() => {
@@ -188,25 +212,39 @@ export class CapTableService {
   }
 
   /** The documents attached to a target that the signed-in user may open. */
-  documents(target: DocumentTarget): { id: string; name: string }[] {
+  documents(target: DocumentTarget): readonly DocumentSummary[] {
     const view = this.equity()
     if (view) {
-      return view.documents.filter(doc =>
-        target.kind === 'security'
-          ? doc.securityIds.includes(target.securityId)
-          : target.kind === 'stakeholder' &&
-            target.stakeholderId === view.stakeholder.id &&
-            doc.attachedToStakeholder,
-      )
+      switch (target.kind) {
+        case 'transaction':
+          return this.documentIndex().get(target.transactionId) ?? []
+        case 'security':
+          return view.documents.filter(doc =>
+            doc.securityIds.includes(target.securityId),
+          )
+        case 'stakeholder':
+          return target.stakeholderId === view.stakeholder.id
+            ? view.documents.filter(doc => doc.attachedToStakeholder)
+            : []
+        default:
+          return []
+      }
     }
     const pkg = this.package()
     const ref = pkg && targetReference(pkg, target)
-    return pkg && ref
-      ? documentsFor(pkg, ref).map(doc => ({
-          id: String(doc.id),
-          name: documentName(doc),
-        }))
-      : []
+    return ref ? (this.documentIndex().get(referenceKey(ref)) ?? []) : []
+  }
+
+  /** The visible attachment count. Undefined for an issuance. */
+  transactionDocumentCount({
+    id,
+    objectType,
+  }: SecurityView['history'][number]): number | undefined {
+    if (isIssuance({ object_type: objectType })) return undefined
+    const key = this.equity()
+      ? id
+      : referenceKey({ object_type: objectType, object_id: id })
+    return this.documentIndex().get(key)?.length ?? 0
   }
 
   holding(id: string) {

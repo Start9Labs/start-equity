@@ -7,6 +7,7 @@ import {
   documentCollectionProblem,
   documentName,
   documentsFor,
+  documentsForHolder,
   matchDocument,
   targetReference,
 } from './documents.ts'
@@ -66,6 +67,24 @@ describe('documents', () => {
       }),
       undefined,
     )
+    assert.deepEqual(
+      targetReference(referenceCompany, {
+        kind: 'transaction',
+        transactionId: 'tx-sec-opt-3-exercise',
+      }),
+      {
+        object_type: 'TX_EQUITY_COMPENSATION_EXERCISE',
+        object_id: 'tx-sec-opt-3-exercise',
+      },
+    )
+    for (const transactionId of ['tx-sec-opt-1', 'tx-none'])
+      assert.equal(
+        targetReference(referenceCompany, {
+          kind: 'transaction',
+          transactionId,
+        }),
+        undefined,
+      )
   })
 
   test('a file is matched by the IDs and names in its path', () => {
@@ -140,6 +159,23 @@ describe('documents', () => {
         },
       ])!,
       /No STAKEHOLDER tx-sec-cs-3/,
+    )
+    const repurchase = targetReference(referenceCompany, {
+      kind: 'transaction',
+      transactionId: 'tx-sec-cs-3-repurchase',
+    })!
+    const notice = document('doc-2', 'repurchase notice.pdf', [repurchase])
+    assert.equal(attachmentProblem(referenceCompany, [notice]), undefined)
+    assert.match(
+      attachmentProblem(referenceCompany, [
+        {
+          ...notice,
+          related_objects: [
+            { ...repurchase, object_type: 'TX_STOCK_TRANSFER' },
+          ],
+        },
+      ])!,
+      /No TX_STOCK_TRANSFER tx-sec-cs-3-repurchase/,
     )
     const pkg = { ...referenceCompany, documents: [certificate] }
     assertValidOcf(pkg)
@@ -227,14 +263,62 @@ describe('documents', () => {
         id: 'own',
         name: 'grant.pdf',
         securityIds: ['sec-opt-1'],
+        transactionIds: [],
         attachedToStakeholder: false,
       },
       {
         id: 'record',
         name: 'offer.pdf',
         securityIds: ['sec-opt-1'],
+        transactionIds: [],
         attachedToStakeholder: true,
       },
     ])
+  })
+
+  test("a holder sees a document on their security's transaction exactly when they see the security's own", () => {
+    const pkg = {
+      ...referenceCompany,
+      documents: [
+        document('grant', 'grant.pdf', [
+          {
+            object_type: 'TX_EQUITY_COMPENSATION_ISSUANCE',
+            object_id: 'tx-sec-opt-3',
+          },
+        ]),
+        document('exercise', 'exercise notice.pdf', [
+          {
+            object_type: 'TX_EQUITY_COMPENSATION_EXERCISE',
+            object_id: 'tx-sec-opt-3-exercise',
+          },
+        ]),
+        document('transfer', 'stock assignment.pdf', [
+          {
+            object_type: 'TX_STOCK_TRANSFER',
+            object_id: 'tx-sec-cs-1-transfer',
+          },
+        ]),
+      ],
+    }
+    const visible = (stakeholderId: string, asOf: string) =>
+      holderEquity(pkg, stakeholderId, asOf)?.documents.map(doc => [
+        doc.id,
+        doc.securityIds,
+        doc.transactionIds,
+      ])
+    assert.deepEqual(visible('sh-eve', '2025-03-30'), [])
+    assert.deepEqual(visible('sh-eve', '2025-03-31'), [
+      ['grant', ['sec-opt-3'], []],
+      ['exercise', [], ['tx-sec-opt-3-exercise']],
+    ])
+    assert.deepEqual(visible('sh-ada', '2025-01-01'), [
+      ['transfer', [], ['tx-sec-cs-1-transfer']],
+    ])
+    assert.deepEqual(visible('sh-ira', '2025-01-01'), [])
+    assert.deepEqual(visible('sh-cleo', '2025-03-31'), [])
+    assert.deepEqual(
+      documentsForHolder(pkg, 'sh-eve').map(({ doc }) => doc.id),
+      ['grant', 'exercise'],
+    )
   })
 })
