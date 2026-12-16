@@ -6,12 +6,14 @@ import { snapshot, validateAppendedVesting, validateLedger } from './ledger.ts'
 import {
   isIssuance,
   isVestingTransaction,
+  type TerminationWindow,
   type VestingTerms,
 } from './ocf/index.ts'
 import { assertValidOcf } from './ocf/validate.testing.ts'
 import { EngineError, withTransactions, type Package } from './package.ts'
 import { repurchase } from './record.ts'
 import {
+  describeRepurchaseTerms,
   repurchaseRights,
   repurchaseTermsProblem,
   type RepurchaseTerms,
@@ -54,11 +56,14 @@ const fixtureThrough = (date: string): Package => {
 }
 
 /** Cleo, holding RSA CS-3 (100,000 at $0.001, half vested), leaves on June 1, 2024. */
-const departed = (pkg: Package = referenceCompany) =>
+const departed = (
+  pkg: Package = referenceCompany,
+  type: TerminationWindow['reason'] = 'VOLUNTARY_OTHER',
+) =>
   terminate(
     pkg,
     'sh-cleo',
-    { date: '2024-06-01', type: 'VOLUNTARY_OTHER', relationship: '' },
+    { date: '2024-06-01', type, relationship: '' },
     '2026-01-01',
     ids(),
   ).package
@@ -638,7 +643,7 @@ describe('repurchase rights', () => {
     assert.equal(
       repurchaseTermsProblem({
         unvested: null,
-        vested: { price: 'COST', period: 1, period_type: 'DAYS' },
+        vested: { price: 'FORFEIT', period: 1, period_type: 'DAYS' },
       }),
       'Invalid price for vested shares',
     )
@@ -648,6 +653,138 @@ describe('repurchase rights', () => {
         vested: null,
       }),
       'The unvested right needs a whole number of periods, at most 100 years',
+    )
+  })
+
+  test('R-REPO-1: terms may replace both rights for a termination type, once per type', () => {
+    const cause = {
+      reason: 'INVOLUNTARY_WITH_CAUSE',
+      unvested: { price: 'FORFEIT', period: 0, period_type: 'DAYS' },
+      vested: {
+        price: 'LOWER_OF_COST_AND_FMV',
+        period: 6,
+        period_type: 'MONTHS',
+      },
+    } as const
+    assert.equal(
+      repurchaseTermsProblem({ ...planTerms, overrides: [cause] }),
+      undefined,
+    )
+    assert.equal(
+      repurchaseTermsProblem({
+        unvested: null,
+        vested: { price: 'COST', period: 1, period_type: 'YEARS' },
+        overrides: [],
+      }),
+      undefined,
+    )
+    assert.equal(
+      repurchaseTermsProblem({ ...planTerms, overrides: [cause, cause] }),
+      'Two sets of terms for For cause',
+    )
+    assert.equal(
+      repurchaseTermsProblem({
+        ...planTerms,
+        overrides: [{ ...cause, reason: 'FIRED' }],
+      }),
+      'Invalid termination type',
+    )
+    assert.equal(
+      repurchaseTermsProblem({
+        ...planTerms,
+        overrides: [
+          { ...cause, vested: { ...cause.vested, price: 'FORFEIT' } },
+        ],
+      }),
+      'For cause: Invalid price for vested shares',
+    )
+    assert.equal(
+      repurchaseTermsProblem({
+        ...planTerms,
+        overrides: [{ ...cause, note: 'x' }],
+      }),
+      'Unexpected fields in the terms for For cause',
+    )
+    assert.equal(
+      describeRepurchaseTerms({ ...planTerms, overrides: [cause] }),
+      'Unvested at cost, within 90 days; vested at fair market value, within 6 months. For cause: unvested forfeited, within 0 days; vested at the lower of cost and fair market value, within 6 months',
+    )
+  })
+
+  test('R-REPO-4: the termination’s type picks its rights, else the general ones', () => {
+    const terms = book({
+      ...planTerms,
+      overrides: [
+        {
+          reason: 'INVOLUNTARY_WITH_CAUSE',
+          unvested: null,
+          vested: {
+            price: 'LOWER_OF_COST_AND_FMV',
+            period: 1,
+            period_type: 'YEARS',
+          },
+        },
+      ],
+    })
+    const typed = (pkg: Package) =>
+      rightsOn(pkg, terms, '2024-06-01').map(r => ({
+        shares: r.shares,
+        type: r.terminationType,
+        price: r.pricePerShare?.amount,
+        deadline: r.deadline,
+      }))
+    assert.deepEqual(
+      typed(departed(referenceCompany, 'INVOLUNTARY_WITH_CAUSE')),
+      [
+        {
+          shares: 'vested',
+          type: 'INVOLUNTARY_WITH_CAUSE',
+          price: '0.001',
+          deadline: '2025-06-01',
+        },
+      ],
+    )
+    assert.deepEqual(typed(departed()), [
+      {
+        shares: 'unvested',
+        type: 'VOLUNTARY_OTHER',
+        price: '0.001',
+        deadline: '2024-08-30',
+      },
+      {
+        shares: 'vested',
+        type: 'VOLUNTARY_OTHER',
+        price: '0.1',
+        deadline: '2024-12-01',
+      },
+    ])
+  })
+
+  test('R-REPO-2: a certificate’s own terms replace its plan’s for every termination type', () => {
+    const own: RepurchaseTerms = {
+      unvested: null,
+      vested: { price: 'FMV', period: 30, period_type: 'DAYS' },
+    }
+    const terms = book(
+      {
+        ...planTerms,
+        overrides: [
+          {
+            reason: 'INVOLUNTARY_WITH_CAUSE',
+            unvested: null,
+            vested: { price: 'COST', period: 1, period_type: 'YEARS' },
+          },
+        ],
+      },
+      { 'sec-cs-3': own },
+    )
+    assert.deepEqual(
+      summary(
+        departed(referenceCompany, 'INVOLUNTARY_WITH_CAUSE'),
+        terms,
+        '2024-06-01',
+      ).map(r => [r.shares, r.price, r.deadline]),
+      [['vested', '0.1', '2024-07-01']],
     )
   })
 })

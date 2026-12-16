@@ -18,12 +18,16 @@ import {
   type Monetary,
   type Ratio,
   type StockIssuance,
+  type TerminationWindow,
 } from './ocf/index.ts'
 import type { Package } from './package.ts'
 import { vestedRepurchaseBalance } from './stock-balance.ts'
+import { isTerminationType, TERMINATION_TYPES } from './termination.ts'
 import { splitsSinceValuation, valuationAt } from './valuation.ts'
 
 export { describePeriod, type PeriodType } from './dates.ts'
+
+type TerminationWindowType = TerminationWindow['reason']
 
 /** How the company pays for the shares it takes back: nothing when forfeited. */
 export type RepurchasePrice =
@@ -34,7 +38,7 @@ export const REPURCHASE_PRICES: Record<
   readonly RepurchasePrice[]
 > = {
   unvested: ['COST', 'LOWER_OF_COST_AND_FMV', 'FORFEIT'],
-  vested: ['FMV'],
+  vested: ['FMV', 'LOWER_OF_COST_AND_FMV', 'COST'],
 }
 
 /** A right the company holds from a holder's termination, for a period after it. */
@@ -45,10 +49,26 @@ export interface RepurchaseRight {
 }
 
 /** The company's rights over shares a departing holder keeps; null where it has none. */
-export interface RepurchaseTerms {
+export interface RepurchaseRights {
   unvested: RepurchaseRight | null
   vested: RepurchaseRight | null
 }
+
+/** Rights that replace the general ones after one type of termination. */
+export type RepurchaseOverride = RepurchaseRights & {
+  reason: TerminationWindowType
+}
+
+export interface RepurchaseTerms extends RepurchaseRights {
+  /** At most one per termination type; absent on terms saved without any. */
+  overrides?: RepurchaseOverride[]
+}
+
+/** The rights the terms give after a termination of this type. */
+export const rightsFor = (
+  terms: RepurchaseTerms,
+  reason: TerminationWindowType,
+): RepurchaseRights => terms.overrides?.find(o => o.reason === reason) ?? terms
 
 /** Terms by plan, and the certificates that set their own. */
 export interface RepurchaseTermsBook {
@@ -94,15 +114,45 @@ function rightProblem(
     : `Unexpected fields in the ${shares} right`
 }
 
-/** Why the value isn't repurchase terms, or undefined when it is. */
-export function repurchaseTermsProblem(value: unknown): string | undefined {
-  if (!value || typeof value !== 'object') return 'Expected repurchase terms'
-  const { unvested, vested, ...rest } = value as Record<string, unknown>
-  if (Object.keys(rest).length) return 'Unexpected fields in repurchase terms'
+function rightsProblem(value: Record<string, unknown>): string | undefined {
+  const { unvested, vested } = value
   if (unvested === undefined || vested === undefined) {
     return 'Repurchase terms name both unvested and vested shares'
   }
   return rightProblem(unvested, 'unvested') ?? rightProblem(vested, 'vested')
+}
+
+/** Why the value isn't repurchase terms, or undefined when it is. */
+export function repurchaseTermsProblem(value: unknown): string | undefined {
+  if (!value || typeof value !== 'object') return 'Expected repurchase terms'
+  const { unvested, vested, overrides, ...rest } = value as Record<
+    string,
+    unknown
+  >
+  if (Object.keys(rest).length) return 'Unexpected fields in repurchase terms'
+  const problem = rightsProblem({ unvested, vested })
+  if (problem !== undefined || overrides === undefined) return problem
+  if (!Array.isArray(overrides)) return 'Expected overrides by termination type'
+  const reasons = new Set<string>()
+  for (const override of overrides) {
+    const { reason, unvested, vested, ...extra } = (override ?? {}) as Record<
+      string,
+      unknown
+    >
+    if (!isTerminationType(reason)) return 'Invalid termination type'
+    if (reasons.has(reason)) {
+      return `Two sets of terms for ${TERMINATION_TYPES[reason]}`
+    }
+    reasons.add(reason)
+    if (Object.keys(extra).length) {
+      return `Unexpected fields in the terms for ${TERMINATION_TYPES[reason]}`
+    }
+    const problem = rightsProblem({ unvested, vested })
+    if (problem !== undefined) {
+      return `${TERMINATION_TYPES[reason]}: ${problem}`
+    }
+  }
+  return undefined
 }
 
 export const REPURCHASE_PRICE_LABELS: Record<RepurchasePrice, string> = {
@@ -112,17 +162,22 @@ export const REPURCHASE_PRICE_LABELS: Record<RepurchasePrice, string> = {
   FORFEIT: 'forfeited',
 }
 
-/** The terms in one sentence, for the change log and summaries. */
-export function describeRepurchaseTerms({
-  unvested,
-  vested,
-}: RepurchaseTerms): string {
+const describeRights = ({ unvested, vested }: RepurchaseRights) => {
   const part = (shares: string, right: RepurchaseRight | null) =>
     !right
       ? `${shares}: no right`
       : `${shares} ${REPURCHASE_PRICE_LABELS[right.price]}, within ${describePeriod(right.period, right.period_type)}`
   return `${part('Unvested', unvested)}; ${part('vested', vested)}`
 }
+
+/** The terms in words, for the change log and summaries. */
+export const describeRepurchaseTerms = (terms: RepurchaseTerms): string =>
+  [
+    describeRights(terms),
+    ...(terms.overrides ?? []).map(
+      o => `${TERMINATION_TYPES[o.reason]}: ${describeRights(o).toLowerCase()}`,
+    ),
+  ].join('. ')
 
 interface BoundTerms {
   terms: RepurchaseTerms
@@ -182,6 +237,7 @@ export type OpenRepurchaseRight = RightQuote & {
   /** The date in whose share units this right is quoted. */
   asOf: IsoDate
   terminated: IsoDate
+  terminationType: TerminationWindowType
   shares: 'unvested' | 'vested'
   quantity: string
   /** Why this tranche cannot be recorded at the quoted date, apart from price. */
@@ -300,14 +356,15 @@ export function repurchaseRights(
 ): OpenRepurchaseRight[] {
   const { asOf, securities } = state
   const terminations = pkg.transactions
-    .flatMap(tx =>
-      tx.object_type === 'CE_STAKEHOLDER_STATUS' &&
-      terminationReason(tx.new_status) &&
-      tx.date <= asOf &&
-      (stakeholderId === undefined || tx.stakeholder_id === stakeholderId)
-        ? [{ stakeholderId: tx.stakeholder_id, date: tx.date }]
-        : [],
-    )
+    .flatMap(tx => {
+      if (tx.object_type !== 'CE_STAKEHOLDER_STATUS') return []
+      const type = terminationReason(tx.new_status)
+      return type &&
+        tx.date <= asOf &&
+        (stakeholderId === undefined || tx.stakeholder_id === stakeholderId)
+        ? [{ stakeholderId: tx.stakeholder_id, date: tx.date, type }]
+        : []
+    })
     .sort((a, b) => a.date.localeCompare(b.date))
   if (!terminations.length) return []
   const rights: OpenRepurchaseRight[] = []
@@ -325,14 +382,16 @@ export function repurchaseRights(
       sec,
     )
     if (!effective) continue
-    const terminated = terminations.find(
+    const termination = terminations.find(
       t => t.stakeholderId === sec.stakeholderId && t.date >= issued,
-    )?.date
-    if (!terminated) continue
+    )
+    if (!termination) continue
+    const { date: terminated, type: terminationType } = termination
     const from =
       exerciseDate && exerciseDate > terminated ? exerciseDate : terminated
+    const granted = rightsFor(effective.terms, terminationType)
     for (const shares of ['unvested', 'vested'] as const) {
-      const right = effective.terms[shares]
+      const right = granted[shares]
       const quantity = sec[shares]
       if (!right || quantity.isZero()) continue
       const deadline = addPeriod(from, right.period, right.period_type)
@@ -353,6 +412,7 @@ export function repurchaseRights(
         stakeholderId: sec.stakeholderId,
         asOf,
         terminated,
+        terminationType,
         shares,
         quantity: quantity.toFixed(),
         ...priceFor(pkg, issuance, sec.splits, right.price, terminated, asOf),

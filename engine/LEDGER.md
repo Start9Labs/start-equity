@@ -441,13 +441,15 @@ alone. (`expireOptions`, termination.ts)
 
 **R-REPO-1.** Repurchase terms travel beside the package, by plan and by
 certificate. Unvested shares take cost, the lower of cost and fair market
-value, or forfeiture; vested shares take fair market value; each right has a
-whole period of at most 100 years, and `null` means no right.
-(`repurchaseTermsProblem`, repurchase.ts)
+value, or forfeiture; vested shares take fair market value, cost, or the lower
+of the two; each right has a whole period of at most 100 years, and `null`
+means no right. Terms may replace both rights for particular termination types,
+once per type. (`repurchaseTermsProblem`, repurchase.ts)
 
 **R-REPO-2.** A certificate's effective terms are its own, else the first
 recorded on the sources its continuations lead back to, nearest first, else its
-plan's. (`certificateRepurchaseTerms`, repurchase.ts)
+plan's. The effective terms apply whole: a certificate's own terms replace its
+plan's for every termination type. (`certificateRepurchaseTerms`, repurchase.ts)
 
 **R-REPO-3.** A certificate falls under its holder's first termination on or
 after the issue date of the original its continuations lead back to. Its period
@@ -456,7 +458,9 @@ runs from the later of that termination and the nearest exercise on that path.
 
 **R-REPO-4.** A right is open while its last day is on or after the snapshot
 date, over the certificate's unvested or vested shares in that snapshot, under
-the current terms. (`repurchaseRights`, repurchase.ts)
+the current terms: those the terms give the type of the termination the
+certificate falls under (R-REPO-3), else their general ones.
+(`repurchaseRights`, `rightsFor`, repurchase.ts)
 
 **R-REPO-5.** Cost is the certificate's own issue price; fair market value is
 the class's latest valuation on or before the termination. Both are quoted per
