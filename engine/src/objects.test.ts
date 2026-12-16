@@ -29,24 +29,38 @@ const valid = (pkg: Package) => {
 }
 
 describe('issuer', () => {
-  test('the formation subdivision can switch between code and name', () => {
+  test('one state or province field stores a code or a name, never both', () => {
     const { id } = referenceCompany.issuer
+    const field = (pkg: Package) =>
+      objectFields(pkg, 'issuer').find(
+        f => f.key === 'subdivision_of_formation',
+      )?.value
+    assert.equal(field(referenceCompany), 'DE')
     const named = valid(
       saveObject(referenceCompany, 'issuer', id, {
-        country_subdivision_of_formation: '',
-        country_subdivision_name_of_formation: 'Delaware',
+        subdivision_of_formation: 'New South Wales',
       }).package,
     )
     assert.equal(named.issuer.country_subdivision_of_formation, undefined)
-    assert.equal(named.issuer.country_subdivision_name_of_formation, 'Delaware')
-    const coded = valid(
-      saveObject(named, 'issuer', id, {
-        country_subdivision_of_formation: 'DE',
-        country_subdivision_name_of_formation: '',
-      }).package,
+    assert.equal(
+      named.issuer.country_subdivision_name_of_formation,
+      'New South Wales',
     )
-    assert.equal(coded.issuer.country_subdivision_of_formation, 'DE')
+    assert.equal(field(named), 'New South Wales')
+    const coded = valid(
+      saveObject(named, 'issuer', id, { subdivision_of_formation: 'NSW' })
+        .package,
+    )
+    assert.equal(coded.issuer.country_subdivision_of_formation, 'NSW')
     assert.equal(coded.issuer.country_subdivision_name_of_formation, undefined)
+    const cleared = valid(
+      saveObject(coded, 'issuer', id, { subdivision_of_formation: '' }).package,
+    )
+    assert.equal(cleared.issuer.country_subdivision_of_formation, undefined)
+    assert.equal(
+      cleared.issuer.country_subdivision_name_of_formation,
+      undefined,
+    )
   })
 })
 

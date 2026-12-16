@@ -248,18 +248,22 @@ const OBJECTS = {
           object['country_of_formation'] = value.toUpperCase()
         },
       },
-      field(
-        'country_subdivision_of_formation',
-        'State or province (code)',
-        'text',
-        true,
-      ),
-      field(
-        'country_subdivision_name_of_formation',
-        'State or province (name, if no code)',
-        'text',
-        true,
-      ),
+      {
+        ...field('subdivision_of_formation', 'State or province', 'text', true),
+        get: object =>
+          text(object['country_subdivision_of_formation']) ||
+          text(object['country_subdivision_name_of_formation']),
+        // OCF keeps a code (ISO 3166-2, e.g. DE) apart from a name for places without one.
+        set: (object, value) => {
+          const code = /^[A-Z0-9]{1,3}$/.test(value)
+          setText(object, 'country_subdivision_of_formation', code ? value : '')
+          setText(
+            object,
+            'country_subdivision_name_of_formation',
+            code ? '' : value,
+          )
+        },
+      },
       {
         ...field('email', 'Email', 'email', true),
         get: object =>
