@@ -4,7 +4,7 @@ import { EngineError } from '@start-equity/engine'
 import { proForma } from '@start-equity/engine/round'
 import { TuiTable } from '@taiga-ui/addon-table'
 import { TuiButton, TuiIcon, TuiLink, TuiTitle } from '@taiga-ui/core'
-import { TuiBadge, TuiSkeleton } from '@taiga-ui/kit'
+import { TuiBadge, TuiFade, TuiSkeleton } from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
 import { SortBy } from '../../components/sort'
 import { CapTableService } from '../../services/cap-table.service'
@@ -52,7 +52,7 @@ type Row = NonNullable<ReturnType<Rounds['rows']>>[number]
           @for (row of rows() ?? [] | tuiTableSort; track row.id) {
             <tr>
               <td tuiTd>
-                <a tuiLink [routerLink]="['/rounds', row.id]">
+                <a tuiFade tuiLink [routerLink]="['/rounds', row.id]">
                   {{ row.name }}
                 </a>
               </td>
@@ -100,6 +100,7 @@ type Row = NonNullable<ReturnType<Rounds['rows']>>[number]
     TuiBlockStatus,
     TuiButton,
     TuiCardLarge,
+    TuiFade,
     TuiHeader,
     TuiIcon,
     TuiLink,

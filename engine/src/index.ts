@@ -145,6 +145,7 @@ export {
   type ScheduleUnit,
 } from './terms.ts'
 export {
+  AWARD_TYPE_LABELS,
   CONVERTIBLE_TERM_LABELS,
   relationshipLabel,
   transactionTypeLabel,

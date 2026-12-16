@@ -11,7 +11,7 @@ import {
   TuiNotification,
   TuiTitle,
 } from '@taiga-ui/core'
-import { TUI_CONFIRM } from '@taiga-ui/kit'
+import { TUI_CONFIRM, TuiFade } from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
 import { filter } from 'rxjs'
 import {
@@ -89,7 +89,9 @@ interface WindowsPreview {
             <tbody>
               @for (plan of plans() | tuiTableSort; track plan.key) {
                 <tr>
-                  <td tuiTd>{{ plan.name }}</td>
+                  <td tuiTd>
+                    <span tuiFade>{{ plan.name }}</span>
+                  </td>
                   <td tuiTd class="g-num" data-label="Reserved">
                     {{ plan.value.reserved | quantity }}
                   </td>
@@ -211,6 +213,7 @@ interface WindowsPreview {
     TuiCardLarge,
     TuiDataList,
     TuiDropdown,
+    TuiFade,
     TuiHeader,
     TuiIcon,
     TuiLoader,

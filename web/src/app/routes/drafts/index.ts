@@ -10,7 +10,7 @@ import {
   TuiLink,
   TuiTitle,
 } from '@taiga-ui/core'
-import { TuiBadge, TuiSkeleton } from '@taiga-ui/kit'
+import { TuiBadge, TuiFade, TuiSkeleton } from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
 import { matches, Search, searchText } from '../../components/search'
 import { SortBy } from '../../components/sort'
@@ -66,12 +66,16 @@ type Row = NonNullable<ReturnType<Drafts['rows']>>[number]
           @for (row of rows() ?? [] | tuiTableSort; track row.id) {
             <tr>
               <td tuiTd>
-                <a tuiLink [routerLink]="['/drafts', row.id]">
+                <a tuiFade tuiLink [routerLink]="['/drafts', row.id]">
                   {{ row.customId }}
                 </a>
               </td>
-              <td tuiTd data-label="Kind">{{ row.kind }}</td>
-              <td tuiTd data-label="Holder">{{ row.holder }}</td>
+              <td tuiTd data-label="Kind">
+                <span tuiFade>{{ row.kind }}</span>
+              </td>
+              <td tuiTd data-label="Holder">
+                <span tuiFade>{{ row.holder }}</span>
+              </td>
               <td tuiTd data-label="Issue date">{{ row.date }}</td>
               <td tuiTd class="g-num" data-label="Amount">
                 {{ row.amount }}
@@ -114,6 +118,7 @@ type Row = NonNullable<ReturnType<Drafts['rows']>>[number]
     TuiCardLarge,
     TuiDataList,
     TuiDropdown,
+    TuiFade,
     TuiHeader,
     TuiIcon,
     TuiLink,

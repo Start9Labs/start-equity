@@ -1,10 +1,10 @@
 import { TitleCasePipe } from '@angular/common'
 import { Component, computed, inject, input } from '@angular/core'
 import { RouterLink } from '@angular/router'
-import { dec, type SecurityView } from '@start-equity/engine'
+import { AWARD_TYPE_LABELS, dec, type SecurityView } from '@start-equity/engine'
 import { TuiTable, TuiTableDirective } from '@taiga-ui/addon-table'
 import { TuiLink } from '@taiga-ui/core'
-import { TuiBadge } from '@taiga-ui/kit'
+import { TuiBadge, TuiFade } from '@taiga-ui/kit'
 import { TuiBlockStatus } from '@taiga-ui/layout'
 import { formatQuantity } from '../pipes/format'
 import { kindLabel, StatusAppearancePipe } from '../pipes/labels'
@@ -15,8 +15,8 @@ import { SortBy } from './sort'
 interface Row {
   security: SecurityView
   holder: string
-  instrument: string
   kind: string
+  plan: string
   status: string
   quantity: string
   outstanding: string
@@ -24,6 +24,18 @@ interface Row {
 }
 
 const titleCase = new TitleCasePipe()
+
+const TYPES: Partial<
+  Record<NonNullable<SecurityView['instrumentType']>, string>
+> = {
+  ...AWARD_TYPE_LABELS,
+  ISO: AWARD_TYPE_LABELS.OPTION_ISO,
+  NSO: AWARD_TYPE_LABELS.OPTION_NSO,
+  INTL: 'International option',
+  SAFE: 'SAFE',
+  NOTE: 'Convertible note',
+  CONVERTIBLE_SECURITY: 'Convertible security',
+}
 
 @Component({
   selector: 'table[appSecurities]',
@@ -35,7 +47,7 @@ const titleCase = new TitleCasePipe()
         @if (holder()) {
           <th tuiTh [sorter]="byHolder | sortBy">Holder</th>
         }
-        <th tuiTh [sorter]="byInstrument | sortBy">Instrument</th>
+        <th tuiTh [sorter]="byPlan | sortBy">Plan</th>
         <th tuiTh [sorter]="byDate | sortBy">Issued</th>
         <th tuiTh class="g-num" [sorter]="byQuantity | sortBy">Quantity</th>
         <th tuiTh class="g-num" [sorter]="byOutstanding | sortBy">
@@ -49,14 +61,17 @@ const titleCase = new TitleCasePipe()
       @for (row of rows() | tuiTableSort; track row.security.id) {
         <tr>
           <td tuiTd>
-            <a tuiLink [routerLink]="['/securities', row.security.id]">
+            <a tuiFade tuiLink [routerLink]="['/securities', row.security.id]">
               {{ row.security.customId }}
             </a>
           </td>
-          <td tuiTd data-label="Kind">{{ row.kind }}</td>
+          <td tuiTd data-label="Kind">
+            <span class="g-wrap">{{ row.kind }}</span>
+          </td>
           @if (holder()) {
             <td tuiTd data-label="Holder">
               <a
+                class="g-wrap"
                 tuiLink
                 [routerLink]="['/stakeholders', row.security.stakeholderId]"
               >
@@ -64,7 +79,9 @@ const titleCase = new TitleCasePipe()
               </a>
             </td>
           }
-          <td tuiTd data-label="Instrument">{{ row.instrument }}</td>
+          <td tuiTd data-label="Plan">
+            <span class="g-wrap">{{ row.plan }}</span>
+          </td>
           <td tuiTd data-label="Issued">{{ row.security.date }}</td>
           <td tuiTd class="g-num" data-label="Quantity">{{ row.quantity }}</td>
           <td tuiTd class="g-num" data-label="Outstanding">
@@ -99,6 +116,7 @@ const titleCase = new TitleCasePipe()
     StatusAppearancePipe,
     TuiBadge,
     TuiBlockStatus,
+    TuiFade,
     TuiLink,
     TuiTable,
   ],
@@ -121,8 +139,8 @@ export class SecuritiesTable {
         holder:
           this.service.stakeholders().get(security.stakeholderId)?.name
             .legal_name ?? security.stakeholderId,
-        instrument: this.instrument(security),
-        kind: kindLabel(security.kind),
+        kind: this.type(security),
+        plan: this.service.planNames().get(security.stockPlanId ?? '') ?? '',
         status: titleCase.transform(security.status),
         quantity: amount(security.quantity),
         outstanding: amount(security.outstanding),
@@ -144,7 +162,7 @@ export class SecuritiesTable {
             row.security.customId,
             row.kind,
             this.holder() ? row.holder : '',
-            row.instrument,
+            row.plan,
             row.security.date,
             row.quantity,
             row.outstanding,
@@ -158,7 +176,7 @@ export class SecuritiesTable {
   protected readonly byId = (r: Row) => r.security.customId
   protected readonly byKind = (r: Row) => r.kind
   protected readonly byHolder = (r: Row) => r.holder
-  protected readonly byInstrument = (r: Row) => r.instrument
+  protected readonly byPlan = (r: Row) => r.plan
   protected readonly byDate = (r: Row) => r.security.date
   protected readonly byQuantity = (r: Row) => dec(r.security.quantity)
   protected readonly byOutstanding = (r: Row) => dec(r.security.outstanding)
@@ -166,32 +184,19 @@ export class SecuritiesTable {
     r.vested ? dec(r.security.vested) : null
   protected readonly byStatus = (r: Row) => r.status
 
-  private instrument({
-    instrumentType,
-    kind,
-    stockClassId,
-    stockPlanId,
-  }: SecurityView): string {
-    const plan = this.service.planNames().get(stockPlanId ?? '')
+  private type({ instrumentType, kind, stockClassId }: SecurityView): string {
     switch (kind) {
-      case 'convertible':
-        return instrumentType === 'CONVERTIBLE_SECURITY'
-          ? 'Convertible security'
-          : (instrumentType ?? '')
-      case 'warrant':
-        return 'Warrant'
       case 'stock':
-        return [
-          this.service.classNames().get(stockClassId ?? ''),
-          instrumentType === 'FOUNDERS_STOCK'
-            ? 'Founders’ stock'
-            : instrumentType,
-          plan,
-        ]
-          .filter(Boolean)
-          .join(' · ')
+        return (
+          this.service.classNames().get(stockClassId ?? '') ?? kindLabel(kind)
+        )
       case 'equity_compensation':
-        return [instrumentType, plan].filter(Boolean).join(' · ')
+      case 'convertible':
+        return instrumentType
+          ? (TYPES[instrumentType] ?? instrumentType)
+          : kindLabel(kind)
+      case 'warrant':
+        return kindLabel(kind)
     }
   }
 }

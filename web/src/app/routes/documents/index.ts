@@ -19,7 +19,7 @@ import {
   TuiNotification,
   TuiTitle,
 } from '@taiga-ui/core'
-import { TuiButtonLoading, TuiFiles } from '@taiga-ui/kit'
+import { TuiButtonLoading, TuiFade, TuiFiles } from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
 import { DocumentActions } from '../../components/documents'
 import { matches, Search, searchText } from '../../components/search'
@@ -104,19 +104,23 @@ type Row = ReturnType<AllDocuments['rows']>[number]
           @for (row of rows() | tuiTableSort; track row.id) {
             <tr>
               <td tuiTd>
-                <a tuiLink [href]="api.documentUrl(row.id)">{{ row.name }}</a>
+                <a tuiFade tuiLink [href]="api.documentUrl(row.id)">
+                  {{ row.name }}
+                </a>
               </td>
               <td tuiTd data-label="Attached to">
-                @for (to of row.attachedTo; track to.key) {
-                  @if (to.link) {
-                    <a tuiLink [routerLink]="to.link">{{ to.label }}</a>
-                  } @else {
-                    <span>{{ to.label }}</span>
+                <span tuiFade>
+                  @for (to of row.attachedTo; track to.key) {
+                    @if (to.link) {
+                      <a tuiLink [routerLink]="to.link">{{ to.label }}</a>
+                    } @else {
+                      <span>{{ to.label }}</span>
+                    }
+                    @if (!$last) {
+                      <ng-container>,&ngsp;</ng-container>
+                    }
                   }
-                  @if (!$last) {
-                    <ng-container>,&ngsp;</ng-container>
-                  }
-                }
+                </span>
               </td>
               @if (admin()) {
                 <td tuiTd class="g-num">
@@ -181,15 +185,16 @@ type Row = ReturnType<AllDocuments['rows']>[number]
     RouterLink,
     Search,
     SortBy,
+    TuiBlockStatus,
     TuiButton,
     TuiButtonLoading,
-    TuiNotification,
-    TuiBlockStatus,
     TuiCardLarge,
+    TuiFade,
+    TuiFiles,
     TuiHeader,
     TuiIcon,
     TuiLink,
-    TuiFiles,
+    TuiNotification,
     TuiTable,
     TuiTitle,
   ],

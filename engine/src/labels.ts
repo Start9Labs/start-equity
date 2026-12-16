@@ -1,4 +1,15 @@
+import type { CompensationType } from './ocf/index.ts'
 import type { ConvertibleTerms } from './round.ts'
+
+/** Short display names for equity compensation types. */
+export const AWARD_TYPE_LABELS: Readonly<Record<CompensationType, string>> = {
+  OPTION_ISO: 'ISO',
+  OPTION_NSO: 'NSO',
+  OPTION: 'Option',
+  RSU: 'RSU',
+  CSAR: 'Cash-settled SAR',
+  SSAR: 'Stock-settled SAR',
+}
 
 /** Display names for the financing terms of convertible instruments. */
 export const CONVERTIBLE_TERM_LABELS: Readonly<

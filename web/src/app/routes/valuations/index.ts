@@ -10,6 +10,7 @@ import {
   TuiLoader,
   TuiTitle,
 } from '@taiga-ui/core'
+import { TuiFade } from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
 import { OBJECT_FORM } from '../../components/object-form'
 import { matches, Search, searchText } from '../../components/search'
@@ -63,12 +64,16 @@ type Row = ReturnType<Valuations['rows']>[number]
                     {{ row.effective }}
                   </a>
                 </td>
-                <td tuiTd data-label="Class">{{ row.className }}</td>
+                <td tuiTd data-label="Class">
+                  <span tuiFade>{{ row.className }}</span>
+                </td>
                 <td tuiTd class="g-num" data-label="Price per share">
                   {{ row.priceText }}
                 </td>
                 <td tuiTd data-label="Type">{{ row.type }}</td>
-                <td tuiTd data-label="Provider">{{ row.provider }}</td>
+                <td tuiTd data-label="Provider">
+                  <span tuiFade>{{ row.provider }}</span>
+                </td>
                 <td tuiTd data-label="Board approval">{{ row.approval }}</td>
               </tr>
             } @empty {
@@ -99,6 +104,7 @@ type Row = ReturnType<Valuations['rows']>[number]
     TuiBlockStatus,
     TuiButton,
     TuiCardLarge,
+    TuiFade,
     TuiHeader,
     TuiIcon,
     TuiLink,

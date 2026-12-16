@@ -142,6 +142,7 @@ interface Row {
               <tr>
                 <td tuiTd>
                   <a
+                    class="g-wrap"
                     tuiLink
                     [routerLink]="['/stakeholders', row.stakeholder.id]"
                   >
@@ -239,17 +240,17 @@ interface Row {
     }
   `,
   imports: [
-    TuiIcon,
     KeyValuePipe,
-    Search,
-    SortBy,
     OwnershipPipe,
     QuantityPipe,
     RouterLink,
+    Search,
+    SortBy,
     TuiBlockStatus,
+    TuiButton,
     TuiCardLarge,
     TuiHeader,
-    TuiButton,
+    TuiIcon,
     TuiLink,
     TuiLoader,
     TuiTable,

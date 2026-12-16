@@ -11,7 +11,7 @@ import {
   TuiNotificationService,
   TuiTitle,
 } from '@taiga-ui/core'
-import { TUI_CONFIRM, TuiBadge, TuiSkeleton } from '@taiga-ui/kit'
+import { TUI_CONFIRM, TuiBadge, TuiFade, TuiSkeleton } from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
 import { filter, switchMap } from 'rxjs'
 import type { Role, User } from '../../services/api.service'
@@ -72,11 +72,17 @@ function userBadges(user: User, previous: boolean) {
             @let self = user.username === session.user()?.username;
             @let stakeholderId = user.linkedStakeholderId;
             <tr>
-              <td tuiTd>{{ user.username }}</td>
+              <td tuiTd>
+                <span tuiFade>{{ user.username }}</span>
+              </td>
               <td tuiTd data-label="Role">{{ roles[user.role] }}</td>
               <td tuiTd data-label="Stakeholder">
                 @if (stakeholderId !== null) {
-                  <a tuiLink [routerLink]="['/stakeholders', stakeholderId]">
+                  <a
+                    tuiFade
+                    tuiLink
+                    [routerLink]="['/stakeholders', stakeholderId]"
+                  >
                     {{ user.stakeholder }}
                   </a>
                 }
@@ -219,6 +225,7 @@ function userBadges(user: User, previous: boolean) {
     TuiCardLarge,
     TuiDataList,
     TuiDropdown,
+    TuiFade,
     TuiHeader,
     TuiIcon,
     TuiLink,

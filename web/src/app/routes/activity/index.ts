@@ -3,7 +3,7 @@ import { RouterLink } from '@angular/router'
 import { MODIFICATION_REASONS } from '@start-equity/engine'
 import { TuiTable } from '@taiga-ui/addon-table'
 import { TuiIcon, TuiLink, TuiTitle } from '@taiga-ui/core'
-import { TuiSkeleton } from '@taiga-ui/kit'
+import { TuiFade, TuiSkeleton } from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
 import { actionLabel, changeLines } from '../../components/changes'
 import { matches, Search, searchText } from '../../components/search'
@@ -34,7 +34,9 @@ type Row = ReturnType<Activity['rows']>[number]
           @for (row of rows() | tuiTableSort; track row.id) {
             <tr>
               <td tuiTd>{{ row.at }}</td>
-              <td tuiTd data-label="Who">{{ row.username ?? '–' }}</td>
+              <td tuiTd data-label="Who">
+                <span tuiFade>{{ row.username ?? '–' }}</span>
+              </td>
               <td tuiTd data-label="What">
                 {{ row.action }}
                 @if (row.security) {
@@ -76,6 +78,7 @@ type Row = ReturnType<Activity['rows']>[number]
     SortBy,
     TuiBlockStatus,
     TuiCardLarge,
+    TuiFade,
     TuiHeader,
     TuiIcon,
     TuiLink,

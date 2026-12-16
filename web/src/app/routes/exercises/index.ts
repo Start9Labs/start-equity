@@ -10,7 +10,7 @@ import {
   TuiNotification,
   TuiTitle,
 } from '@taiga-ui/core'
-import { TuiBadge, TuiSkeleton } from '@taiga-ui/kit'
+import { TuiBadge, TuiFade, TuiSkeleton } from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
 import { dec, exerciseCost } from '@start-equity/engine'
 import { matches, Search, searchText } from '../../components/search'
@@ -70,18 +70,23 @@ type Row = ReturnType<Exercises['rows']>[number]
               <td tuiTd>{{ row.requestedOn }}</td>
               <td tuiTd data-label="Security">
                 <a
+                  tuiFade
                   tuiLink
                   [routerLink]="['/securities', row.request.securityId]"
                 >
                   {{ row.label }}
                 </a>
               </td>
-              <td tuiTd data-label="Holder">{{ row.holder }}</td>
+              <td tuiTd data-label="Holder">
+                <span tuiFade>{{ row.holder }}</span>
+              </td>
               <td tuiTd class="g-num" data-label="Options">
                 {{ row.options }}
               </td>
               <td tuiTd class="g-num" data-label="Cost">{{ row.cost }}</td>
-              <td tuiTd data-label="Paying by">{{ row.request.payment }}</td>
+              <td tuiTd data-label="Paying by">
+                <span tuiFade>{{ row.request.payment }}</span>
+              </td>
               <td tuiTd data-label="Status">
                 <span tuiBadge [appearance]="appearance[row.request.status]">
                   {{ row.request.status | titlecase }}
@@ -149,6 +154,7 @@ type Row = ReturnType<Exercises['rows']>[number]
     TuiBlockStatus,
     TuiButton,
     TuiCardLarge,
+    TuiFade,
     TuiHeader,
     TuiIcon,
     TuiLink,

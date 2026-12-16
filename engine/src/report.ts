@@ -1,5 +1,6 @@
 import { dec, Decimal, sum, ZERO } from './decimal.ts'
 import {
+  AWARD_TYPE_LABELS,
   CONVERTIBLE_TERM_LABELS,
   relationshipLabel,
   transactionTypeLabel,
@@ -16,7 +17,6 @@ import {
   isIssuance,
   isSecurityTransaction,
   relatedSecurityIds,
-  type CompensationType,
   type ConvertibleIssuance,
   type IsoDate,
   type Monetary,
@@ -614,15 +614,6 @@ function links(state: Snapshot) {
   }
 }
 
-const AWARD_TYPES: Record<CompensationType, string> = {
-  OPTION_ISO: 'ISO',
-  OPTION_NSO: 'NSO',
-  OPTION: 'Option',
-  RSU: 'RSU',
-  CSAR: 'Cash-settled SAR',
-  SSAR: 'Stock-settled SAR',
-}
-
 /** A tab name with its suffix when the two fit Excel's 31 characters. */
 const titled = (label: string, suffix: string) =>
   label.length + suffix.length < 31 ? `${label} ${suffix}` : label
@@ -743,8 +734,8 @@ function ledgers(pkg: Package, state: Snapshot) {
         s.customId,
         holder(s.stakeholderId) ?? '',
         type === 'OPTION'
-          ? (issuance.option_grant_type ?? AWARD_TYPES[type])
-          : AWARD_TYPES[type],
+          ? (issuance.option_grant_type ?? AWARD_TYPE_LABELS[type])
+          : AWARD_TYPE_LABELS[type],
         s.date,
         dec(issuance.quantity),
         s.outstanding,
