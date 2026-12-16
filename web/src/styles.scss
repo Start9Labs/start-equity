@@ -81,6 +81,11 @@ router-outlet + * > [tuiCardLarge] + [tuiCardLarge] {
   margin-block-start: 1rem;
 }
 
+// Taiga centres a header's title but top-aligns its other children, so a taller action lifts the icon.
+[tuiHeader] > tui-icon {
+  align-self: center;
+}
+
 [tuiCardLarge] {
   overflow: auto !important;
   scrollbar-width: none;
