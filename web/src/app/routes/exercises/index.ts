@@ -1,5 +1,5 @@
 import { TitleCasePipe } from '@angular/common'
-import { Component, computed, inject } from '@angular/core'
+import { Component, computed, inject, input } from '@angular/core'
 import { RouterLink } from '@angular/router'
 import { TuiTable } from '@taiga-ui/addon-table'
 import {
@@ -12,7 +12,10 @@ import {
 } from '@taiga-ui/core'
 import { TuiBadge, TuiSkeleton } from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
-import { formatMoney, formatQuantity, QuantityPipe } from '../../pipes/format'
+import { dec, exerciseCost } from '@start-equity/engine'
+import { matches, Search, searchText } from '../../components/search'
+import { SortBy } from '../../components/sort'
+import { formatMoney, formatQuantity } from '../../pipes/format'
 import { formatExerciseCost } from '../../pipes/format-values'
 import { CapTableService } from '../../services/cap-table.service'
 import { ExercisesService } from '../../services/exercises.service'
@@ -25,6 +28,8 @@ const STATUS_APPEARANCE = {
   rejected: 'negative',
 } as const
 
+type Row = ReturnType<Exercises['rows']>[number]
+
 /** Holders' exercise requests, pending first; admins approve or reject them. */
 @Component({
   template: `
@@ -32,6 +37,7 @@ const STATUS_APPEARANCE = {
       <header tuiHeader="body-l">
         <tui-icon icon="@tui.hand-coins" />
         <h3 tuiTitle>Exercise requests</h3>
+        <aside tuiAccessories><app-search [q]="q()" /></aside>
       </header>
       @if (exercises.error()) {
         <div tuiNotification appearance="negative">
@@ -46,22 +52,22 @@ const STATUS_APPEARANCE = {
       >
         <thead>
           <tr>
-            <th tuiTh>Requested</th>
-            <th tuiTh>Security</th>
-            <th tuiTh>Holder</th>
-            <th tuiTh class="g-num">Options</th>
-            <th tuiTh class="g-num">Cost</th>
-            <th tuiTh>Paying by</th>
-            <th tuiTh>Status</th>
+            <th tuiTh [sorter]="byRequested | sortBy">Requested</th>
+            <th tuiTh [sorter]="bySecurity | sortBy">Security</th>
+            <th tuiTh [sorter]="byHolder | sortBy">Holder</th>
+            <th tuiTh class="g-num" [sorter]="byOptions | sortBy">Options</th>
+            <th tuiTh class="g-num" [sorter]="byCost | sortBy">Cost</th>
+            <th tuiTh [sorter]="byPayment | sortBy">Paying by</th>
+            <th tuiTh [sorter]="byStatus | sortBy">Status</th>
             @if (admin()) {
               <th tuiTh></th>
             }
           </tr>
         </thead>
         <tbody>
-          @for (row of rows(); track row.request.id) {
+          @for (row of rows() | tuiTableSort; track row.request.id) {
             <tr>
-              <td tuiTd>{{ row.request.requestedAt.slice(0, 10) }}</td>
+              <td tuiTd>{{ row.requestedOn }}</td>
               <td tuiTd data-label="Security">
                 <a
                   tuiLink
@@ -72,7 +78,7 @@ const STATUS_APPEARANCE = {
               </td>
               <td tuiTd data-label="Holder">{{ row.holder }}</td>
               <td tuiTd class="g-num" data-label="Options">
-                {{ row.request.quantity | quantity }}
+                {{ row.options }}
               </td>
               <td tuiTd class="g-num" data-label="Cost">{{ row.cost }}</td>
               <td tuiTd data-label="Paying by">{{ row.request.payment }}</td>
@@ -80,12 +86,12 @@ const STATUS_APPEARANCE = {
                 <span tuiBadge [appearance]="appearance[row.request.status]">
                   {{ row.request.status | titlecase }}
                 </span>
-                @if (row.request.decidedAt) {
+                @if (row.decidedOn) {
                   <small>
                     @if (row.request.decidedBy) {
                       {{ row.request.decidedBy }},
                     }
-                    {{ row.request.decidedAt.slice(0, 10) }}
+                    {{ row.decidedOn }}
                     @if (row.request.reason) {
                       : {{ row.request.reason }}
                     }
@@ -119,7 +125,9 @@ const STATUS_APPEARANCE = {
           } @empty {
             <tr>
               <td tuiTd colspan="8">
-                <tui-block-status>No exercise requests yet.</tui-block-status>
+                <tui-block-status>
+                  {{ q().trim() ? 'No matches.' : 'No exercise requests yet.' }}
+                </tui-block-status>
               </td>
             </tr>
           }
@@ -133,8 +141,9 @@ const STATUS_APPEARANCE = {
     }
   `,
   imports: [
-    QuantityPipe,
     RouterLink,
+    Search,
+    SortBy,
     TitleCasePipe,
     TuiBadge,
     TuiBlockStatus,
@@ -161,23 +170,51 @@ export default class Exercises {
   )
 
   protected readonly rows = computed(() =>
-    this.exercises.requests().map(request => {
-      const security = this.capTable.securities()?.get(request.securityId)
-      return {
-        request,
-        label: security?.customId ?? request.securityId,
-        holder:
-          this.capTable.stakeholders().get(request.stakeholderId)?.name
-            .legal_name ?? request.stakeholderId,
-        cost: formatExerciseCost(request.quantity, request.terms.price),
-      }
-    }),
+    this.exercises
+      .requests()
+      .map(request => {
+        const security = this.capTable.securities()?.get(request.securityId)
+        return {
+          request,
+          label: security?.customId ?? request.securityId,
+          holder:
+            this.capTable.stakeholders().get(request.stakeholderId)?.name
+              .legal_name ?? request.stakeholderId,
+          requestedOn: request.requestedAt.slice(0, 10),
+          decidedOn: request.decidedAt?.slice(0, 10),
+          options: formatQuantity(request.quantity),
+          cost: formatExerciseCost(request.quantity, request.terms.price),
+        }
+      })
+      .filter(row =>
+        matches(
+          this.q(),
+          row.requestedOn,
+          row.label,
+          row.holder,
+          row.options,
+          row.cost,
+          row.request.payment,
+          row.request.status,
+          row.decidedOn,
+          row.decidedOn ? row.request.decidedBy : null,
+          row.decidedOn ? row.request.reason : null,
+        ),
+      ),
   )
 
-  protected decide(
-    row: ReturnType<typeof this.rows>[number],
-    decision: DecideData['decision'],
-  ) {
+  protected readonly byRequested = (r: Row) => r.request.requestedAt
+  protected readonly bySecurity = (r: Row) => r.label
+  protected readonly byHolder = (r: Row) => r.holder
+  protected readonly byOptions = (r: Row) => dec(r.request.quantity)
+  protected readonly byCost = (r: Row) =>
+    exerciseCost(r.request.quantity, r.request.terms.price)
+  protected readonly byPayment = (r: Row) => r.request.payment
+  protected readonly byStatus = (r: Row) => r.request.status
+
+  public readonly q = input('', { transform: searchText })
+
+  protected decide(row: Row, decision: DecideData['decision']) {
     const { request, label, holder, cost } = row
     this.dialogs
       .open(DECIDE, {

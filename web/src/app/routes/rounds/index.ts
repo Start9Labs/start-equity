@@ -6,9 +6,12 @@ import { TuiTable } from '@taiga-ui/addon-table'
 import { TuiButton, TuiIcon, TuiLink, TuiTitle } from '@taiga-ui/core'
 import { TuiBadge, TuiSkeleton } from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
+import { SortBy } from '../../components/sort'
 import { CapTableService } from '../../services/cap-table.service'
 import { RoundsService } from '../../services/rounds.service'
 import { roundMoney } from './labels'
+
+type Row = NonNullable<ReturnType<Rounds['rows']>>[number]
 
 @Component({
   template: `
@@ -34,15 +37,19 @@ import { roundMoney } from './labels'
       >
         <thead>
           <tr>
-            <th tuiTh>Name</th>
-            <th tuiTh>Closing</th>
-            <th tuiTh class="g-num">Price per share</th>
-            <th tuiTh class="g-num">Post-money valuation</th>
-            <th tuiTh>Last saved</th>
+            <th tuiTh [sorter]="byName | sortBy">Name</th>
+            <th tuiTh [sorter]="byClosing | sortBy">Closing</th>
+            <th tuiTh class="g-num" [sorter]="byPrice | sortBy">
+              Price per share
+            </th>
+            <th tuiTh class="g-num" [sorter]="byPostMoney | sortBy">
+              Post-money valuation
+            </th>
+            <th tuiTh [sorter]="bySaved | sortBy">Last saved</th>
           </tr>
         </thead>
         <tbody>
-          @for (row of rows(); track row.id) {
+          @for (row of rows() ?? [] | tuiTableSort; track row.id) {
             <tr>
               <td tuiTd>
                 <a tuiLink [routerLink]="['/rounds', row.id]">
@@ -88,6 +95,7 @@ import { roundMoney } from './labels'
   `,
   imports: [
     RouterLink,
+    SortBy,
     TuiBadge,
     TuiBlockStatus,
     TuiButton,
@@ -118,6 +126,8 @@ export default class Rounds {
               problem: 'Closed',
               price: '',
               postMoney: '',
+              priceValue: null,
+              postMoneyValue: null,
             }
           }
           if (!round.current) {
@@ -126,6 +136,8 @@ export default class Rounds {
               problem: 'Made for a previous cap table',
               price: '',
               postMoney: '',
+              priceValue: null,
+              postMoneyValue: null,
             }
           }
           try {
@@ -134,6 +146,8 @@ export default class Rounds {
               ...round,
               problem: '',
               price: roundMoney(result.currency, result.price),
+              priceValue: result.price,
+              postMoneyValue: result.postMoneyValuation,
               postMoney: roundMoney(
                 result.currency,
                 result.postMoneyValuation,
@@ -147,11 +161,19 @@ export default class Rounds {
               problem: error.message,
               price: '',
               postMoney: '',
+              priceValue: null,
+              postMoneyValue: null,
             }
           }
         })
       : undefined
   })
+
+  protected readonly byName = (r: Row) => r.name
+  protected readonly byClosing = (r: Row) => r.model.date
+  protected readonly byPrice = (r: Row) => r.priceValue
+  protected readonly byPostMoney = (r: Row) => r.postMoneyValue
+  protected readonly bySaved = (r: Row) => r.updatedAt
 
   constructor() {
     this.rounds.refresh()

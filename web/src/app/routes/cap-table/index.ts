@@ -1,8 +1,8 @@
 import { KeyValuePipe } from '@angular/common'
-import { Component, computed, inject } from '@angular/core'
+import { Component, computed, inject, input } from '@angular/core'
 import { RouterLink } from '@angular/router'
 import type { Holding, Stakeholder } from '@start-equity/engine'
-import { TuiComparator, TuiTable } from '@taiga-ui/addon-table'
+import { TuiTable } from '@taiga-ui/addon-table'
 import {
   TuiButton,
   TuiDialogService,
@@ -12,14 +12,27 @@ import {
   TuiTitle,
 } from '@taiga-ui/core'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
-import { OwnershipPipe, QuantityPipe } from '../../pipes/format'
 import { OBJECT_FORM } from '../../components/object-form'
+import { matches, Search, searchText } from '../../components/search'
+import { SortBy } from '../../components/sort'
+import {
+  formatOwnership,
+  formatQuantity,
+  OwnershipPipe,
+  QuantityPipe,
+} from '../../pipes/format'
 import { CapTableService } from '../../services/cap-table.service'
 import { SessionService } from '../../services/session.service'
 
 interface Row {
   stakeholder: Stakeholder
   holding: Holding
+  stock: ReadonlyMap<string, string>
+  awards: string
+  warrants: string
+  fullyDiluted: string
+  ownership: string
+  voting: string
 }
 
 @Component({
@@ -96,27 +109,32 @@ interface Row {
         <header tuiHeader="body-l">
           <tui-icon icon="@tui.users" />
           <h3 tuiTitle>Holdings</h3>
+          <aside tuiAccessories><app-search [q]="q()" /></aside>
         </header>
         <table tuiTable class="g-table">
           <thead>
             <tr>
-              <th tuiTh [sorter]="byName">Stakeholder</th>
+              <th tuiTh [sorter]="byName | sortBy">Stakeholder</th>
               @for (cls of classes(); track cls.id) {
-                <th tuiTh class="g-num">{{ cls.name }}</th>
+                <th tuiTh class="g-num" [sorter]="byClass | sortBy: cls.id">
+                  {{ cls.name }}
+                </th>
               }
               @if (!s.totals.equityCompensation.isZero()) {
-                <th tuiTh class="g-num">Awards</th>
+                <th tuiTh class="g-num" [sorter]="byAwards | sortBy">Awards</th>
               }
               @if (!s.totals.warrants.isZero()) {
-                <th tuiTh class="g-num">Warrants</th>
+                <th tuiTh class="g-num" [sorter]="byWarrants | sortBy">
+                  Warrants
+                </th>
               }
-              <th tuiTh class="g-num" [sorter]="byFullyDiluted">
+              <th tuiTh class="g-num" [sorter]="byFullyDiluted | sortBy">
                 Fully diluted
               </th>
-              <th tuiTh class="g-num" [sorter]="byOwnership">
+              <th tuiTh class="g-num" [sorter]="byOwnership | sortBy">
                 Fully diluted %
               </th>
-              <th tuiTh class="g-num" [sorter]="byVoting">Voting %</th>
+              <th tuiTh class="g-num" [sorter]="byVoting | sortBy">Voting %</th>
             </tr>
           </thead>
           <tbody>
@@ -135,9 +153,9 @@ interface Row {
                     tuiTd
                     class="g-num"
                     [attr.data-label]="cls.name"
-                    [class._empty]="!row.holding.stock.get(cls.id)"
+                    [class._empty]="!row.stock.get(cls.id)"
                   >
-                    {{ row.holding.stock.get(cls.id) | quantity }}
+                    {{ row.stock.get(cls.id) }}
                   </td>
                 }
                 @if (!s.totals.equityCompensation.isZero()) {
@@ -145,9 +163,9 @@ interface Row {
                     tuiTd
                     class="g-num"
                     data-label="Awards"
-                    [class._empty]="row.holding.equityCompensation.isZero()"
+                    [class._empty]="!row.awards"
                   >
-                    {{ row.holding.equityCompensation | quantity: '' }}
+                    {{ row.awards }}
                   </td>
                 }
                 @if (!s.totals.warrants.isZero()) {
@@ -155,26 +173,30 @@ interface Row {
                     tuiTd
                     class="g-num"
                     data-label="Warrants"
-                    [class._empty]="row.holding.warrants.isZero()"
+                    [class._empty]="!row.warrants"
                   >
-                    {{ row.holding.warrants | quantity: '' }}
+                    {{ row.warrants }}
                   </td>
                 }
                 <td tuiTd class="g-num" data-label="Fully diluted">
-                  {{ row.holding.fullyDiluted | quantity }}
+                  {{ row.fullyDiluted }}
                 </td>
                 <td tuiTd class="g-num" data-label="Fully diluted %">
-                  {{ row.holding.ownership | ownership }}
+                  {{ row.ownership }}
                 </td>
                 <td tuiTd class="g-num" data-label="Voting %">
-                  {{ row.holding.voting | ownership }}
+                  {{ row.voting }}
                 </td>
               </tr>
             } @empty {
               <tr>
                 <td tuiTd [attr.colspan]="columns()">
                   <tui-block-status>
-                    Nothing has been issued yet.
+                    {{
+                      q().trim()
+                        ? 'No matches.'
+                        : 'Nothing has been issued yet.'
+                    }}
                   </tui-block-status>
                 </td>
               </tr>
@@ -219,6 +241,8 @@ interface Row {
   imports: [
     TuiIcon,
     KeyValuePipe,
+    Search,
+    SortBy,
     OwnershipPipe,
     QuantityPipe,
     RouterLink,
@@ -253,8 +277,9 @@ export default class CapTable {
       : []
   })
 
-  protected readonly rows = computed((): Row[] => {
+  private readonly holdings = computed((): Row[] => {
     const s = this.service.snapshot()
+    const classes = this.classes()
     return s
       ? [...s.holdings.values()]
           .filter(holding => !holding.fullyDiluted.isZero())
@@ -263,9 +288,39 @@ export default class CapTable {
               .stakeholders()
               .get(holding.stakeholderId)!,
             holding,
+            stock: new Map(
+              classes.map(({ id }) => [
+                id,
+                formatQuantity(holding.stock.get(id)),
+              ]),
+            ),
+            awards: formatQuantity(holding.equityCompensation, ''),
+            warrants: formatQuantity(holding.warrants, ''),
+            fullyDiluted: formatQuantity(holding.fullyDiluted),
+            ownership: formatOwnership(holding.ownership),
+            voting: formatOwnership(holding.voting),
           }))
           .sort((a, b) => b.holding.ownership.comparedTo(a.holding.ownership))
       : []
+  })
+
+  protected readonly rows = computed(() => {
+    const q = this.q()
+    const holdings = this.holdings()
+    return q.trim()
+      ? holdings.filter(row =>
+          matches(
+            q,
+            row.stakeholder.name.legal_name,
+            ...row.stock.values(),
+            row.awards,
+            row.warrants,
+            row.fullyDiluted,
+            row.ownership,
+            row.voting,
+          ),
+        )
+      : holdings
   })
 
   protected readonly columns = computed(() => {
@@ -278,12 +333,15 @@ export default class CapTable {
     )
   })
 
-  protected readonly byName: TuiComparator<Row> = (a, b) =>
-    a.stakeholder.name.legal_name.localeCompare(b.stakeholder.name.legal_name)
-  protected readonly byFullyDiluted: TuiComparator<Row> = (a, b) =>
-    a.holding.fullyDiluted.comparedTo(b.holding.fullyDiluted)
-  protected readonly byOwnership: TuiComparator<Row> = (a, b) =>
-    a.holding.ownership.comparedTo(b.holding.ownership)
-  protected readonly byVoting: TuiComparator<Row> = (a, b) =>
-    a.holding.voting.comparedTo(b.holding.voting)
+  protected readonly byName = (r: Row) => r.stakeholder.name.legal_name
+  protected readonly byClass = (r: Row, id: string) => r.holding.stock.get(id)
+  protected readonly byAwards = (r: Row) =>
+    r.awards ? r.holding.equityCompensation : null
+  protected readonly byWarrants = (r: Row) =>
+    r.warrants ? r.holding.warrants : null
+  protected readonly byFullyDiluted = (r: Row) => r.holding.fullyDiluted
+  protected readonly byOwnership = (r: Row) => r.holding.ownership
+  protected readonly byVoting = (r: Row) => r.holding.voting
+
+  public readonly q = input('', { transform: searchText })
 }

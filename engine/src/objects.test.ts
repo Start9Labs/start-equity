@@ -9,10 +9,16 @@ import {
   packageCurrency,
   saveObject,
   vestingScheduleEdit,
+  vestingScheduleReferences,
 } from './objects.ts'
 import type { VestingTerms } from './ocf/index.ts'
 import { assertValidOcf } from './ocf/validate.testing.ts'
-import { describeVestingTerms, monthlyVestingTerms } from './terms.ts'
+import {
+  buildVestingSchedule,
+  describeVestingTerms,
+  monthlyVestingTerms,
+  type SchedulePart,
+} from './terms.ts'
 import { EngineError, withTransactions, type Package } from './package.ts'
 import { vestingSchedule } from './vesting.ts'
 
@@ -432,6 +438,60 @@ describe('vesting terms', () => {
     )
   })
 
+  test('R-VEST-10: every problem names the part and field it belongs to', () => {
+    const part = (
+      portion: string,
+      length: number,
+      installments: number,
+    ): SchedulePart => ({ portion, length, unit: 'MONTHS', installments })
+    assert.deepEqual(
+      buildVestingSchedule([
+        part('rest', 12, 1),
+        part('x', 51, 50),
+        part('1/4', 0, 1),
+      ]),
+      {
+        problems: [
+          {
+            part: 0,
+            field: 'portion',
+            message: 'Only the last part can vest the rest',
+          },
+          {
+            part: 1,
+            field: 'installments',
+            message: "50 installments don't divide 51 months evenly",
+          },
+          {
+            part: 1,
+            field: 'portion',
+            message: 'Enter a fraction such as 1/4 or a percentage such as 25%',
+          },
+          {
+            part: 2,
+            field: 'length',
+            message: 'Only the first part can vest at once, in one installment',
+          },
+        ],
+      },
+    )
+    assert.deepEqual(buildVestingSchedule([part('1/4', 12, 1)]), {
+      problems: [{ message: 'The parts must add up to the whole grant' }],
+    })
+    assert.deepEqual(buildVestingSchedule([part('rest', 0, 2)]), {
+      problems: [
+        {
+          part: 0,
+          field: 'installments',
+          message: 'Only the first part can vest at once, in one installment',
+        },
+      ],
+    })
+    assert.deepEqual(buildVestingSchedule([]), {
+      problems: [{ message: 'A schedule needs at least one part' }],
+    })
+  })
+
   test('R-VEST-10: a schedule is refused unless its parts fit together', () => {
     const save = (schedule: string) =>
       saveObject(referenceCompany, 'vestingTerms', 'vt-x', {
@@ -485,6 +545,33 @@ describe('vesting terms', () => {
           schedule: parts(['rest', 12, 12]),
         }),
       /schedule can't be set here/,
+    )
+  })
+
+  test('R-VEST-12: issuances with explicit vestings still name and lock their schedule', () => {
+    const id = 'vt-x'
+    const added = saveObject(referenceCompany, 'vestingTerms', id, {
+      name: 'Named schedule',
+      schedule: parts(['rest', 12, 12]),
+    }).package
+    const pkg = valid({
+      ...added,
+      transactions: added.transactions.map(tx =>
+        tx.object_type === 'TX_STOCK_ISSUANCE' && tx.security_id === 'sec-cs-3'
+          ? { ...tx, vesting_terms_id: id }
+          : tx,
+      ),
+    })
+    assert.deepEqual(
+      vestingScheduleReferences(pkg)
+        .get(id)
+        ?.map(tx => tx.security_id),
+      ['sec-cs-3'],
+    )
+    const terms = pkg.vestingTerms.find(t => t.id === id)!
+    assert.match(
+      vestingScheduleEdit(pkg, terms).problem ?? '',
+      /1 security references/,
     )
   })
 

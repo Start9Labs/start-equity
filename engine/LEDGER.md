@@ -235,8 +235,10 @@ condition's anchor.
 
 **R-VEST-12.** A schedule that a security names, or that the parts editor
 cannot represent, keeps its conditions and allocation type. Only its name can
-change. A security moves to another schedule by modification.
-(`vestingScheduleEdit`, `saveObject`, objects.ts)
+change. A security moves to another schedule by modification. Both the edit lock
+and the reference list count a named schedule even when explicit vestings
+override it.
+(`vestingScheduleReferences`, `vestingScheduleEdit`, `saveObject`, objects.ts)
 
 ## 6. Early exercise (EARLY)
 

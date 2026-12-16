@@ -112,6 +112,7 @@ export {
 export {
   exercisable,
   exercise,
+  exerciseCost,
   exerciseQuantity,
   exerciseRequestTerms,
   exerciseTermsKey,
@@ -129,6 +130,7 @@ export {
   packageCurrency,
   saveObject,
   vestingScheduleEdit,
+  vestingScheduleReferences,
   type ObjectField,
   type ObjectFieldType,
   type ObjectKind,
@@ -137,6 +139,8 @@ export {
   buildVestingSchedule,
   describeVestingTerms,
   type SchedulePart,
+  type SchedulePartField,
+  type ScheduleProblem,
   type ScheduleUnit,
 } from './terms.ts'
 export {

@@ -82,65 +82,147 @@ function parsePortion(text: string): Fraction | undefined {
 const subtract = ([an, ad]: Fraction, [bn, bd]: Fraction) =>
   reduced([an * bd - bn * ad, ad * bd])
 
-function durationProblem(
+export type SchedulePartField = 'portion' | 'length' | 'unit' | 'installments'
+
+/** What is wrong with a schedule; a problem with one field names its part (from 0) and field. */
+export type ScheduleProblem =
+  | { part: number; field: SchedulePartField; message: string }
+  | { part?: never; field?: never; message: string }
+
+/** The problem as one sentence that names its part. */
+export const scheduleProblemText = ({ part, message }: ScheduleProblem) =>
+  part === undefined
+    ? message
+    : `Part ${part + 1}: ${message[0]!.toLowerCase()}${message.slice(1)}`
+
+function checkTiming(
   { length, unit, installments }: SchedulePart,
-  i: number,
+  part: number,
 ) {
-  if (unit !== 'DAYS' && unit !== 'MONTHS')
-    return 'lengths are in days or months'
-  if (!isWholePeriod(length)) return 'the length is a whole number'
-  if (!isWholePeriod(installments) || installments === 0) {
-    return 'it needs at least one installment'
+  const problems: ScheduleProblem[] = []
+  const unitOk = unit === 'DAYS' || unit === 'MONTHS'
+  const lengthOk = isWholePeriod(length)
+  const installmentsOk = isWholePeriod(installments) && installments > 0
+  const span = unitOk && lengthOk ? { unit, length } : undefined
+  if (!unitOk)
+    problems.push({
+      part,
+      field: 'unit',
+      message: 'Lengths are in days or months',
+    })
+  if (!lengthOk)
+    problems.push({
+      part,
+      field: 'length',
+      message: 'The length is a whole number',
+    })
+  if (!installmentsOk) {
+    problems.push({
+      part,
+      field: 'installments',
+      message: 'It needs at least one installment',
+    })
   }
-  if (length === 0 && (i > 0 || installments !== 1)) {
-    return 'only the first part can vest at once, in one installment'
+  if (
+    lengthOk &&
+    length === 0 &&
+    (part > 0 || (installmentsOk && installments !== 1))
+  ) {
+    problems.push({
+      part,
+      field: part > 0 ? 'length' : 'installments',
+      message: 'Only the first part can vest at once, in one installment',
+    })
+  } else if (span && installmentsOk && length % installments) {
+    problems.push({
+      part,
+      field: 'installments',
+      message: `${installments} installments don't divide ${describePeriod(length, unit)} evenly`,
+    })
   }
-  if (length % installments) {
-    return `${installments} installments don't divide ${describePeriod(length, unit)} evenly`
+  return { span, problems }
+}
+
+function checkPortion(
+  text: string,
+  last: boolean,
+  requirePositive: boolean,
+): { portion: Fraction | 'rest' } | { message: string } {
+  if (text.trim() === 'rest') {
+    return last
+      ? { portion: 'rest' }
+      : { message: 'Only the last part can vest the rest' }
   }
+  const portion = parsePortion(text)
+  if (!portion)
+    return {
+      message: 'Enter a fraction such as 1/4 or a percentage such as 25%',
+    }
+  if (requirePositive && portion[0] === 0n)
+    return { message: 'The portion must be positive' }
+  return { portion }
+}
+
+function balanceProblem(
+  left: Fraction,
+  takesRest: boolean,
+  requirePositive: boolean,
+): ScheduleProblem | undefined {
+  if (left[0] < 0n)
+    return { message: 'The parts add up to more than the whole grant' }
+  if (!takesRest && left[0] !== 0n)
+    return { message: 'The parts must add up to the whole grant' }
+  if (takesRest && requirePositive && left[0] === 0n)
+    return { message: 'Nothing is left for the rest' }
   return undefined
 }
 
-function resolveParts(parts: readonly SchedulePart[]): ResolvedPart[] | string {
-  if (!parts.length) return 'A schedule needs at least one part'
-  let remaining: Fraction = [1n, 1n]
-  const lengths: Record<ScheduleUnit, number> = { DAYS: 0, MONTHS: 0 }
-  const resolved: ResolvedPart[] = []
-  for (const [i, part] of parts.entries()) {
-    const problem = durationProblem(part, i)
-    if (problem) return `Part ${i + 1}: ${problem}`
-    lengths[part.unit] += part.length
-    if (!isBoundedDayMonthSpan(lengths.DAYS, lengths.MONTHS)) {
-      return 'A schedule lasts at most 100 years'
-    }
-    const rest = part.portion.trim() === 'rest'
-    if (rest && i !== parts.length - 1) {
-      return `Part ${i + 1}: only the last part can vest the rest`
-    }
-    const portion = rest ? remaining : parsePortion(part.portion)
-    if (!portion) {
-      return `Part ${i + 1}: enter a fraction such as 1/4 or a percentage such as 25%`
-    }
-    remaining = subtract(remaining, portion)
-    if (remaining[0] < 0n)
-      return 'The parts add up to more than the whole grant'
-    resolved.push({ ...part, portion })
-  }
-  return remaining[0] === 0n
-    ? resolved
-    : 'The parts must add up to the whole grant'
-}
-
-function authoringParts(
+function resolveParts(
   parts: readonly SchedulePart[],
-): ResolvedPart[] | string {
-  const resolved = resolveParts(parts)
-  if (typeof resolved === 'string') return resolved
-  const empty = resolved.findIndex(part => part.portion[0] === 0n)
-  if (empty < 0) return resolved
-  return parts[empty]!.portion.trim() === 'rest'
-    ? 'Nothing is left for the rest'
-    : `Part ${empty + 1}: the portion must be positive`
+  requirePositive: boolean,
+): { resolved: ResolvedPart[] } | { problems: ScheduleProblem[] } {
+  if (!parts.length)
+    return { problems: [{ message: 'A schedule needs at least one part' }] }
+  const problems: ScheduleProblem[] = []
+  const lengths: Record<ScheduleUnit, number> = { DAYS: 0, MONTHS: 0 }
+  const parsed = parts.map((part, i) => {
+    const timing = checkTiming(part, i)
+    problems.push(...timing.problems)
+    if (timing.span) lengths[timing.span.unit] += timing.span.length
+    const result = checkPortion(
+      part.portion,
+      i === parts.length - 1,
+      requirePositive,
+    )
+    if ('message' in result) {
+      problems.push({ part: i, field: 'portion', message: result.message })
+      return undefined
+    }
+    return { ...part, portion: result.portion }
+  })
+  if (!isBoundedDayMonthSpan(lengths.DAYS, lengths.MONTHS)) {
+    problems.push({ message: 'A schedule lasts at most 100 years' })
+  }
+  if (!parsed.every(part => part !== undefined)) return { problems }
+  const left = parsed.reduce<Fraction>(
+    (remaining, { portion }) =>
+      portion === 'rest' ? remaining : subtract(remaining, portion),
+    [1n, 1n],
+  )
+  const balance = balanceProblem(
+    left,
+    parsed.at(-1)?.portion === 'rest',
+    requirePositive,
+  )
+  if (balance) problems.push(balance)
+  return problems.length
+    ? { problems }
+    : {
+        resolved: parsed.map(part => ({
+          ...part,
+          portion: part.portion === 'rest' ? left : part.portion,
+        })),
+      }
 }
 
 const conditionId = (i: number) => (i ? `part-${i}` : 'start')
@@ -183,14 +265,12 @@ function encodeParts(parts: readonly ResolvedPart[]): ScheduleConditions {
   }
 }
 
-/** OCF conditions and allocation for editable parts, or why they cannot be built (R-VEST-10). */
+/** OCF conditions and allocation for editable parts, or every problem with them (R-VEST-10). */
 export function buildVestingSchedule(
   parts: readonly SchedulePart[],
-): ScheduleConditions | { problem: string } {
-  const resolved = authoringParts(parts)
-  return typeof resolved === 'string'
-    ? { problem: resolved }
-    : encodeParts(resolved)
+): ScheduleConditions | { problems: ScheduleProblem[] } {
+  const result = resolveParts(parts, true)
+  return 'problems' in result ? result : encodeParts(result.resolved)
 }
 
 /**
@@ -207,32 +287,38 @@ export function monthlyVestingTerms(
       `${name}: cliff months must be a positive whole number`,
     )
   }
-  const resolved = resolveParts([
-    ...(upfront
-      ? [
-          {
-            portion: ratioText(upfront),
-            length: 0,
-            unit: 'MONTHS' as const,
-            installments: 1,
-          },
-        ]
-      : []),
-    ...(cliff
-      ? [
-          {
-            portion: ratioText(cliff.portion),
-            length: cliff.months,
-            unit: 'MONTHS' as const,
-            installments: 1,
-          },
-        ]
-      : []),
-    { portion: 'rest', length: months, unit: 'MONTHS', installments: months },
-  ])
-  if (typeof resolved === 'string')
-    throw new EngineError(`${name}: ${resolved}`)
-  const schedule = encodeParts(resolved)
+  const result = resolveParts(
+    [
+      ...(upfront
+        ? [
+            {
+              portion: ratioText(upfront),
+              length: 0,
+              unit: 'MONTHS' as const,
+              installments: 1,
+            },
+          ]
+        : []),
+      ...(cliff
+        ? [
+            {
+              portion: ratioText(cliff.portion),
+              length: cliff.months,
+              unit: 'MONTHS' as const,
+              installments: 1,
+            },
+          ]
+        : []),
+      { portion: 'rest', length: months, unit: 'MONTHS', installments: months },
+    ],
+    false,
+  )
+  if ('problems' in result) {
+    throw new EngineError(
+      `${name}: ${scheduleProblemText(result.problems[0]!)}`,
+    )
+  }
+  const schedule = encodeParts(result.resolved)
   return {
     id,
     object_type: 'VESTING_TERMS',
@@ -303,7 +389,7 @@ function conditionParts(
 export function scheduleParts(terms: VestingTerms): SchedulePart[] | undefined {
   if (terms.allocation_type !== ALLOCATION_TYPE) return undefined
   const parts = conditionParts(terms.vesting_conditions)
-  return parts && typeof authoringParts(parts) !== 'string' ? parts : undefined
+  return parts && 'resolved' in resolveParts(parts, true) ? parts : undefined
 }
 
 const FREQUENCIES: Partial<Record<`${ScheduleUnit}:${number}`, string>> = {

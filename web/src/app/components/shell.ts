@@ -103,6 +103,7 @@ interface NavRoute {
             tuiAsideItem
             routerLinkActive="active"
             [iconStart]="route.icon"
+            [queryParams]="{ q: null }"
             [routerLink]="route.link"
           >
             {{ route.name }}

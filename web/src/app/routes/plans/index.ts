@@ -1,6 +1,10 @@
-import { KeyValuePipe } from '@angular/common'
 import { Component, computed, inject, signal } from '@angular/core'
-import type { IsoDate, TerminationWindow } from '@start-equity/engine'
+import {
+  describeVestingTerms,
+  vestingScheduleReferences,
+  type IsoDate,
+  type TerminationWindow,
+} from '@start-equity/engine'
 import { TuiTable } from '@taiga-ui/addon-table'
 import {
   TuiButton,
@@ -22,15 +26,19 @@ import {
   recordedOptionTerms,
 } from '@start-equity/engine/option-terms'
 import { recordedRepurchaseTerms } from '@start-equity/engine/repurchase'
-import { describeVestingTerms } from '@start-equity/engine'
-import { QuantityPipe } from '../../pipes/format'
 import { EVENT, type EventKind } from '../../components/event'
 import { OBJECT_FORM } from '../../components/object-form'
 import { OPTION_TERMS } from '../../components/option-terms'
 import { REPURCHASE_TERMS } from '../../components/repurchase-terms'
+import { ScheduleSecurities } from '../../components/schedule-securities'
+import { SortBy } from '../../components/sort'
 import { VESTING_SCHEDULE } from '../../components/vesting-schedule'
+import { QuantityPipe } from '../../pipes/format'
 import { CapTableService, ledgerToday } from '../../services/cap-table.service'
 import { SessionService } from '../../services/session.service'
+
+type PlanRow = ReturnType<Plans['plans']>[number]
+type ScheduleRow = ReturnType<Plans['schedules']>[number]
 
 interface WindowsPreview {
   basedOn: number
@@ -67,23 +75,29 @@ interface WindowsPreview {
           <table tuiTable class="g-table">
             <thead>
               <tr>
-                <th tuiTh>Plan</th>
-                <th tuiTh class="g-num">Reserved</th>
-                <th tuiTh class="g-num">Awards outstanding</th>
-                <th tuiTh class="g-num">Issued</th>
-                <th tuiTh class="g-num">Retired</th>
-                <th tuiTh class="g-num">Available</th>
+                <th tuiTh [sorter]="byPlan | sortBy">Plan</th>
+                <th tuiTh class="g-num" [sorter]="byReserved | sortBy">
+                  Reserved
+                </th>
+                <th tuiTh class="g-num" [sorter]="byAwards | sortBy">
+                  Awards outstanding
+                </th>
+                <th tuiTh class="g-num" [sorter]="byIssued | sortBy">Issued</th>
+                <th tuiTh class="g-num" [sorter]="byRetired | sortBy">
+                  Retired
+                </th>
+                <th tuiTh class="g-num" [sorter]="byAvailable | sortBy">
+                  Available
+                </th>
                 @if (admin()) {
                   <th tuiTh></th>
                 }
               </tr>
             </thead>
             <tbody>
-              @for (plan of s.stockPlans | keyvalue: asIs; track plan.key) {
+              @for (plan of plans() | tuiTableSort; track plan.key) {
                 <tr>
-                  <td tuiTd>
-                    {{ service.stockPlans().get(plan.key)?.plan_name }}
-                  </td>
+                  <td tuiTd>{{ plan.name }}</td>
                   <td tuiTd class="g-num" data-label="Reserved">
                     {{ plan.value.reserved | quantity }}
                   </td>
@@ -209,18 +223,23 @@ interface WindowsPreview {
         <table tuiTable class="g-table">
           <thead>
             <tr>
-              <th tuiTh>Name</th>
-              <th tuiTh>Schedule</th>
+              <th tuiTh [sorter]="byScheduleName | sortBy">Name</th>
+              <th tuiTh [sorter]="bySchedule | sortBy">Schedule</th>
+              <th tuiTh [sorter]="byUsedBy | sortBy">Used by</th>
               @if (admin()) {
                 <th tuiTh></th>
               }
             </tr>
           </thead>
           <tbody>
-            @for (terms of service.package()?.vestingTerms; track terms.id) {
+            @for (row of schedules() | tuiTableSort; track row.terms.id) {
+              @let terms = row.terms;
               <tr>
                 <td tuiTd>{{ terms.name }}</td>
-                <td tuiTd data-label="Schedule">{{ describe(terms) }}</td>
+                <td tuiTd data-label="Schedule">{{ row.description }}</td>
+                <td tuiTd data-label="Used by">
+                  <app-schedule-securities [securities]="row.usedBy" />
+                </td>
                 @if (admin()) {
                   <td tuiTd class="g-num">
                     <button
@@ -236,7 +255,7 @@ interface WindowsPreview {
               </tr>
             } @empty {
               <tr>
-                <td tuiTd colspan="3">
+                <td tuiTd colspan="4">
                   <tui-block-status>No vesting schedules yet.</tui-block-status>
                 </td>
               </tr>
@@ -259,8 +278,9 @@ interface WindowsPreview {
     }
   `,
   imports: [
-    KeyValuePipe,
     QuantityPipe,
+    ScheduleSecurities,
+    SortBy,
     TuiBlockStatus,
     TuiButton,
     TuiCardLarge,
@@ -281,7 +301,33 @@ export default class Plans {
   protected readonly admin = computed(
     () => this.session.user()?.role === 'admin',
   )
-  protected readonly asIs = () => 0
+  protected readonly plans = computed(() =>
+    [...(this.service.snapshot()?.stockPlans ?? [])].map(([key, value]) => ({
+      key,
+      value,
+      name: this.service.stockPlans().get(key)?.plan_name ?? key,
+    })),
+  )
+  protected readonly schedules = computed(() => {
+    const pkg = this.service.package()
+    if (!pkg) return []
+    const references = vestingScheduleReferences(pkg)
+    return pkg.vestingTerms.map(terms => ({
+      terms,
+      description: describeVestingTerms(terms),
+      usedBy: references.get(terms.id) ?? [],
+    }))
+  })
+
+  protected readonly byPlan = (r: PlanRow) => r.name
+  protected readonly byReserved = (r: PlanRow) => r.value.reserved
+  protected readonly byAwards = (r: PlanRow) => r.value.awards
+  protected readonly byIssued = (r: PlanRow) => r.value.issued
+  protected readonly byRetired = (r: PlanRow) => r.value.retired
+  protected readonly byAvailable = (r: PlanRow) => r.value.available
+  protected readonly byScheduleName = (r: ScheduleRow) => r.terms.name
+  protected readonly bySchedule = (r: ScheduleRow) => r.description
+  protected readonly byUsedBy = (r: ScheduleRow) => r.usedBy.length
   protected readonly applyError = signal('')
   protected readonly windowsPreviews = computed(() => {
     const pkg = this.service.package()
@@ -299,8 +345,6 @@ export default class Plans {
       }),
     )
   })
-
-  protected readonly describe = describeVestingTerms
 
   protected edit(kind: 'stockPlan', id?: string) {
     this.dialogs.open(OBJECT_FORM, { data: { kind, id } }).subscribe()

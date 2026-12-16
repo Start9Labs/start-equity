@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal } from '@angular/core'
+import { Component, computed, inject, input, signal } from '@angular/core'
 import { RouterLink } from '@angular/router'
 import { expiredOptions, expireOptions, snapshot } from '@start-equity/engine'
 import { repurchaseRights } from '@start-equity/engine/repurchase'
@@ -12,6 +12,7 @@ import {
 } from '@taiga-ui/core'
 import { TuiButtonLoading } from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
+import { Search, searchText } from '../../components/search'
 import { SecuritiesTable } from '../../components/securities-table'
 import { CapTableService, ledgerToday } from '../../services/cap-table.service'
 import { newEntityId } from '../../services/entity-id'
@@ -61,8 +62,9 @@ import { SessionService } from '../../services/session.service'
         <header tuiHeader="body-l">
           <tui-icon icon="@tui.scroll-text" />
           <h3 tuiTitle>Securities</h3>
+          <aside tuiAccessories><app-search [q]="q()" /></aside>
         </header>
-        <table [appSecurities]="securities()"></table>
+        <table [appSecurities]="securities()" [search]="q()"></table>
       </div>
     } @else if (service.error(); as error) {
       <tui-block-status size="l">
@@ -89,6 +91,7 @@ import { SessionService } from '../../services/session.service'
     TuiLink,
     TuiNotification,
     RouterLink,
+    Search,
     SecuritiesTable,
     TuiBlockStatus,
     TuiCardLarge,
@@ -162,4 +165,6 @@ export default class Securities {
       a.date.localeCompare(b.date),
     ),
   )
+
+  public readonly q = input('', { transform: searchText })
 }
