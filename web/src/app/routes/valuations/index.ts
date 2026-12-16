@@ -60,7 +60,11 @@ type Row = ReturnType<Valuations['rows']>[number]
             @for (row of rows() | tuiTableSort; track row.id) {
               <tr>
                 <td tuiTd>
-                  <a tuiLink [routerLink]="['/valuations', row.id]">
+                  <a
+                    tuiLink
+                    class="g-nowrap"
+                    [routerLink]="['/valuations', row.id]"
+                  >
                     {{ row.effective }}
                   </a>
                 </td>
@@ -74,7 +78,9 @@ type Row = ReturnType<Valuations['rows']>[number]
                 <td tuiTd data-label="Provider">
                   <span tuiFade>{{ row.provider }}</span>
                 </td>
-                <td tuiTd data-label="Board approval">{{ row.approval }}</td>
+                <td tuiTd class="g-nowrap" data-label="Board approval">
+                  {{ row.approval }}
+                </td>
               </tr>
             } @empty {
               <tr>

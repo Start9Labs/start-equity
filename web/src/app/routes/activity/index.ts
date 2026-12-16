@@ -33,24 +33,28 @@ type Row = ReturnType<Activity['rows']>[number]
         <tbody>
           @for (row of rows() | tuiTableSort; track row.id) {
             <tr>
-              <td tuiTd>{{ row.at }}</td>
+              <td tuiTd class="g-nowrap">{{ row.at }}</td>
               <td tuiTd data-label="Who">
                 <span tuiFade>{{ row.username ?? '–' }}</span>
               </td>
               <td tuiTd data-label="What">
-                {{ row.action }}
-                @if (row.security) {
-                  <a tuiLink [routerLink]="['/securities', row.security]">
+                <span class="g-wrap">
+                  {{ row.action }}
+                  @if (row.security) {
+                    <a tuiLink [routerLink]="['/securities', row.security]">
+                      {{ row.label }}
+                    </a>
+                  } @else {
                     {{ row.label }}
-                  </a>
-                } @else {
-                  {{ row.label }}
-                }
+                  }
+                </span>
               </td>
               <td tuiTd data-label="Details">
-                @for (line of row.details; track $index) {
-                  <div>{{ line }}</div>
-                }
+                <div class="g-wrap">
+                  @for (line of row.details; track $index) {
+                    <div>{{ line }}</div>
+                  }
+                </div>
               </td>
             </tr>
           } @empty {

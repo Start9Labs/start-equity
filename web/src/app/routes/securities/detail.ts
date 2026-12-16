@@ -309,7 +309,7 @@ const MENU: [MenuAction, string][] = [
             <tbody>
               @for (change of changes(); track change.id) {
                 <tr>
-                  <td tuiTd>{{ change.at }}</td>
+                  <td tuiTd class="g-nowrap">{{ change.at }}</td>
                   <td tuiTd data-label="By">{{ change.username ?? '–' }}</td>
                   <td tuiTd data-label="Reason">
                     {{ change.reason }}
@@ -353,7 +353,7 @@ const MENU: [MenuAction, string][] = [
           <tbody>
             @for (row of history(); track row.id) {
               <tr>
-                <td tuiTd>{{ row.date }}</td>
+                <td tuiTd class="g-nowrap">{{ row.date }}</td>
                 <td tuiTd data-label="Transaction">
                   {{ row.objectType | transactionType }}
                 </td>
@@ -436,7 +436,7 @@ const MENU: [MenuAction, string][] = [
               <tbody>
                 @for (tranche of schedule(); track $index) {
                   <tr>
-                    <td tuiTd>{{ tranche.date }}</td>
+                    <td tuiTd class="g-nowrap">{{ tranche.date }}</td>
                     <td tuiTd class="g-num" data-label="Vests">
                       {{ tranche.quantity | quantity }}
                     </td>
