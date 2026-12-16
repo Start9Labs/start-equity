@@ -42,7 +42,7 @@ function attachment(
         link: ['/stakeholders', ref.object_id],
       }
     case 'STOCK_PLAN':
-      return { label: object.plan_name, link: null }
+      return { label: object.plan_name, link: ['/plans', ref.object_id] }
     case 'VALUATION':
       return {
         label: objectName('valuation', object),

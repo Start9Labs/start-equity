@@ -12,11 +12,11 @@ import {
 } from '@taiga-ui/core'
 import { TuiFade } from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
+import { DocumentLinks } from '../../components/document-links'
 import { OBJECT_FORM } from '../../components/object-form'
 import { matches, Search, searchText } from '../../components/search'
 import { SortBy } from '../../components/sort'
 import { formatMoney } from '../../pipes/format'
-import { ApiService } from '../../services/api.service'
 import { CapTableService } from '../../services/cap-table.service'
 import { SessionService } from '../../services/session.service'
 
@@ -84,22 +84,7 @@ type Row = ReturnType<Valuations['rows']>[number]
                   {{ row.approval }}
                 </td>
                 <td tuiTd data-label="Report">
-                  @for (doc of row.reports; track doc.id) {
-                    <a
-                      tuiLink
-                      [attr.title]="doc.name"
-                      [href]="api.documentUrl(doc.id)"
-                    >
-                      Report{{
-                        row.reports.length > 1 ? ' ' + ($index + 1) : ''
-                      }}
-                    </a>
-                    @if (!$last) {
-                      <ng-container>,&ngsp;</ng-container>
-                    }
-                  } @empty {
-                    None
-                  }
+                  <span [appDocumentLinks]="row.reports" noun="Report"></span>
                 </td>
               </tr>
             } @empty {
@@ -124,6 +109,7 @@ type Row = ReturnType<Valuations['rows']>[number]
     }
   `,
   imports: [
+    DocumentLinks,
     RouterLink,
     Search,
     SortBy,
@@ -143,7 +129,6 @@ export default class Valuations {
   private readonly dialogs = inject(TuiDialogService)
   private readonly session = inject(SessionService)
   protected readonly service = inject(CapTableService)
-  protected readonly api = inject(ApiService)
   protected readonly admin = computed(
     () => this.session.user()?.role === 'admin',
   )

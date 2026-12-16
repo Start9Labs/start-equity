@@ -10,6 +10,7 @@ import {
   MAX_DOCUMENT_BYTES,
   objectFields,
   objectName,
+  type DocumentTarget,
   type ObjectField,
   type ObjectKind,
 } from '@start-equity/engine'
@@ -46,6 +47,19 @@ export interface ObjectFormData {
   kind: FormKind
   /** Absent to add one. */
   id?: string
+}
+
+const ATTACHMENTS: Partial<
+  Record<FormKind, { noun: string; target: (id: string) => DocumentTarget }>
+> = {
+  valuation: {
+    noun: 'report',
+    target: id => ({ kind: 'valuation', valuationId: id }),
+  },
+  stockPlan: {
+    noun: 'plan document',
+    target: id => ({ kind: 'plan', planId: id }),
+  },
 }
 
 const NAMES: Record<FormKind, string> = {
@@ -102,7 +116,7 @@ const NAMES: Record<FormKind, string> = {
           <tui-error [formControl]="values.controls[field.key]!" />
         }
       }
-      @if (offerReport) {
+      @if (attachment; as attachment) {
         <label tuiInputFiles>
           <input
             tuiInputFiles
@@ -111,7 +125,7 @@ const NAMES: Record<FormKind, string> = {
             formControlName="files"
           />
           <ng-template>
-            Drop the report here (optional), or choose it
+            Drop the {{ attachment.noun }} here (optional), or choose it
           </ng-template>
         </label>
         <ng-template #selectedFile>
@@ -155,7 +169,7 @@ const NAMES: Record<FormKind, string> = {
   providers: [
     tuiValidationErrorsProvider({
       required: 'Required',
-      [TUI_SIZE_ERROR]: `Each report file must be ${MAX_DOCUMENT_BYTES / 1024 ** 2} MiB or smaller`,
+      [TUI_SIZE_ERROR]: `Each file must be ${MAX_DOCUMENT_BYTES / 1024 ** 2} MiB or smaller`,
     }),
   ],
   imports: [
@@ -229,11 +243,13 @@ class ObjectForm {
   protected readonly saving = signal(false)
   protected readonly error = signal('')
   protected readonly maxDocumentBytes = MAX_DOCUMENT_BYTES
-  protected readonly offerReport =
-    this.kind === 'valuation' &&
+  private readonly attachable = ATTACHMENTS[this.kind]
+  protected readonly attachment =
+    this.attachable &&
     (!this.id ||
-      !this.capTable.documents({ kind: 'valuation', valuationId: this.id })
-        .length)
+      !this.capTable.documents(this.attachable.target(this.id)).length)
+      ? this.attachable
+      : undefined
   // Once saved, this dialog can only retry the attachment.
   protected readonly savedId = signal<string | null>(null)
 
@@ -288,18 +304,15 @@ class ObjectForm {
           this.savedId.set(id)
         }
       }
-      if (files.length) {
-        await this.capTable.attachTo(
-          { kind: 'valuation', valuationId: id },
-          files,
-        )
+      if (files.length && this.attachment) {
+        await this.capTable.attachTo(this.attachment.target(id), files)
       }
       this.context.$implicit.complete()
     } catch (error) {
       const message = (error as Error).message
       this.error.set(
         this.savedId()
-          ? `Saved, but attaching the report failed: ${message}`
+          ? `Saved, but attaching the ${this.attachment?.noun} failed: ${message}`
           : message,
       )
     } finally {

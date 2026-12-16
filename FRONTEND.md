@@ -44,6 +44,8 @@ From the repo root: `npm run check`, `npm test`.
   one line. `.g-table` caps how wide the value asks its column to be at 18rem, and the value fills
   whatever width the column gets, so text fades and scrolls sideways only when the column is
   narrower than it. A column that must wrap uses `g-wrap` instead, with the same cap even for
-  unbroken text: the Securities table's Kind, Holder and Plan, the cap table's Stakeholder, and
-  Activity's What and Details. Numeric cells (`g-num`) and values marked `g-nowrap` (such as dates)
-  also stay on one line. A `td` ignores `max-inline-size`, so the cap can't sit on the cell itself.
+  unbroken text: the Securities table's Kind, Holder and Plan, the cap table's Stakeholder,
+  Activity's What and Details, and the attachment links in Plans and Valuations. Attachment
+  links wrap as one cell value, not separate flex items. Numeric cells (`g-num`) and values
+  marked `g-nowrap` (such as dates) also stay on one line. A `td` ignores `max-inline-size`,
+  so the cap can't sit on the cell itself.
