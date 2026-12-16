@@ -120,7 +120,7 @@ router-outlet + * > [tuiCardLarge] + [tuiCardLarge] {
   }
 }
 
-tui-root._mobile [tuiCardLarge] > [tuiHeader] {
+tui-root._mobile :is([tuiCardLarge], router-outlet + *) > [tuiHeader] {
   flex-wrap: wrap;
 
   > [tuiAccessories] {

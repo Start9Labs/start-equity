@@ -1,43 +1,27 @@
-import { Component, computed, inject, signal } from '@angular/core'
-import { type IsoDate, type TerminationWindow } from '@start-equity/engine'
+import { Component, computed, inject, input } from '@angular/core'
+import { RouterLink } from '@angular/router'
 import { TuiTable } from '@taiga-ui/addon-table'
 import {
   TuiButton,
-  TuiDataList,
   TuiDialogService,
   TuiDropdown,
   TuiIcon,
+  TuiLink,
   TuiLoader,
-  TuiNotification,
   TuiTitle,
 } from '@taiga-ui/core'
-import { TUI_CONFIRM, TuiFade } from '@taiga-ui/kit'
+import { TuiFade } from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
-import { filter } from 'rxjs'
-import {
-  describeWindows,
-  grantsWithoutWindows,
-  optionWindowsKey,
-  recordedOptionTerms,
-} from '@start-equity/engine/option-terms'
-import { recordedRepurchaseTerms } from '@start-equity/engine/repurchase'
-import { EVENT, type EventKind } from '../../components/event'
+import { DocumentLinks } from '../../components/document-links'
 import { OBJECT_FORM } from '../../components/object-form'
-import { OPTION_TERMS } from '../../components/option-terms'
-import { REPURCHASE_TERMS } from '../../components/repurchase-terms'
+import { matches, Search, searchText } from '../../components/search'
 import { SortBy } from '../../components/sort'
-import { QuantityPipe } from '../../pipes/format'
-import { CapTableService, ledgerToday } from '../../services/cap-table.service'
+import { formatQuantity, QuantityPipe } from '../../pipes/format'
+import { CapTableService } from '../../services/cap-table.service'
 import { SessionService } from '../../services/session.service'
+import { PlanActions } from './actions'
 
 type PlanRow = ReturnType<Plans['plans']>[number]
-
-interface WindowsPreview {
-  basedOn: number
-  asOf: IsoDate
-  windows: readonly TerminationWindow[]
-  count: number
-}
 
 @Component({
   template: `
@@ -47,23 +31,21 @@ interface WindowsPreview {
           <header tuiHeader="body-l">
             <tui-icon icon="@tui.briefcase-business" />
             <h3 tuiTitle>Equity plans</h3>
-            @if (admin()) {
-              <aside tuiAccessories>
+            <aside tuiAccessories>
+              <app-search [q]="q()" />
+              @if (admin()) {
                 <button
                   tuiButton
                   appearance="secondary"
                   size="s"
                   iconStart="@tui.plus"
-                  (click)="edit('stockPlan')"
+                  (click)="add()"
                 >
                   Add plan
                 </button>
-              </aside>
-            }
+              }
+            </aside>
           </header>
-          @if (applyError(); as error) {
-            <div tuiNotification appearance="negative">{{ error }}</div>
-          }
           <table tuiTable class="g-table">
             <thead>
               <tr>
@@ -81,6 +63,7 @@ interface WindowsPreview {
                 <th tuiTh class="g-num" [sorter]="byAvailable | sortBy">
                   Available
                 </th>
+                <th tuiTh [sorter]="byDocuments | sortBy">Documents</th>
                 @if (admin()) {
                   <th tuiTh></th>
                 }
@@ -90,7 +73,9 @@ interface WindowsPreview {
               @for (plan of plans() | tuiTableSort; track plan.key) {
                 <tr>
                   <td tuiTd>
-                    <span tuiFade>{{ plan.name }}</span>
+                    <a tuiLink tuiFade [routerLink]="['/plans', plan.key]">
+                      {{ plan.name }}
+                    </a>
                   </td>
                   <td tuiTd class="g-num" data-label="Reserved">
                     {{ plan.value.reserved | quantity }}
@@ -107,9 +92,13 @@ interface WindowsPreview {
                   <td tuiTd class="g-num" data-label="Available">
                     {{ plan.value.available | quantity }}
                   </td>
+                  <td tuiTd data-label="Documents">
+                    <span
+                      [appDocumentLinks]="plan.documents"
+                      noun="Document"
+                    ></span>
+                  </td>
                   @if (admin()) {
-                    @let name =
-                      service.stockPlans().get(plan.key)?.plan_name ?? plan.key;
                     <td tuiTd class="g-num">
                       <button
                         tuiIconButton
@@ -121,60 +110,21 @@ interface WindowsPreview {
                         iconStart="@tui.ellipsis-vertical"
                       >
                         Actions
-                        <tui-data-list
+                        <app-plan-actions
                           *tuiDropdown="let close"
-                          size="s"
+                          withEdit
+                          [planId]="plan.key"
                           (click)="close()"
-                        >
-                          <button
-                            tuiOption
-                            (click)="edit('stockPlan', plan.key)"
-                          >
-                            Edit
-                          </button>
-                          <button
-                            tuiOption
-                            (click)="
-                              record(
-                                'reserved',
-                                plan.key,
-                                name,
-                                plan.value.reserved.toFixed()
-                              )
-                            "
-                          >
-                            Reserve
-                          </button>
-                          <button tuiOption (click)="terms(plan.key, name)">
-                            Repurchase terms
-                          </button>
-                          <button
-                            tuiOption
-                            (click)="optionTerms(plan.key, name)"
-                          >
-                            Option terms
-                          </button>
-                          @let missing = windowsPreviews()?.get(plan.key);
-                          @if (missing) {
-                            <button
-                              tuiOption
-                              (click)="applyWindows(plan.key, missing)"
-                            >
-                              Record windows on options without any
-                            </button>
-                          }
-                          @if (!plan.value.retired.isZero()) {
-                            <button
-                              tuiOption
-                              (click)="record('return', plan.key, name)"
-                            >
-                              Return retired shares
-                            </button>
-                          }
-                        </tui-data-list>
+                        />
                       </button>
                     </td>
                   }
+                </tr>
+              } @empty {
+                <tr>
+                  <td tuiTd [attr.colspan]="admin() ? 8 : 7">
+                    <tui-block-status>No matches.</tui-block-status>
+                  </td>
                 </tr>
               }
             </tbody>
@@ -189,7 +139,7 @@ interface WindowsPreview {
               appearance="secondary"
               size="s"
               iconStart="@tui.plus"
-              (click)="edit('stockPlan')"
+              (click)="add()"
             >
               Add plan
             </button>
@@ -206,18 +156,21 @@ interface WindowsPreview {
     }
   `,
   imports: [
+    DocumentLinks,
+    PlanActions,
     QuantityPipe,
+    RouterLink,
+    Search,
     SortBy,
     TuiBlockStatus,
     TuiButton,
     TuiCardLarge,
-    TuiDataList,
     TuiDropdown,
     TuiFade,
     TuiHeader,
     TuiIcon,
+    TuiLink,
     TuiLoader,
-    TuiNotification,
     TuiTable,
     TuiTitle,
   ],
@@ -230,11 +183,25 @@ export default class Plans {
     () => this.session.user()?.role === 'admin',
   )
   protected readonly plans = computed(() =>
-    [...(this.service.snapshot()?.stockPlans ?? [])].map(([key, value]) => ({
-      key,
-      value,
-      name: this.service.stockPlans().get(key)?.plan_name ?? key,
-    })),
+    [...(this.service.snapshot()?.stockPlans ?? [])]
+      .map(([key, value]) => ({
+        key,
+        value,
+        name: this.service.stockPlans().get(key)?.plan_name ?? key,
+        documents: this.service.documents({ kind: 'plan', planId: key }),
+      }))
+      .filter(row =>
+        matches(
+          this.q(),
+          row.name,
+          formatQuantity(row.value.reserved),
+          formatQuantity(row.value.awards),
+          formatQuantity(row.value.issued),
+          formatQuantity(row.value.retired),
+          formatQuantity(row.value.available),
+          ...row.documents.map(doc => doc.name),
+        ),
+      ),
   )
 
   protected readonly byPlan = (r: PlanRow) => r.name
@@ -243,84 +210,12 @@ export default class Plans {
   protected readonly byIssued = (r: PlanRow) => r.value.issued
   protected readonly byRetired = (r: PlanRow) => r.value.retired
   protected readonly byAvailable = (r: PlanRow) => r.value.available
-  protected readonly applyError = signal('')
-  protected readonly windowsPreviews = computed(() => {
-    const pkg = this.service.package()
-    const basedOn = this.service.packageSeq()
-    const plans = Object.entries(
-      this.service.optionTerms()?.plans ?? {},
-    ).filter(([, terms]) => terms.windows.length)
-    if (!pkg || basedOn == null || !plans.length) return undefined
-    const asOf = ledgerToday()
-    const grants = grantsWithoutWindows(pkg, asOf)
-    return new Map<string, WindowsPreview>(
-      plans.flatMap(([id, { windows }]) => {
-        const count = grants.get(id)?.length
-        return count ? [[id, { basedOn, asOf, windows, count }] as const] : []
-      }),
-    )
-  })
+  protected readonly byDocuments = (r: PlanRow) =>
+    r.documents.map(doc => doc.name).join(', ')
 
-  protected edit(kind: 'stockPlan', id?: string) {
-    this.dialogs.open(OBJECT_FORM, { data: { kind, id } }).subscribe()
+  protected add() {
+    this.dialogs.open(OBJECT_FORM, { data: { kind: 'stockPlan' } }).subscribe()
   }
 
-  protected terms(id: string, name: string) {
-    const book = this.service.repurchaseTerms()
-    if (!book) return
-    this.dialogs
-      .open(REPURCHASE_TERMS, {
-        data: {
-          subject: 'plan',
-          id,
-          name,
-          terms: recordedRepurchaseTerms(book, 'plan', id) ?? null,
-        },
-      })
-      .subscribe()
-  }
-
-  protected optionTerms(id: string, name: string) {
-    this.dialogs
-      .open(OPTION_TERMS, {
-        data: {
-          id,
-          name,
-          terms: recordedOptionTerms(this.service.optionTerms(), id) ?? null,
-        },
-      })
-      .subscribe()
-  }
-
-  protected applyWindows(
-    id: string,
-    { basedOn, asOf, windows, count }: WindowsPreview,
-  ) {
-    this.dialogs
-      .open<boolean>(TUI_CONFIRM, {
-        label: 'Record exercise windows?',
-        size: 's',
-        data: {
-          content: `Record ${describeWindows(windows)} on ${count} outstanding option${count === 1 ? '' : 's'} without windows? This does not change any expiration dates.`,
-          yes: 'Record',
-          no: 'Cancel',
-        },
-      })
-      .pipe(filter(Boolean))
-      .subscribe(() => {
-        this.applyError.set('')
-        void this.service
-          .applyOptionWindows(id, basedOn, optionWindowsKey(windows, asOf))
-          .catch((error: Error) => this.applyError.set(error.message))
-      })
-  }
-
-  protected record(
-    kind: EventKind,
-    id: string,
-    name: string,
-    current?: string,
-  ) {
-    this.dialogs.open(EVENT, { data: { kind, id, name, current } }).subscribe()
-  }
+  public readonly q = input('', { transform: searchText })
 }

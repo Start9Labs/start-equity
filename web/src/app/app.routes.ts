@@ -88,6 +88,10 @@ export const routes: Routes = [
           },
           { path: 'plans', loadComponent: () => import('./routes/plans') },
           {
+            path: 'plans/:id',
+            loadComponent: () => import('./routes/plans/detail'),
+          },
+          {
             path: 'vesting-schedules',
             loadComponent: () => import('./routes/vesting-schedules'),
           },
