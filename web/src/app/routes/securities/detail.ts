@@ -4,6 +4,7 @@ import {
   computed,
   inject,
   input,
+  linkedSignal,
   resource,
   signal,
   type TemplateRef,
@@ -27,6 +28,7 @@ import {
   TuiDataList,
   TuiDialogService,
   TuiDropdown,
+  TuiExpand,
   TuiIcon,
   TuiLink,
   TuiLoader,
@@ -401,29 +403,51 @@ const MENU: [MenuAction, string][] = [
                 <p tuiSubtitle>{{ vesting.name }}: {{ vesting.description }}</p>
               }
             </hgroup>
+            <aside tuiAccessories>
+              <button
+                tuiButton
+                appearance="flat"
+                size="s"
+                type="button"
+                aria-controls="vesting-dates"
+                [attr.aria-expanded]="showSchedule()"
+                [iconEnd]="
+                  showSchedule() ? '@tui.chevron-up' : '@tui.chevron-down'
+                "
+                (click)="showSchedule.set(!showSchedule())"
+              >
+                {{
+                  showSchedule()
+                    ? 'Hide dates'
+                    : 'Show all ' + security.schedule.length + ' dates'
+                }}
+              </button>
+            </aside>
           </header>
-          <table tuiTable class="g-table">
-            <thead>
-              <tr>
-                <th tuiTh>Date</th>
-                <th tuiTh class="g-num">Vests</th>
-                <th tuiTh class="g-num">Cumulative</th>
-              </tr>
-            </thead>
-            <tbody>
-              @for (tranche of schedule(); track $index) {
+          <tui-expand id="vesting-dates" [expanded]="showSchedule()">
+            <table tuiTable class="g-table">
+              <thead>
                 <tr>
-                  <td tuiTd>{{ tranche.date }}</td>
-                  <td tuiTd class="g-num" data-label="Vests">
-                    {{ tranche.quantity | quantity }}
-                  </td>
-                  <td tuiTd class="g-num" data-label="Cumulative">
-                    {{ tranche.cumulative | quantity }}
-                  </td>
+                  <th tuiTh>Date</th>
+                  <th tuiTh class="g-num">Vests</th>
+                  <th tuiTh class="g-num">Cumulative</th>
                 </tr>
-              }
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                @for (tranche of schedule(); track $index) {
+                  <tr>
+                    <td tuiTd>{{ tranche.date }}</td>
+                    <td tuiTd class="g-num" data-label="Vests">
+                      {{ tranche.quantity | quantity }}
+                    </td>
+                    <td tuiTd class="g-num" data-label="Cumulative">
+                      {{ tranche.cumulative | quantity }}
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </tui-expand>
         </div>
       }
     } @else if (service.securities()) {
@@ -475,6 +499,7 @@ const MENU: [MenuAction, string][] = [
     TuiButton,
     TuiDataList,
     TuiDropdown,
+    TuiExpand,
     TuiIcon,
     KindPipe,
     QuantityPipe,
@@ -669,6 +694,10 @@ export default class SecurityDetail {
       }))
   })
 
+  protected readonly showSchedule = linkedSignal({
+    source: this.id,
+    computation: () => false,
+  })
   protected readonly schedule = computed(() => {
     const security = this.security()
     if (!security) return []

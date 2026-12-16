@@ -34,6 +34,7 @@ import {
   OCF_COLLECTIONS,
   objectName,
   reverseRemoval,
+  removeVestingSchedule,
   saveObject,
   snapshot,
   terminate,
@@ -2030,6 +2031,50 @@ export function createApp(
         return packageSeq
       })
       res.json({ seq, documents: added })
+    })
+    .delete('/_api/vesting-terms/:id', authenticate, admin, (req, res) => {
+      const row = observedVersion(req.body?.basedOn, res)
+      if (!row) return
+      const id = String(req.params['id'])
+      const usedByDraft = drafts
+        .list()
+        .some(
+          d => d.lineage === row.lineage && d.fields.vesting_terms_id === id,
+        )
+      if (usedByDraft) {
+        res
+          .status(422)
+          .json({ error: "A draft uses this schedule, so it can't be deleted" })
+        return
+      }
+      let removed: ReturnType<typeof removeVestingSchedule>
+      try {
+        removed = removeVestingSchedule(row.package, id)
+      } catch (error) {
+        if (!(error instanceof EngineError)) throw error
+        res.status(422).json({ error: error.message })
+        return
+      }
+      const { user } = req as Authed
+      const label = removed.before.name
+      res.json({
+        seq: audit.write(record => {
+          const seq = saveVersion(
+            removed.package,
+            `Deleted vesting schedule ${label}`,
+            user.id,
+            false,
+          )
+          record(user, {
+            action: 'object.removed',
+            subject: `vestingTerms:${id}`,
+            label,
+            before: removed.before,
+            packageSeq: seq,
+          })
+          return seq
+        }),
+      })
     })
     .delete('/_api/documents/:id', authenticate, admin, (req, res) => {
       const row = observedVersion(req.body?.basedOn, res)

@@ -70,13 +70,18 @@ const parseFraction = (text: string): Fraction | undefined => {
   return fraction ? [BigInt(fraction[1]!), BigInt(fraction[2]!)] : undefined
 }
 
+function decimalFraction(text: string): Fraction {
+  const [whole, decimals = ''] = text.split('.')
+  return [BigInt(whole! + decimals), 10n ** BigInt(decimals.length)]
+}
+
 function parsePortion(text: string): Fraction | undefined {
   const fraction = parseFraction(text)
   if (fraction) return fraction
-  const percent = /^\s*(\d+)(?:\.(\d+))?\s*%\s*$/.exec(text)
+  const percent = /^\s*(\d+(?:\.\d+)?)\s*%\s*$/.exec(text)
   if (!percent) return undefined
-  const decimals = percent[2] ?? ''
-  return [BigInt(percent[1]! + decimals), 100n * 10n ** BigInt(decimals.length)]
+  const [n, d] = decimalFraction(percent[1]!)
+  return [n, 100n * d]
 }
 
 const subtract = ([an, ad]: Fraction, [bn, bd]: Fraction) =>
@@ -400,9 +405,45 @@ const FREQUENCIES: Partial<Record<`${ScheduleUnit}:${number}`, string>> = {
   'DAYS:7': 'weekly',
 }
 
+function terminatingPlaces(denominator: bigint): number | undefined {
+  for (let places = 0; ; places++) {
+    if (denominator === 1n) return places
+    const [, next] = reduced([10n, denominator])
+    if (next === denominator) return undefined
+    denominator = next
+  }
+}
+
+function withPercent(fraction: string): string {
+  const [numerator, denominator] = fraction.split('/')
+  const [rawN, nScale] = decimalFraction(numerator!)
+  const [rawD, dScale] = decimalFraction(denominator!)
+  if (rawD === 0n) return fraction
+  const direction = rawD < 0n ? -1n : 1n
+  const [n, d] = reduced([
+    100n * rawN * dScale * direction,
+    rawD * nScale * direction,
+  ])
+  const exactPlaces = terminatingPlaces(d)
+  const places = exactPlaces ?? 2
+  const scale = 10n ** BigInt(places)
+  const units = ((n < 0n ? -n : n) * scale + d / 2n) / d
+  const whole = units / scale
+  const decimals = String(units % scale)
+    .padStart(places, '0')
+    .replace(/0+$/, '')
+  const sign = n < 0n && units !== 0n ? '-' : ''
+  const approx = exactPlaces === undefined ? '~' : ''
+  return `${fraction} (${approx}${sign}${whole}${decimals ? `.${decimals}` : ''}%)`
+}
+
 function describePart({ portion, length, unit, installments }: SchedulePart) {
   const amount =
-    portion === '1/1' ? 'all' : portion === '0/1' ? 'nothing' : portion
+    portion === '1/1'
+      ? 'all'
+      : portion === '0/1'
+        ? 'nothing'
+        : withPercent(portion)
   if (length === 0) return `${amount} at the vesting start`
   if (installments === 1)
     return `${amount} after ${describePeriod(length, unit)}`
@@ -415,7 +456,7 @@ function describePart({ portion, length, unit, installments }: SchedulePart) {
 
 function describeCondition(c: VestingCondition): string | undefined {
   const amount = c.portion
-    ? `${ratioText(c.portion)}${c.portion.remainder ? ' of what remains' : ''}`
+    ? `${withPercent(ratioText(c.portion))}${c.portion.remainder ? ' of what remains' : ''}`
     : c.quantity !== undefined && !dec(c.quantity).isZero()
       ? `${c.quantity} shares`
       : undefined

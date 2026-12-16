@@ -270,6 +270,10 @@ export abstract class ApiService {
     documents: Document[],
   ): Promise<{ seq: number; documents: Document[] }>
   abstract removeDocument(id: string, basedOn: number): Promise<{ seq: number }>
+  abstract removeVestingSchedule(
+    id: string,
+    basedOn: number,
+  ): Promise<{ seq: number }>
   /** Where the browser downloads a document's file. */
   abstract documentUrl(id: string): string
   /** File bytes from the package version being exported. */
@@ -840,6 +844,14 @@ export class LiveApiService implements ApiService {
     return this.call('DELETE', `/_api/documents/${encodeURIComponent(id)}`, {
       basedOn,
     })
+  }
+
+  removeVestingSchedule(id: string, basedOn: number): Promise<{ seq: number }> {
+    return this.call(
+      'DELETE',
+      `/_api/vesting-terms/${encodeURIComponent(id)}`,
+      { basedOn },
+    )
   }
 
   documentUrl(id: string): string {
