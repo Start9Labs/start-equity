@@ -1,13 +1,17 @@
+import { NgTemplateOutlet } from '@angular/common'
 import { Component, inject, signal } from '@angular/core'
 import { toSignal } from '@angular/core/rxjs-interop'
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
+import { TERMINATION_TYPES } from '@start-equity/engine'
 import {
   describeRepurchaseTerms,
   REPURCHASE_PRICES,
   repurchaseTermsProblem,
   type PeriodType,
+  type RepurchaseOverride,
   type RepurchasePrice,
   type RepurchaseRight,
+  type RepurchaseRights,
   type RepurchaseTerms,
   type RepurchaseTermsSubject,
 } from '@start-equity/engine/repurchase'
@@ -42,6 +46,7 @@ export interface RepurchaseTermsData {
 }
 
 type Choice = RepurchasePrice | 'NONE'
+type Reason = RepurchaseOverride['reason']
 
 const CHOICE_LABELS: Record<Choice, string> = {
   NONE: 'No right',
@@ -51,6 +56,8 @@ const CHOICE_LABELS: Record<Choice, string> = {
   FMV: 'Repurchased at fair market value',
   FORFEIT: 'Forfeited',
 }
+
+const REASONS = Object.keys(TERMINATION_TYPES) as Reason[]
 
 /** Sets a plan's repurchase terms, or a certificate's own. */
 @Component({
@@ -80,8 +87,66 @@ const CHOICE_LABELS: Record<Choice, string> = {
           </p>
         }
       }
+      <!-- value() re-renders the rows below when a choice changes -->
       @if (data.subject === 'plan' || value().own) {
+        <ng-container
+          *ngTemplateOutlet="
+            rightsFields;
+            context: { $implicit: form.controls.general }
+          "
+        />
+        @for (
+          override of form.controls.overrides.controls;
+          track override;
+          let i = $index
+        ) {
+          <div tuiHeader="body-l">
+            <h3 tuiTitle>Instead, after one kind of termination</h3>
+            <aside tuiAccessories>
+              <button
+                tuiIconButton
+                type="button"
+                appearance="icon"
+                size="xs"
+                iconStart="@tui.trash-2"
+                (click)="form.controls.overrides.removeAt(i)"
+              >
+                Remove
+              </button>
+            </aside>
+          </div>
+          <tui-textfield
+            tuiChevron
+            [stringify]="reasonName"
+            [tuiTextfieldCleaner]="false"
+          >
+            <label tuiLabel>Termination type</label>
+            <input tuiSelect [formControl]="override.controls.reason" />
+            <tui-data-list-wrapper *tuiDropdown [items]="reasons" />
+          </tui-textfield>
+          <ng-container
+            *ngTemplateOutlet="
+              rightsFields;
+              context: { $implicit: override.controls.rights }
+            "
+          />
+        }
+        @if (form.controls.overrides.length < reasons.length) {
+          <button
+            tuiButton
+            type="button"
+            appearance="flat"
+            size="s"
+            iconStart="@tui.plus"
+            (click)="addOverride()"
+          >
+            Different terms for a kind of termination
+          </button>
+        }
+      }
+      <ng-template #rightsFields let-rights>
         @for (shares of sides; track shares) {
+          @let side = rights.controls[shares];
           <tui-textfield
             tuiChevron
             [stringify]="choiceName"
@@ -90,18 +155,17 @@ const CHOICE_LABELS: Record<Choice, string> = {
             <label tuiLabel>
               {{ shares === 'unvested' ? 'Unvested' : 'Vested' }} shares
             </label>
-            <input tuiSelect [formControlName]="shares" />
+            <input tuiSelect [formControl]="side.controls.price" />
             <tui-data-list-wrapper *tuiDropdown [items]="choices[shares]" />
           </tui-textfield>
-          @let choice = value()[shares];
-          @if (choice !== 'NONE') {
+          @if (side.controls.price.value !== 'NONE') {
             <fieldset>
               <tui-textfield>
                 <label tuiLabel>Within</label>
                 <input
                   tuiInput
                   inputmode="numeric"
-                  [formControlName]="shares + 'Period'"
+                  [formControl]="side.controls.period"
                 />
               </tui-textfield>
               <tui-textfield
@@ -110,13 +174,13 @@ const CHOICE_LABELS: Record<Choice, string> = {
                 [tuiTextfieldCleaner]="false"
               >
                 <label tuiLabel>Unit</label>
-                <input tuiSelect [formControlName]="shares + 'Unit'" />
+                <input tuiSelect [formControl]="side.controls.unit" />
                 <tui-data-list-wrapper *tuiDropdown [items]="units" />
               </tui-textfield>
             </fieldset>
           }
         }
-      }
+      </ng-template>
       @if (error(); as error) {
         <div tuiNotification appearance="negative">{{ error }}</div>
       }
@@ -134,6 +198,7 @@ const CHOICE_LABELS: Record<Choice, string> = {
     </form>
   `,
   imports: [
+    NgTemplateOutlet,
     ReactiveFormsModule,
     TuiButton,
     TuiButtonLoading,
@@ -153,6 +218,7 @@ const CHOICE_LABELS: Record<Choice, string> = {
 class RepurchaseTermsDialog {
   private readonly capTable = inject(CapTableService)
   private readonly basedOn = this.capTable.packageSeq()!
+  private readonly fb = inject(NonNullableFormBuilder)
 
   protected readonly context =
     injectContext<TuiDialogContext<void, RepurchaseTermsData>>()
@@ -163,56 +229,95 @@ class RepurchaseTermsDialog {
     vested: ['NONE', ...REPURCHASE_PRICES.vested] as Choice[],
   }
   protected readonly units = PERIOD_TYPES
+  protected readonly reasons = REASONS
   protected readonly choiceName = (choice: Choice) => CHOICE_LABELS[choice]
   protected readonly unitName = (unit: PeriodType) => UNITS[unit]
+  protected readonly reasonName = (reason: Reason) => TERMINATION_TYPES[reason]
   protected readonly describe = describeRepurchaseTerms
 
   protected readonly saving = signal(false)
   protected readonly error = signal('')
-  protected readonly form = inject(NonNullableFormBuilder).group({
+
+  private side(right: RepurchaseRight | null | undefined) {
+    return this.fb.group({
+      price: [(right?.price ?? 'NONE') as Choice],
+      period: [String(right?.period ?? 90)],
+      unit: [right?.period_type ?? ('DAYS' as PeriodType)],
+    })
+  }
+
+  private rights(rights?: RepurchaseRights | null) {
+    return this.fb.group({
+      unvested: this.side(rights?.unvested),
+      vested: this.side(rights?.vested),
+    })
+  }
+
+  private override(reason: Reason, rights?: RepurchaseRights) {
+    return this.fb.group({ reason: [reason], rights: this.rights(rights) })
+  }
+
+  protected readonly form = this.fb.group({
     own: [this.data.subject === 'plan' || this.data.terms !== null],
-    unvested: [(this.data.terms?.unvested?.price ?? 'NONE') as Choice],
-    unvestedPeriod: [String(this.data.terms?.unvested?.period ?? 90)],
-    unvestedUnit: [this.data.terms?.unvested?.period_type ?? 'DAYS'],
-    vested: [(this.data.terms?.vested?.price ?? 'NONE') as Choice],
-    vestedPeriod: [String(this.data.terms?.vested?.period ?? 90)],
-    vestedUnit: [this.data.terms?.vested?.period_type ?? 'DAYS'],
+    general: this.rights(this.data.terms),
+    overrides: this.fb.array(
+      (this.data.terms?.overrides ?? []).map(o => this.override(o.reason, o)),
+    ),
   })
+
   protected readonly value = toSignal(this.form.valueChanges, {
     initialValue: this.form.getRawValue(),
   })
 
-  private right(
-    choice: Choice,
-    period: string,
-    unit: PeriodType,
-  ): RepurchaseRight | null {
-    if (choice === 'NONE') return null
-    return {
-      price: choice,
-      period: /^\d+$/.test(period) ? Number(period) : NaN,
-      period_type: unit,
-    }
+  protected addOverride() {
+    const used = new Set(
+      this.form.controls.overrides.controls.map(o => o.controls.reason.value),
+    )
+    const reason = (['INVOLUNTARY_WITH_CAUSE', ...REASONS] as Reason[]).find(
+      r => !used.has(r),
+    )
+    if (reason) this.form.controls.overrides.push(this.override(reason))
+  }
+
+  private toRights({
+    unvested,
+    vested,
+  }: ReturnType<
+    ReturnType<RepurchaseTermsDialog['rights']>['getRawValue']
+  >): RepurchaseRights {
+    const right = ({
+      price,
+      period,
+      unit,
+    }: typeof unvested): RepurchaseRight | null =>
+      price === 'NONE'
+        ? null
+        : {
+            price,
+            period: /^\d+$/.test(period) ? Number(period) : NaN,
+            period_type: unit,
+          }
+    return { unvested: right(unvested), vested: right(vested) }
   }
 
   protected async submit() {
     const value = this.form.getRawValue()
-    const terms = value.own
+    const overrides = value.overrides.map(o => ({
+      reason: o.reason,
+      ...this.toRights(o.rights),
+    }))
+    const terms: RepurchaseTerms | null = value.own
       ? {
-          unvested: this.right(
-            value.unvested,
-            value.unvestedPeriod,
-            value.unvestedUnit,
-          ),
-          vested: this.right(
-            value.vested,
-            value.vestedPeriod,
-            value.vestedUnit,
-          ),
+          ...this.toRights(value.general),
+          ...(overrides.length && { overrides }),
         }
       : null
     const cleared =
-      terms && this.data.subject === 'plan' && !terms.unvested && !terms.vested
+      terms &&
+      this.data.subject === 'plan' &&
+      !terms.unvested &&
+      !terms.vested &&
+      !overrides.length
     const problem =
       terms && !cleared ? repurchaseTermsProblem(terms) : undefined
     if (problem) {

@@ -60,7 +60,7 @@ describe('repurchase terms', () => {
     assert.equal((await put('plan/no-plan', { terms })).status, 404)
     assert.equal((await put('security/sec-opt-1', { terms })).status, 404)
     const invalid = await put('plan/plan-2023', {
-      terms: { ...terms, vested: { ...terms.vested, price: 'COST' } },
+      terms: { ...terms, vested: { ...terms.vested, price: 'FORFEIT' } },
     })
     assert.equal(invalid.status, 400)
     assert.deepEqual(await invalid.json(), {
