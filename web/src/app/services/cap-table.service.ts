@@ -290,6 +290,15 @@ export class CapTableService {
       )
   }
 
+  /** Attaches files under their original names to one existing object. */
+  async attachTo(target: DocumentTarget, files: File[]): Promise<void> {
+    const ref = targetReference(this.loadedLedger().package, target)
+    if (!ref) throw new Error('The object to attach files to no longer exists')
+    await this.attach(
+      files.map(file => ({ file, path: file.name, related: [ref] })),
+    )
+  }
+
   /** Uploads each file and attaches it as an OCF document; one version for them all. */
   async attach(
     files: { file: File; path: string; related: ObjectReference[] }[],

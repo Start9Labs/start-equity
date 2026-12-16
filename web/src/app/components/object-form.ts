@@ -7,6 +7,7 @@ import {
 } from '@angular/forms'
 import {
   findObject,
+  MAX_DOCUMENT_BYTES,
   objectFields,
   objectName,
   type ObjectField,
@@ -17,6 +18,7 @@ import {
   TuiButton,
   type TuiDialogContext,
   TuiError,
+  TuiIcon,
   TuiInput,
   TuiNotification,
   TuiTextfield,
@@ -27,8 +29,10 @@ import {
   TuiButtonLoading,
   TuiChevron,
   TuiDataListWrapper,
+  TuiFiles,
   TuiInputDate,
   TuiSelect,
+  TUI_SIZE_ERROR,
 } from '@taiga-ui/kit'
 import { TuiForm, TuiHeader } from '@taiga-ui/layout'
 import { injectContext, PolymorpheusComponent } from '@taiga-ui/polymorpheus'
@@ -98,6 +102,33 @@ const NAMES: Record<FormKind, string> = {
           <tui-error [formControl]="values.controls[field.key]!" />
         }
       }
+      @if (offerReport) {
+        <label tuiInputFiles>
+          <input
+            tuiInputFiles
+            multiple
+            [maxFileSize]="maxDocumentBytes"
+            formControlName="files"
+          />
+          <ng-template>
+            Drop the report here (optional), or choose it
+          </ng-template>
+        </label>
+        <ng-template #selectedFile>
+          <tui-icon icon="@tui.paperclip" />
+        </ng-template>
+        <tui-files>
+          @for (file of files.value; track file) {
+            <tui-file
+              [file]="file"
+              [leftContent]="selectedFile"
+              [showDelete]="!saving()"
+              (remove)="removeFile(file)"
+            />
+          }
+        </tui-files>
+        <tui-error formControlName="files" />
+      }
       @if (error(); as error) {
         <div tuiNotification appearance="negative">{{ error }}</div>
       }
@@ -106,17 +137,27 @@ const NAMES: Record<FormKind, string> = {
           tuiButton
           appearance="flat"
           type="button"
+          [disabled]="saving()"
           (click)="context.$implicit.complete()"
         >
-          Cancel
+          {{ savedId() ? 'Close' : 'Cancel' }}
         </button>
-        <button tuiButton [loading]="saving()">
-          {{ id ? 'Save' : 'Add' }}
+        <button
+          tuiButton
+          [loading]="saving()"
+          [disabled]="!!savedId() && !files.value.length"
+        >
+          {{ savedId() ? 'Retry attachment' : id ? 'Save' : 'Add' }}
         </button>
       </footer>
     </form>
   `,
-  providers: [tuiValidationErrorsProvider({ required: 'Required' })],
+  providers: [
+    tuiValidationErrorsProvider({
+      required: 'Required',
+      [TUI_SIZE_ERROR]: `Each report file must be ${MAX_DOCUMENT_BYTES / 1024 ** 2} MiB or smaller`,
+    }),
+  ],
   imports: [
     ReactiveFormsModule,
     TuiButton,
@@ -124,8 +165,10 @@ const NAMES: Record<FormKind, string> = {
     TuiChevron,
     TuiDataListWrapper,
     TuiError,
+    TuiFiles,
     TuiForm,
     TuiHeader,
+    TuiIcon,
     TuiInput,
     TuiInputDate,
     TuiNotification,
@@ -177,12 +220,26 @@ class ObjectForm {
         ]),
     ),
   )
+  protected readonly files = this.fb.control<File[]>([])
   protected readonly form = this.fb.group({
     values: this.values,
     days: this.days,
+    files: this.files,
   })
   protected readonly saving = signal(false)
   protected readonly error = signal('')
+  protected readonly maxDocumentBytes = MAX_DOCUMENT_BYTES
+  protected readonly offerReport =
+    this.kind === 'valuation' &&
+    (!this.id ||
+      !this.capTable.documents({ kind: 'valuation', valuationId: this.id })
+        .length)
+  // Once saved, this dialog can only retry the attachment.
+  protected readonly savedId = signal<string | null>(null)
+
+  protected removeFile(file: File) {
+    this.files.setValue(this.files.value.filter(f => f !== file))
+  }
 
   private selectOptions(field: ObjectField) {
     const choices =
@@ -201,12 +258,9 @@ class ObjectForm {
     }
   }
 
-  protected async submit() {
-    if (this.saving()) return
-    tuiMarkControlAsTouchedAndValidate(this.form)
-    if (this.form.invalid) return
+  private changes() {
     const { days, values } = this.form.getRawValue()
-    const changed = Object.fromEntries(
+    return Object.fromEntries(
       this.fields.flatMap(field => {
         const value =
           field.type === 'date'
@@ -215,23 +269,42 @@ class ObjectForm {
         return this.id && value === field.value ? [] : [[field.key, value]]
       }),
     )
-    if (this.id && !Object.keys(changed).length) {
-      this.context.$implicit.complete()
-      return
-    }
+  }
+
+  protected async submit() {
+    if (this.saving()) return
+    tuiMarkControlAsTouchedAndValidate(this.form)
+    if (this.form.invalid) return
+    const files = this.files.value
+    const id = this.savedId() ?? (this.id || newEntityId())
     this.saving.set(true)
     this.error.set('')
+    this.form.disable()
     try {
-      await this.capTable.saveObject(
-        this.kind,
-        this.id || newEntityId(),
-        this.basedOn,
-        changed,
-      )
+      if (!this.savedId()) {
+        const changes = this.changes()
+        if (!this.id || Object.keys(changes).length) {
+          await this.capTable.saveObject(this.kind, id, this.basedOn, changes)
+          this.savedId.set(id)
+        }
+      }
+      if (files.length) {
+        await this.capTable.attachTo(
+          { kind: 'valuation', valuationId: id },
+          files,
+        )
+      }
       this.context.$implicit.complete()
     } catch (error) {
-      this.error.set((error as Error).message)
+      const message = (error as Error).message
+      this.error.set(
+        this.savedId()
+          ? `Saved, but attaching the report failed: ${message}`
+          : message,
+      )
     } finally {
+      if (this.savedId()) this.files.enable()
+      else this.form.enable()
       this.saving.set(false)
     }
   }

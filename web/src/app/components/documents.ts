@@ -7,11 +7,7 @@ import {
   signal,
 } from '@angular/core'
 import { FormsModule } from '@angular/forms'
-import {
-  MAX_DOCUMENT_BYTES,
-  targetReference,
-  type DocumentTarget,
-} from '@start-equity/engine'
+import { MAX_DOCUMENT_BYTES, type DocumentTarget } from '@start-equity/engine'
 import { TuiTable } from '@taiga-ui/addon-table'
 import {
   TuiButton,
@@ -43,15 +39,11 @@ export class DocumentActions {
 
   async attach(target: DocumentTarget, picked: File | File[] | null) {
     const files = [picked ?? []].flat()
-    const pkg = this.capTable.package()
-    const ref = pkg && targetReference(pkg, target)
-    if (this.busy() || !files.length || !ref) return
+    if (this.busy() || !files.length) return
     this.busy.set(true)
     this.error.set('')
     try {
-      await this.capTable.attach(
-        files.map(file => ({ file, path: file.name, related: [ref] })),
-      )
+      await this.capTable.attachTo(target, files)
     } catch (error) {
       this.error.set((error as Error).message)
     } finally {
