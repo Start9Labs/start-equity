@@ -208,9 +208,12 @@ export const isIssuance = (object: OcfObject): object is SecurityIssuance =>
   object.object_type === 'TX_CONVERTIBLE_ISSUANCE' ||
   object.object_type === 'TX_WARRANT_ISSUANCE'
 
+export const explicitVestings = (issuance: SecurityIssuance) =>
+  'vestings' in issuance ? issuance.vestings : undefined
+
 /** Explicit vestings override the issuance's terms. */
 export function effectiveVestingTermsId(issuance: SecurityIssuance) {
-  if ('vestings' in issuance && issuance.vestings) return undefined
+  if (explicitVestings(issuance)) return undefined
   return 'vesting_terms_id' in issuance ? issuance.vesting_terms_id : undefined
 }
 

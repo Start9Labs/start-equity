@@ -66,3 +66,15 @@ test('a holder keeps the schedule and exact quantities after a split', () => {
   assert.equal(award?.schedule[0]?.quantity, '60000')
   assert.equal(holderEquity(pkg, 'sh-zed', '2025-07-01'), null)
 })
+
+test('a security names its vesting schedule and describes it', () => {
+  const dev = holderEquity(referenceCompany, 'sh-dev', '2025-01-01')!
+  assert.deepEqual(
+    dev.securities.find(s => s.id === 'sec-opt-1')?.vestingSchedule,
+    {
+      name: '4 years, 1 year cliff',
+      description:
+        '1/4 after 12 months, then 3/4 in 36 equal monthly installments.',
+    },
+  )
+})
