@@ -5,6 +5,7 @@ import {
   documentArchivePath,
   isIssuance,
   matchDocument,
+  objectName,
   referenceKey,
   referenceOf,
   targetReference,
@@ -34,6 +35,7 @@ import { CapTableService } from '../../services/cap-table.service'
 
 function targets(
   pkg: Package,
+  classNames: ReadonlyMap<string, string>,
 ): Map<string, { ref: ObjectReference; label: string }> {
   const names = new Map(pkg.stakeholders.map(s => [s.id, s.name.legal_name]))
   const options: [ObjectReference, string][] = [
@@ -56,6 +58,10 @@ function targets(
       referenceOf(p),
       p.plan_name,
     ]),
+    ...pkg.valuations.map((v): [ObjectReference, string] => [
+      referenceOf(v),
+      `${objectName('valuation', v)} · ${classNames.get(v.stock_class_id) ?? v.stock_class_id} · ${v.id}`,
+    ]),
   ]
   return new Map(
     options.map(([ref, label]) => [referenceKey(ref), { ref, label }]),
@@ -68,7 +74,7 @@ interface Row {
   file: File
   path: string
   include: boolean
-  target: string
+  target: string | null
 }
 
 @Component({
@@ -79,9 +85,8 @@ interface Row {
         <hgroup tuiTitle>
           <h2>Import a folder of documents</h2>
           <p tuiSubtitle>
-            Each file attaches to the security whose ID is in its folder or
-            name, else a stakeholder or plan named by a folder, else the
-            company. Check each match before importing.
+            Review the suggested attachments before importing. Choose a target
+            for any file that matches more than one valuation.
           </p>
         </hgroup>
       </header>
@@ -147,14 +152,16 @@ interface Row {
                     type="checkbox"
                     tuiCheckbox
                     [attr.aria-label]="'Include ' + row.path"
-                    [disabled]="progress() !== null"
+                    [disabled]="progress() !== null || row.target === null"
                     [ngModel]="row.include"
                     (ngModelChange)="update(row, { include: $event })"
                   />
                 </td>
                 <td tuiTd data-label="File">
                   {{ row.path }}
-                  @if (attached(row)) {
+                  @if (row.target === null) {
+                    <div class="note">Matches multiple valuations</div>
+                  } @else if (attached(row)) {
                     <div class="note">Already attached here</div>
                   }
                 </td>
@@ -262,7 +269,7 @@ export default class ImportDocuments {
   private readonly targets = computed(() => {
     const pkg = this.capTable.package()
     return pkg
-      ? targets(pkg)
+      ? targets(pkg, this.capTable.classNames())
       : new Map<string, { ref: ObjectReference; label: string }>()
   })
   private readonly existing = computed(
@@ -290,7 +297,7 @@ export default class ImportDocuments {
     path,
     target,
   }: Pick<Row, 'path' | 'target'>) =>
-    this.existing().has(attachmentKey(path, target))
+    target !== null && this.existing().has(attachmentKey(path, target))
   protected readonly shown = computed(() => {
     const query = this.query().trim().toLowerCase()
     return this.rows().filter(row => row.path.toLowerCase().includes(query))
@@ -308,9 +315,13 @@ export default class ImportDocuments {
       Array.from(picked, file => {
         const source = file.webkitRelativePath || file.name
         const path = source.split('/').slice(1).join('/') || file.name
-        const ref = targetReference(pkg, matchDocument(pkg, source))!
-        const row = { file, path, target: referenceKey(ref) }
-        return { ...row, include: !this.attached(row) && !/\.zip$/i.test(path) }
+        const match = matchDocument(pkg, source)
+        const ref = match && targetReference(pkg, match)
+        const row = { file, path, target: ref ? referenceKey(ref) : null }
+        return {
+          ...row,
+          include: !!ref && !this.attached(row) && !/\.zip$/i.test(path),
+        }
       }).sort((a, b) => a.path.localeCompare(b.path)),
     )
   }
@@ -324,7 +335,9 @@ export default class ImportDocuments {
   protected includeShown(include: boolean) {
     const shown = new Set(this.shown())
     this.rows.update(rows =>
-      rows.map(r => (shown.has(r) ? { ...r, include } : r)),
+      rows.map(r =>
+        shown.has(r) && r.target !== null ? { ...r, include } : r,
+      ),
     )
   }
 
@@ -336,7 +349,7 @@ export default class ImportDocuments {
     try {
       await this.capTable.attach(
         this.included().map(({ file, path, target }) => {
-          const choice = targets.get(target)
+          const choice = target !== null && targets.get(target)
           if (!choice) throw new Error(`Choose a target for ${path}`)
           return { file, path, related: [choice.ref] }
         }),

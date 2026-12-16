@@ -4,7 +4,6 @@ import {
   dec,
   ratioConversionRight,
   type ClassState,
-  type Valuation,
 } from '@start-equity/engine'
 import { TuiTable } from '@taiga-ui/addon-table'
 import {
@@ -17,7 +16,7 @@ import {
   TuiTitle,
 } from '@taiga-ui/core'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
-import { AuthorizedPipe, MoneyPipe, QuantityPipe } from '../../pipes/format'
+import { AuthorizedPipe, QuantityPipe } from '../../pipes/format'
 import { EVENT, type EventKind } from '../../components/event'
 import { OBJECT_FORM } from '../../components/object-form'
 import { SortBy } from '../../components/sort'
@@ -183,77 +182,6 @@ type ClassRow = ReturnType<StockClasses['classes']>[number]
           }
         </table>
       </div>
-      <div tuiCardLarge="compact" appearance="floating">
-        <header tuiHeader="body-l">
-          <tui-icon icon="@tui.receipt-text" />
-          <h3 tuiTitle>Valuations</h3>
-          @if (admin()) {
-            <aside tuiAccessories>
-              <button
-                tuiButton
-                appearance="secondary"
-                size="s"
-                iconStart="@tui.plus"
-                (click)="edit('valuation')"
-              >
-                Add valuation
-              </button>
-            </aside>
-          }
-        </header>
-        <table tuiTable class="g-table">
-          <thead>
-            <tr>
-              <th tuiTh [sorter]="byEffective | sortBy">Effective</th>
-              <th tuiTh [sorter]="byValuationClass | sortBy">Class</th>
-              <th tuiTh class="g-num" [sorter]="byPrice | sortBy">
-                Price per share
-              </th>
-              <th tuiTh [sorter]="byValuationType | sortBy">Type</th>
-              <th tuiTh [sorter]="byProvider | sortBy">Provider</th>
-              @if (admin()) {
-                <th tuiTh></th>
-              }
-            </tr>
-          </thead>
-          <tbody>
-            @for (
-              valuation of valuations() | tuiTableSort;
-              track valuation.id
-            ) {
-              <tr>
-                <td tuiTd>{{ valuation.effective_date }}</td>
-                <td tuiTd data-label="Class">
-                  {{ service.classNames().get(valuation.stock_class_id) }}
-                </td>
-                <td tuiTd class="g-num" data-label="Price per share">
-                  {{ valuation.price_per_share | money }}
-                </td>
-                <td tuiTd data-label="Type">{{ valuation.valuation_type }}</td>
-                <td tuiTd data-label="Provider">{{ valuation.provider }}</td>
-                @if (admin()) {
-                  <td tuiTd class="g-num">
-                    <button
-                      tuiButton
-                      appearance="flat"
-                      size="xs"
-                      (click)="edit('valuation', valuation.id)"
-                    >
-                      Edit
-                    </button>
-                  </td>
-                }
-              </tr>
-            } @empty {
-              <tr>
-                <td tuiTd colspan="6">
-                  <tui-block-status>No valuations yet.</tui-block-status>
-                </td>
-              </tr>
-            }
-          </tbody>
-        </table>
-      </div>
     } @else if (service.error(); as error) {
       <tui-block-status size="l">
         <h2>The cap table couldn't be computed</h2>
@@ -265,7 +193,6 @@ type ClassRow = ReturnType<StockClasses['classes']>[number]
   `,
   imports: [
     AuthorizedPipe,
-    MoneyPipe,
     QuantityPipe,
     SortBy,
     TuiBlockStatus,
@@ -298,12 +225,6 @@ export default class StockClasses {
       }
     }),
   )
-  protected readonly valuations = computed(() =>
-    [...(this.service.package()?.valuations ?? [])].sort((a, b) =>
-      b.effective_date.localeCompare(a.effective_date),
-    ),
-  )
-
   protected readonly byClass = (r: ClassRow) => r.stockClass.name
   protected readonly byType = (r: ClassRow) => r.type
   protected readonly byAuthorized = ({ value }: ClassRow) =>
@@ -314,14 +235,8 @@ export default class StockClasses {
         : null
   protected readonly byOutstanding = (r: ClassRow) => r.value.outstanding
   protected readonly byAsConverted = (r: ClassRow) => r.value.asConverted
-  protected readonly byEffective = (v: Valuation) => v.effective_date
-  protected readonly byValuationClass = (v: Valuation) =>
-    this.service.classNames().get(v.stock_class_id)
-  protected readonly byPrice = (v: Valuation) => dec(v.price_per_share.amount)
-  protected readonly byValuationType = (v: Valuation) => v.valuation_type
-  protected readonly byProvider = (v: Valuation) => v.provider
 
-  protected edit(kind: 'stockClass' | 'valuation', id?: string) {
+  protected edit(kind: 'stockClass', id?: string) {
     this.dialogs.open(OBJECT_FORM, { data: { kind, id } }).subscribe()
   }
 

@@ -52,6 +52,20 @@ describe('documents', () => {
       }),
       undefined,
     )
+    assert.deepEqual(
+      targetReference(referenceCompany, {
+        kind: 'valuation',
+        valuationId: 'val-2024',
+      }),
+      { object_type: 'VALUATION', object_id: 'val-2024' },
+    )
+    assert.equal(
+      targetReference(referenceCompany, {
+        kind: 'valuation',
+        valuationId: 'val-1999',
+      }),
+      undefined,
+    )
   })
 
   test('a file is matched by the IDs and names in its path', () => {
@@ -81,7 +95,31 @@ describe('documents', () => {
         kind: 'issuer',
       },
     )
+    assert.deepEqual(match('valuations/409A 2024-07-15.pdf'), {
+      kind: 'valuation',
+      valuationId: 'val-2024',
+    })
+    assert.deepEqual(match('valuations/409A 2025-01-01.pdf'), {
+      kind: 'issuer',
+    })
     assert.deepEqual(match('documents/CS-300/notes.pdf'), { kind: 'issuer' })
+  })
+
+  test('multiple valuations matching a path require an explicit target', () => {
+    const valuation = referenceCompany.valuations.find(
+      v => v.id === 'val-2024',
+    )!
+    const pkg = {
+      ...referenceCompany,
+      valuations: [
+        valuation,
+        { ...valuation, id: 'val-seed-2024', stock_class_id: 'cls-seed' },
+      ],
+    }
+    assert.equal(
+      matchDocument(pkg, 'valuations/409A 2024-07-15.pdf'),
+      undefined,
+    )
   })
 
   test('an attachment must resolve to an object of the referenced type', () => {

@@ -357,6 +357,7 @@ export default class Shell {
     { name: 'Stakeholders', icon: '@tui.users', link: 'stakeholders' },
     { name: 'Securities', icon: '@tui.scroll-text', link: 'securities' },
     { name: 'Stock classes', icon: '@tui.layers', link: 'stock-classes' },
+    { name: 'Valuations', icon: '@tui.badge-dollar-sign', link: 'valuations' },
     { name: 'Plans', icon: '@tui.briefcase-business', link: 'plans' },
     { name: 'Documents', icon: '@tui.files', link: 'documents' },
     ...(this.service.package()
