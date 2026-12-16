@@ -55,7 +55,9 @@ type Row = ReturnType<Stakeholders['rows']>[number]
             @for (row of rows() | tuiTableSort; track row.id) {
               <tr>
                 <td tuiTd>
-                  <a tuiLink [routerLink]="row.id">{{ row.name }}</a>
+                  <a tuiLink [routerLink]="['/stakeholders', row.id]">
+                    {{ row.name }}
+                  </a>
                 </td>
                 <td tuiTd data-label="Type">{{ row.type }}</td>
                 <td tuiTd data-label="Relationship">

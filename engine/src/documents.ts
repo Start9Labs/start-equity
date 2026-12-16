@@ -8,12 +8,13 @@ import {
 import { OCF_COLLECTIONS } from './ocf/files.ts'
 import { EngineError, issuanceOf, type Package } from './package.ts'
 
-/** What a document is attached to: a security's issuance, a stakeholder, a plan, or the company. */
+/** What a document is attached to: a security's issuance, a stakeholder, a plan, a valuation, or the company. */
 export type DocumentTarget =
   | { kind: 'issuer' }
   | { kind: 'security'; securityId: string }
   | { kind: 'stakeholder'; stakeholderId: string }
   | { kind: 'plan'; planId: string }
+  | { kind: 'valuation'; valuationId: string }
 
 /** Maximum size of one uploaded document file. */
 export const MAX_DOCUMENT_BYTES = 100 * 1024 * 1024
@@ -62,6 +63,10 @@ export function targetReference(
     case 'plan':
       return pkg.stockPlans.some(p => p.id === target.planId)
         ? { object_type: 'STOCK_PLAN', object_id: target.planId }
+        : undefined
+    case 'valuation':
+      return pkg.valuations.some(v => v.id === target.valuationId)
+        ? { object_type: 'VALUATION', object_id: target.valuationId }
         : undefined
   }
 }
@@ -200,9 +205,14 @@ const normalize = (text: string) => text.normalize('NFKC').trim().toLowerCase()
 
 /**
  * What a file in an exported folder most likely belongs to, read from its path: a security whose
- * ID is a folder or the file's name, else a stakeholder or plan named by a folder, else the company.
+ * ID is a folder or the file's name, else a valuation whose type and effective date both appear
+ * in the path, else a stakeholder or plan named by a folder, else the company.
+ * Undefined when multiple valuations match.
  */
-export function matchDocument(pkg: Package, path: string): DocumentTarget {
+export function matchDocument(
+  pkg: Package,
+  path: string,
+): DocumentTarget | undefined {
   const segments = path.split(/[\\/]/).filter(Boolean)
   const stem = (segments.at(-1) ?? '').replace(/\.[^.]+$/, '')
   const folders = segments.slice(0, -1).map(normalize)
@@ -212,6 +222,15 @@ export function matchDocument(pkg: Package, path: string): DocumentTarget {
       isIssuance(tx) && candidates.includes(normalize(tx.custom_id)),
   )
   if (security) return { kind: 'security', securityId: security.security_id }
+  const text = normalize(segments.join('/'))
+  const valuations = pkg.valuations.filter(
+    v =>
+      text.includes(v.effective_date) &&
+      text.includes(normalize(v.valuation_type)),
+  )
+  if (valuations.length > 1) return undefined
+  const [valuation] = valuations
+  if (valuation) return { kind: 'valuation', valuationId: valuation.id }
   const stakeholder = pkg.stakeholders.find(s =>
     folders.includes(normalize(s.name.legal_name)),
   )

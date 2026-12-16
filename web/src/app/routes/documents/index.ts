@@ -4,6 +4,7 @@ import { RouterLink } from '@angular/router'
 import {
   documentName,
   isIssuance,
+  objectName,
   MAX_DOCUMENT_BYTES,
   objectsByReference,
   referenceKey,
@@ -42,6 +43,11 @@ function attachment(
       }
     case 'STOCK_PLAN':
       return { label: object.plan_name, link: null }
+    case 'VALUATION':
+      return {
+        label: objectName('valuation', object),
+        link: ['/valuations', ref.object_id],
+      }
     default:
       return object && isIssuance(object)
         ? { label: object.custom_id, link: ['/securities', object.security_id] }

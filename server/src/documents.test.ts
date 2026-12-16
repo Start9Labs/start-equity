@@ -303,4 +303,29 @@ describe('documents', () => {
     assert.equal(current.status, 200)
     assert.equal(await current.text(), 'second agreement')
   })
+
+  test('a report attaches to its valuation', async () => {
+    const admin = await signIn('admin')
+    const { seq } = await latest(admin)
+    const report = await upload(admin, 'the valuation report')
+    const attach = (object_id: string) =>
+      call(
+        'POST',
+        '/documents',
+        {
+          basedOn: seq,
+          documents: [
+            document('report', '409A.pdf', report.md5, 'VALUATION', object_id),
+          ],
+        },
+        admin,
+      )
+    assert.equal((await attach('val-1999')).status, 422)
+    assert.equal((await attach('val-2024')).status, 200)
+    assert.deepEqual(
+      (await latest(admin)).package.documents.find(d => d.id === 'report')
+        ?.related_objects,
+      [{ object_type: 'VALUATION', object_id: 'val-2024' }],
+    )
+  })
 })
