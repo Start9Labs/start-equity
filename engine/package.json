@@ -34,10 +34,6 @@
       "types": "./dist/round.d.ts",
       "import": "./dist/round.js"
     },
-    "./import/pulley": {
-      "types": "./dist/import/pulley/index.d.ts",
-      "import": "./dist/import/pulley/index.js"
-    },
     "./ocf/validate": {
       "types": "./schema/validate.d.mts",
       "node": "./schema/validate.mjs"

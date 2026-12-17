@@ -181,12 +181,11 @@ export default class ImportOcf {
       ? acceptAtIssuance(opened.package)
       : opened.package
     try {
-      const state = await this.api.savePackage(
+      const { seq } = await this.api.savePackage(
         pkg,
         `Imported from an OCF package as of ${opened.asOf}`,
       )
-      this.capTable.acceptReplacement(pkg, state.seq)
-      this.capTable.observeImport(state)
+      this.capTable.acceptReplacement(pkg, seq)
       await this.router.navigate(['/cap-table'], {
         queryParams: { asOf: opened.asOf },
       })

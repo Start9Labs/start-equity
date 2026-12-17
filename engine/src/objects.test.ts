@@ -18,7 +18,6 @@ import { assertValidOcf } from './ocf/validate.testing.ts'
 import {
   buildVestingSchedule,
   describeVestingTerms,
-  monthlyVestingTerms,
   type SchedulePart,
 } from './terms.ts'
 import { EngineError, withTransactions, type Package } from './package.ts'
@@ -746,26 +745,6 @@ describe('vesting terms', () => {
       name: 'y',
       description: 'All in 12 equal monthly installments.',
     })
-  })
-
-  test('R-VEST-10: the monthly import retains a cliff that delays vesting without vesting shares', () => {
-    const terms = monthlyVestingTerms('vt-imported', 'Delayed', {
-      months: 3,
-      cliff: { months: 12, portion: { numerator: '0', denominator: '1' } },
-    })
-    const schedule = vestingSchedule({
-      quantity: dec(3),
-      issuanceDate: '2026-01-15',
-      terms,
-    })
-    assert.deepEqual(
-      schedule.map(tranche => [tranche.date, tranche.quantity.toFixed()]),
-      [
-        ['2027-02-15', '1'],
-        ['2027-03-15', '1'],
-        ['2027-04-15', '1'],
-      ],
-    )
   })
 
   test('R-VEST-12: only a schedule without references can be deleted', () => {

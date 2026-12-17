@@ -129,7 +129,6 @@ describe('accounts', () => {
     assert.equal((await call('GET', '/package', undefined, holder)).status, 403)
     assert.equal((await call('PUT', '/package', {}, holder)).status, 403)
     assert.equal((await call('GET', '/users', undefined, holder)).status, 403)
-    assert.equal((await call('GET', '/import', undefined, holder)).status, 403)
   })
 
   test('an email or a stakeholder has one account', async () => {

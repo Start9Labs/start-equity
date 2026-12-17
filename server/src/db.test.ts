@@ -213,3 +213,21 @@ test('R-PLAN-9: a migrated grant draft stays issuable above the plan default’s
   assert.equal(draftInputProblem(migrated), undefined)
   db.close()
 })
+
+test('upgrading drops an import in progress', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'start-equity-'))
+  const before = migratedThrough(dir, 18)
+  before.exec(`UPDATE import_draft SET draft = '{"step":2}', revision = 1`)
+  before.close()
+
+  const db = openDatabase(dir)
+  assert.equal(
+    db
+      .prepare(
+        "SELECT count(*) AS n FROM sqlite_schema WHERE name = 'import_draft'",
+      )
+      .get()?.['n'],
+    0,
+  )
+  db.close()
+})

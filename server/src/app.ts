@@ -652,47 +652,6 @@ export function createApp(
         }
       : undefined
 
-  const importState = () => {
-    const { importRevision, active, ...about } = db
-      .prepare(
-        `SELECT d.revision AS importRevision, d.draft IS NOT NULL AS active,
-           s.username AS startedBy, d.started_at AS startedAt,
-           u.username AS updatedBy, d.updated_at AS updatedAt
-         FROM import_draft d
-         LEFT JOIN user s ON s.id = d.started_by
-         LEFT JOIN user u ON u.id = d.updated_by`,
-      )
-      .get() as {
-      importRevision: number
-      active: number
-      startedBy: string | null
-      startedAt: string | null
-      updatedBy: string | null
-      updatedAt: string | null
-    }
-    return { importRevision, importing: active ? about : null }
-  }
-
-  const expectedRevision = (value: unknown, res: Response) => {
-    if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0)
-      return value
-    res.status(400).json({ error: 'Expected an import revision' })
-    return undefined
-  }
-
-  const importConflict = (res: Response) =>
-    res.status(409).json({ error: 'The saved import has changed' })
-
-  const clearImport = (revision: number) =>
-    db
-      .prepare(
-        `UPDATE import_draft
-         SET revision = revision + 1, draft = NULL, started_by = NULL, started_at = NULL,
-           updated_by = NULL, updated_at = NULL
-         WHERE revision = ?`,
-      )
-      .run(revision).changes
-
   const authenticate = (req: Request, res: Response, next: NextFunction) => {
     const token = cookieToken(req)
     const user = token ? userForToken(db, token) : undefined
@@ -1230,7 +1189,6 @@ export function createApp(
           ? repurchaseTerms.book(row.lineage)
           : EMPTY_TERMS_BOOK,
         optionTerms: row ? optionTerms.book(row.lineage) : EMPTY_OPTION_TERMS,
-        ...importState(),
       })
     })
     .get('/_api/my-equity', authenticate, (req, res) => {
@@ -1261,14 +1219,13 @@ export function createApp(
       }
     })
     .put('/_api/package', authenticate, admin, (req, res) => {
-      const { package: pkg, note, importRevision } = req.body ?? {}
-      const revision =
-        importRevision === undefined
-          ? undefined
-          : expectedRevision(importRevision, res)
-      if (importRevision !== undefined && revision === undefined) return
-      if (!isPackage(pkg) || typeof note !== 'string' || !note.trim()) {
-        res.status(400).json({ error: 'Expected an OCF package and a note' })
+      const { package: pkg, note: rawNote, ...extra } = req.body ?? {}
+      const note = typeof rawNote === 'string' ? rawNote.trim() : ''
+      // Ignoring unknown preconditions can replace the wrong cap table.
+      if (Object.keys(extra).length || !isPackage(pkg) || !note) {
+        res
+          .status(400)
+          .json({ error: 'Expected only an OCF package and a note' })
         return
       }
       const problem =
@@ -1280,20 +1237,15 @@ export function createApp(
       }
       const { user } = req as Authed
       const seq = audit.write(record => {
-        if (revision !== undefined && !clearImport(revision)) return undefined
-        const seq = saveVersion(pkg, note.trim(), user.id, true)
+        const seq = saveVersion(pkg, note, user.id, true)
         record(user, {
           action: 'cap_table.replaced',
-          note: note.trim(),
+          note,
           packageSeq: seq,
         })
         return seq
       })
-      if (seq === undefined) {
-        importConflict(res)
-        return
-      }
-      res.json({ seq, ...importState() })
+      res.json({ seq })
     })
     .post('/_api/transactions', authenticate, admin, (req, res) => {
       const { basedOn, transactions, note } = req.body ?? {}
@@ -2583,49 +2535,6 @@ export function createApp(
         ),
       )
       res.json({ seq, package: done.package })
-    })
-    .get('/_api/import', authenticate, admin, (_req, res) => {
-      const { draft } = db.prepare('SELECT draft FROM import_draft').get() as {
-        draft: string | null
-      }
-      res.json({
-        ...importState(),
-        draft: draft === null ? null : JSON.parse(draft),
-      })
-    })
-    .put('/_api/import', authenticate, admin, (req, res) => {
-      const { draft, importRevision } = req.body ?? {}
-      const revision = expectedRevision(importRevision, res)
-      if (revision === undefined) return
-      if (!draft || typeof draft !== 'object' || Array.isArray(draft)) {
-        res.status(400).json({ error: 'Expected an import draft' })
-        return
-      }
-      const user = (req as Authed).user.id
-      const now = new Date().toISOString()
-      const { changes } = db
-        .prepare(
-          `UPDATE import_draft
-           SET started_by = CASE WHEN draft IS NULL THEN ? ELSE started_by END,
-             started_at = COALESCE(started_at, ?), updated_by = ?, updated_at = ?,
-             draft = ?, revision = revision + 1
-           WHERE revision = ?`,
-        )
-        .run(user, now, user, now, JSON.stringify(draft), revision)
-      if (!changes) {
-        importConflict(res)
-        return
-      }
-      res.json(importState())
-    })
-    .delete('/_api/import', authenticate, admin, (req, res) => {
-      const revision = expectedRevision(req.body?.importRevision, res)
-      if (revision === undefined) return
-      if (!clearImport(revision)) {
-        importConflict(res)
-        return
-      }
-      res.json(importState())
     })
     .get('/_api/users', authenticate, admin, (_req, res) => {
       res.json(users())
