@@ -50,7 +50,6 @@ import {
   type CapTable,
   type DraftEdit,
   type ExerciseApproval,
-  type ImportState,
 } from './api.service'
 import { newEntityId } from './entity-id'
 import { SessionService } from './session.service'
@@ -72,22 +71,14 @@ export class CapTableService {
   )
 
   private readonly loadError = signal<unknown>(undefined)
-  private readonly importState = signal<ImportState | undefined>(undefined)
 
-  private readonly ledger = signal<
-    | Pick<
-        CapTable,
-        'package' | 'seq' | 'lineage' | 'repurchaseTerms' | 'optionTerms'
-      >
-    | undefined
-  >(undefined)
+  private readonly ledger = signal<CapTable | undefined>(undefined)
 
   /** Undefined while loading, null before anything is saved. */
   readonly package = computed(() => this.ledger()?.package)
   readonly packageSeq = computed(() => this.ledger()?.seq)
   readonly repurchaseTerms = computed(() => this.ledger()?.repurchaseTerms)
   readonly optionTerms = computed(() => this.ledger()?.optionTerms)
-  readonly importing = computed(() => this.importState()?.importing ?? null)
   readonly asOf = toSignal(
     inject(ActivatedRoute).queryParamMap.pipe(
       map(params => {
@@ -256,11 +247,6 @@ export class CapTableService {
 
   setAsOf(asOf: IsoDate): void {
     void this.router.navigate([], { queryParams: { asOf } })
-  }
-
-  observeImport({ importRevision, importing }: ImportState): void {
-    if (importRevision >= (this.importState()?.importRevision ?? 0))
-      this.importState.set({ importRevision, importing })
   }
 
   /** Appends transactions only to the version that supplied them. */
@@ -534,24 +520,8 @@ export class CapTableService {
 
   private async load(): Promise<void> {
     try {
-      const {
-        package: pkg,
-        seq,
-        lineage,
-        repurchaseTerms,
-        optionTerms,
-        ...state
-      } = await this.api.capTable()
-      if (!this.ledger()) {
-        this.ledger.set({
-          package: pkg,
-          seq,
-          lineage,
-          repurchaseTerms,
-          optionTerms,
-        })
-      }
-      this.observeImport(state)
+      const capTable = await this.api.capTable()
+      if (!this.ledger()) this.ledger.set(capTable)
     } catch (error) {
       if (!this.ledger()) this.loadError.set(error)
     }

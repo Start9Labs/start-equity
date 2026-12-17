@@ -12,7 +12,6 @@ import {
   type VestingCondition,
   type VestingTerms,
 } from './ocf/index.ts'
-import { EngineError } from './package.ts'
 
 export type ScheduleUnit = 'DAYS' | 'MONTHS'
 
@@ -28,16 +27,6 @@ export interface SchedulePart {
   unit: ScheduleUnit
   /** The last falls at the end of the length. */
   installments: number
-}
-
-/**
- * `upfront` vests on the vesting start, `cliff.portion` at the cliff, and the
- * rest in `months` equal monthly installments after the cliff (or the start).
- */
-export interface MonthlySchedule {
-  months: number
-  upfront?: Ratio
-  cliff?: { months: number; portion: Ratio }
 }
 
 type Fraction = [bigint, bigint]
@@ -151,7 +140,6 @@ function checkTiming(
 function checkPortion(
   text: string,
   last: boolean,
-  requirePositive: boolean,
 ): { portion: Fraction | 'rest' } | { message: string } {
   if (text.trim() === 'rest') {
     return last
@@ -163,28 +151,25 @@ function checkPortion(
     return {
       message: 'Enter a fraction such as 1/4 or a percentage such as 25%',
     }
-  if (requirePositive && portion[0] === 0n)
-    return { message: 'The portion must be positive' }
+  if (portion[0] === 0n) return { message: 'The portion must be positive' }
   return { portion }
 }
 
 function balanceProblem(
   left: Fraction,
   takesRest: boolean,
-  requirePositive: boolean,
 ): ScheduleProblem | undefined {
   if (left[0] < 0n)
     return { message: 'The parts add up to more than the whole grant' }
   if (!takesRest && left[0] !== 0n)
     return { message: 'The parts must add up to the whole grant' }
-  if (takesRest && requirePositive && left[0] === 0n)
+  if (takesRest && left[0] === 0n)
     return { message: 'Nothing is left for the rest' }
   return undefined
 }
 
 function resolveParts(
   parts: readonly SchedulePart[],
-  requirePositive: boolean,
 ): { resolved: ResolvedPart[] } | { problems: ScheduleProblem[] } {
   if (!parts.length)
     return { problems: [{ message: 'A schedule needs at least one part' }] }
@@ -194,11 +179,7 @@ function resolveParts(
     const timing = checkTiming(part, i)
     problems.push(...timing.problems)
     if (timing.span) lengths[timing.span.unit] += timing.span.length
-    const result = checkPortion(
-      part.portion,
-      i === parts.length - 1,
-      requirePositive,
-    )
+    const result = checkPortion(part.portion, i === parts.length - 1)
     if ('message' in result) {
       problems.push({ part: i, field: 'portion', message: result.message })
       return undefined
@@ -214,11 +195,7 @@ function resolveParts(
       portion === 'rest' ? remaining : subtract(remaining, portion),
     [1n, 1n],
   )
-  const balance = balanceProblem(
-    left,
-    parsed.at(-1)?.portion === 'rest',
-    requirePositive,
-  )
+  const balance = balanceProblem(left, parsed.at(-1)?.portion === 'rest')
   if (balance) problems.push(balance)
   return problems.length
     ? { problems }
@@ -274,63 +251,8 @@ function encodeParts(parts: readonly ResolvedPart[]): ScheduleConditions {
 export function buildVestingSchedule(
   parts: readonly SchedulePart[],
 ): ScheduleConditions | { problems: ScheduleProblem[] } {
-  const result = resolveParts(parts, true)
+  const result = resolveParts(parts)
   return 'problems' in result ? result : encodeParts(result.resolved)
-}
-
-/**
- * OCF terms for a monthly schedule with an optional upfront portion and cliff.
- * A zero-share cliff delays the first monthly installment.
- */
-export function monthlyVestingTerms(
-  id: string,
-  name: string,
-  { months, upfront, cliff }: MonthlySchedule,
-): VestingTerms {
-  if (cliff?.months === 0) {
-    throw new EngineError(
-      `${name}: cliff months must be a positive whole number`,
-    )
-  }
-  const result = resolveParts(
-    [
-      ...(upfront
-        ? [
-            {
-              portion: ratioText(upfront),
-              length: 0,
-              unit: 'MONTHS' as const,
-              installments: 1,
-            },
-          ]
-        : []),
-      ...(cliff
-        ? [
-            {
-              portion: ratioText(cliff.portion),
-              length: cliff.months,
-              unit: 'MONTHS' as const,
-              installments: 1,
-            },
-          ]
-        : []),
-      { portion: 'rest', length: months, unit: 'MONTHS', installments: months },
-    ],
-    false,
-  )
-  if ('problems' in result) {
-    throw new EngineError(
-      `${name}: ${scheduleProblemText(result.problems[0]!)}`,
-    )
-  }
-  const schedule = encodeParts(result.resolved)
-  return {
-    id,
-    object_type: 'VESTING_TERMS',
-    name,
-    ...schedule,
-    description: describeVestingTerms(schedule),
-  }
 }
 
 function fixedPortion({ quantity, portion }: VestingCondition) {
@@ -394,7 +316,7 @@ function conditionParts(
 export function scheduleParts(terms: VestingTerms): SchedulePart[] | undefined {
   if (terms.allocation_type !== ALLOCATION_TYPE) return undefined
   const parts = conditionParts(terms.vesting_conditions)
-  return parts && 'resolved' in resolveParts(parts, true) ? parts : undefined
+  return parts && 'resolved' in resolveParts(parts) ? parts : undefined
 }
 
 const FREQUENCIES: Partial<Record<`${ScheduleUnit}:${number}`, string>> = {

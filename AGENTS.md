@@ -37,17 +37,6 @@ cd server && echo 'a long password' | node src/admin.ts admin   # the dev admin,
 - Commits: lowercase imperative one-liners.
 - A push to `master` builds and pushes `ghcr.io/start9labs/start-equity:latest`; pushing a `v<version>` tag pushes `:<version>`, the image a package pins. Tag the version in the root `package.json`.
 
-## Working with a real export
-
-A real cap table export never enters the repo, a fixture, CI, or an agent's context. To share one safely, run the two scripts under `scripts/pulley/` yourself:
-
-```sh
-node scripts/pulley/inspect.mjs export.xlsx manifest.json          # the workbook's shape, no values
-node scripts/pulley/obfuscate.mjs export.xlsx map.json shared.xlsx [pseudonyms.json] # pseudonymized copy
-```
-
-`inspect` writes sheet names, header rows, and per-column kinds, formats, formulas and masked value shapes; header rows are the only cells copied verbatim, so read the manifest before sharing it. `obfuscate` takes a map of which columns are names, emails, phones, addresses, tax ids or free text and rewrites them with consistent pseudonyms, keeping quantities, prices and dates; it leaves the real-to-fake table beside the original. Pass the same table to every export of one company, so a person keeps one pseudonym across them.
-
 ## Operating rules
 
 - **Work in the order engine → frontend → server.** A capability exists in `engine/` first, with a test against the reference company; the frontend consumes it through `ApiService`; the server persists it last. Never model equity in a component or a route handler.
@@ -57,7 +46,7 @@ node scripts/pulley/obfuscate.mjs export.xlsx map.json shared.xlsx [pseudonyms.j
 - **Never edit `engine/src/ocf/generated.ts`.** Change the vendored schema (`npm run vendor -- <tag>` in `engine/`) and run `npm run generate`; the file carries the coalition's notice and CI diffs it.
 - **Frontend: the `start9-frontend` skill is the standard, not neighbouring code.** Read it and [`FRONTEND.md`](FRONTEND.md) before writing a component, and verify every Taiga API against the docs.
 - **Prettier is enforced by the pre-commit hook.** Never `git commit --no-verify`; fix the formatting.
-- **Fixtures are synthetic.** Never commit a real cap table export, or any real person's or company's ownership data, under any path.
+- **Fixtures are synthetic.** Never commit a real cap table export, or any real person's or company's ownership data, under any path, and never put one in CI or an agent's context.
 - **Money, prices and share quantities are decimal strings, never floats.** OCF encodes them as strings; keep them that way from the database to the template.
 - **Never commit `.env`.** Document every variable in `.env.sample`.
 - **A schema change is a new numbered file in `server/migrations/`; a data change that needs the engine is a numbered step in `server/src/db.ts`, in the same sequence.** Never edit one that has shipped: installs record the last one they applied in `PRAGMA user_version`.

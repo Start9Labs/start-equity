@@ -116,10 +116,6 @@ export const routes: Routes = [
             canMatch: [only('admin')],
             children: [
               {
-                path: 'import',
-                loadComponent: () => import('./routes/import'),
-              },
-              {
                 path: 'import-ocf',
                 loadComponent: () => import('./routes/import-ocf'),
               },

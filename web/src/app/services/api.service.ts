@@ -28,7 +28,6 @@ import type {
   OptionTermsBook,
 } from '@start-equity/engine/option-terms'
 import type { RoundModel } from '@start-equity/engine/round'
-import type { ImportDraft } from '../routes/import/draft'
 
 export type Role = 'admin' | 'viewer' | 'holder'
 
@@ -156,44 +155,22 @@ export interface Invitation {
   emailError: string | null
 }
 
-/** Who started the import in progress, and when it last changed. */
-export interface ImportStatus {
-  startedBy: string | null
-  startedAt: string
-  updatedBy: string | null
-  updatedAt: string
-}
-
-export interface ImportState {
-  /** The revision of the last observed draft, including when it is empty. */
-  importRevision: number
-  importing: ImportStatus | null
-}
-
-export interface SavedDraft extends ImportState {
-  draft: ImportDraft | null
-}
-
 interface CapTableVersion {
   package: Package
   seq: number
 }
 
 /** No package or version before the first save. */
-export type CapTable = ImportState & {
+export type CapTable = {
   repurchaseTerms: RepurchaseTermsBook
   optionTerms: OptionTermsBook
 } & (
-    | (CapTableVersion & { lineage: number })
-    | { package: null; seq: null; lineage: null }
-  )
+  | (CapTableVersion & { lineage: number })
+  | { package: null; seq: null; lineage: null }
+)
 
 /** A stakeholder's view at the ledger version that supplied it. */
 export type MyEquity = HolderEquity & { seq: number }
-
-export interface SavedPackage extends ImportState {
-  seq: number
-}
 
 export class ApiError extends Error {
   readonly status: number
@@ -214,20 +191,8 @@ export abstract class ApiService {
     asOf: IsoDate,
     signal: AbortSignal,
   ): Promise<MyEquity | null>
-  /** Saves the package and ends the import at the observed revision. */
-  abstract finishImport(
-    pkg: Package,
-    note: string,
-    importRevision: number,
-  ): Promise<SavedPackage>
-  /** Saves the package as the cap table's next version, outside any import. */
-  abstract savePackage(pkg: Package, note: string): Promise<SavedPackage>
-  abstract importDraft(): Promise<SavedDraft>
-  abstract saveImport(
-    draft: ImportDraft,
-    importRevision: number,
-  ): Promise<ImportState>
-  abstract discardImport(importRevision: number): Promise<ImportState>
+  /** Saves the package as the cap table's next version. */
+  abstract savePackage(pkg: Package, note: string): Promise<{ seq: number }>
   /** Saves transactions after the latest version; refuses a stale version. */
   abstract append(
     basedOn: number,
@@ -436,32 +401,8 @@ export class LiveApiService implements ApiService {
     )
   }
 
-  finishImport(
-    pkg: Package,
-    note: string,
-    importRevision: number,
-  ): Promise<SavedPackage> {
-    return this.call('PUT', '/_api/package', {
-      package: pkg,
-      note,
-      importRevision,
-    })
-  }
-
-  savePackage(pkg: Package, note: string): Promise<SavedPackage> {
+  savePackage(pkg: Package, note: string): Promise<{ seq: number }> {
     return this.call('PUT', '/_api/package', { package: pkg, note })
-  }
-
-  importDraft(): Promise<SavedDraft> {
-    return this.call('GET', '/_api/import')
-  }
-
-  saveImport(draft: ImportDraft, importRevision: number): Promise<ImportState> {
-    return this.call('PUT', '/_api/import', { draft, importRevision })
-  }
-
-  discardImport(importRevision: number): Promise<ImportState> {
-    return this.call('DELETE', '/_api/import', { importRevision })
   }
 
   append(

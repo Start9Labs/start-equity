@@ -14,8 +14,6 @@ import {
   TUI_DARK_MODE,
   TuiButton,
   TuiIcon,
-  TuiLink,
-  TuiNotification,
   TuiNotificationService,
   TuiScrollbar,
   TuiTextfield,
@@ -127,18 +125,6 @@ interface NavRoute {
       </aside>
       <main tuiNavigationMain>
         <tui-scrollbar>
-          @if (service.importing(); as started) {
-            @if (!onImport()) {
-              <div tuiNotification appearance="warning" class="importing">
-                An import from Pulley is in progress{{
-                  started.startedBy ? ', started by ' + started.startedBy : ''
-                }}. The cap table stays as it is until the import finishes.
-                @if (session.user()?.role === 'admin') {
-                  <a tuiLink routerLink="import">Continue the import</a>
-                }
-              </div>
-            }
-          }
           @if (
             service.noEquity() &&
             !onImport() &&
@@ -161,24 +147,10 @@ interface NavRoute {
                 An admin has not imported one yet.
               }
               @if (session.user()?.role === 'admin') {
-                @if (service.importing()) {
-                  Finish the import in progress to begin.
-                } @else {
-                  <span>
-                    Import one from Pulley or
-                    <a tuiLink routerLink="import-ocf">an OCF package</a>
-                    to begin.
-                  </span>
-                }
+                Import an OCF package to begin.
               }
               @if (session.user()?.role === 'admin') {
-                <a tuiButton routerLink="import">
-                  {{
-                    service.importing()
-                      ? 'Continue the import'
-                      : 'Import from Pulley'
-                  }}
-                </a>
+                <a tuiButton routerLink="import-ocf">Import OCF</a>
               }
             </tui-block-status>
           } @else {
@@ -217,10 +189,6 @@ interface NavRoute {
 
     .issuer {
       color: var(--tui-text-secondary);
-    }
-
-    .importing {
-      margin-block-end: 1rem;
     }
 
     .theme {
@@ -304,8 +272,6 @@ interface NavRoute {
     TuiButton,
     TuiIcon,
     TuiInputDate,
-    TuiLink,
-    TuiNotification,
     TuiNavigation,
     TuiScrollbar,
     TuiTextfield,
@@ -371,13 +337,7 @@ export default class Shell {
     ...(this.service.package()
       ? [{ name: 'Exercises', icon: '@tui.hand-coins', link: 'exercises' }]
       : []),
-    ...(this.session.user()?.role === 'admin' &&
-    (this.service.package() === null || this.service.importing())
-      ? [{ name: 'Import from Pulley', icon: '@tui.upload', link: 'import' }]
-      : []),
-    ...(this.session.user()?.role === 'admin' &&
-    this.service.package() === null &&
-    !this.service.importing()
+    ...(this.session.user()?.role === 'admin' && this.service.package() === null
       ? [{ name: 'Import OCF', icon: '@tui.package', link: 'import-ocf' }]
       : []),
     ...(this.session.user()?.role === 'admin' && this.service.package()
