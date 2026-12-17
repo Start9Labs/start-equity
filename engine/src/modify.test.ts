@@ -413,8 +413,10 @@ describe('modifying an option’s exercise windows', () => {
       {
         key: 'termination_exercise_windows',
         label: 'Exercise windows',
-        before: 'Voluntary: 90 days; Involuntary: 90 days; For cause: 0 days',
-        after: 'Voluntary: 12 months; Involuntary: 90 days; For cause: 0 days',
+        before:
+          'Voluntary: within 90 days; Involuntary: within 90 days; For cause: through the termination date',
+        after:
+          'Voluntary: within 12 months; Involuntary: within 90 days; For cause: through the termination date',
       },
     ])
     assert.equal(option(pkg).expiration_date, '2033-07-01')
@@ -564,8 +566,8 @@ describe('amending an option’s exercise period', () => {
       [
         [
           'termination_exercise_windows',
-          'Voluntary: 90 days; Involuntary: 90 days; For cause: 0 days',
-          'Voluntary: 12 months; Involuntary: 90 days; For cause: 0 days',
+          'Voluntary: within 90 days; Involuntary: within 90 days; For cause: through the termination date',
+          'Voluntary: within 12 months; Involuntary: within 90 days; For cause: through the termination date',
         ],
         ['iso_disqualification_date', '', '2025-12-31'],
       ],

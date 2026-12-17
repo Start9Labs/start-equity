@@ -675,8 +675,9 @@ describe('recording against a security', () => {
       {
         key: 'termination_exercise_windows',
         label: 'Exercise windows',
-        before: 'Voluntary: 90 days; Involuntary: 90 days; For cause: 0 days',
-        after: 'Voluntary: 12 months',
+        before:
+          'Voluntary: within 90 days; Involuntary: within 90 days; For cause: through the termination date',
+        after: 'Voluntary: within 12 months',
       },
       {
         key: 'iso_disqualification_date',

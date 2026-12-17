@@ -113,6 +113,7 @@ export {
   type TerminationInput,
 } from './termination.ts'
 export {
+  describeWindow,
   describeWindows,
   holderTerminations,
   isTerminationType,
@@ -220,6 +221,7 @@ export {
   issuanceKind,
   ledgerEnd,
   participationCap,
+  planStockClassIds,
   ratioConversionRight,
   returnsToPoolByDefault,
   returnToPool,

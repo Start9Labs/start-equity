@@ -3,6 +3,8 @@ import { Component, computed, inject, input } from '@angular/core'
 import { RouterLink } from '@angular/router'
 import {
   dec,
+  objectFields,
+  relationshipLabel,
   type DocumentTarget,
   type Stakeholder,
 } from '@start-equity/engine'
@@ -17,10 +19,13 @@ import {
 } from '@taiga-ui/core'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
 import { Documents } from '../../components/documents'
+import {
+  InfoCard,
+  type InfoGroup,
+  type InfoRow,
+} from '../../components/info-card'
 import { SecuritiesTable } from '../../components/securities-table'
-import { Tiles, type Tile } from '../../components/tiles'
 import { formatOwnership, formatQuantity } from '../../pipes/format'
-import { RelationshipPipe } from '../../pipes/labels'
 import { CapTableService } from '../../services/cap-table.service'
 import { SessionService } from '../../services/session.service'
 import { UsersService } from '../../services/users.service'
@@ -32,13 +37,7 @@ import { INVITE } from '../users/invite'
   template: `
     @if (stakeholder(); as stakeholder) {
       <header tuiHeader>
-        <hgroup tuiTitle>
-          <h2>{{ stakeholder.name.legal_name }}</h2>
-          <span tuiSubtitle>
-            {{ stakeholder.current_relationship | relationship }}
-            · {{ stakeholder.stakeholder_type | titlecase }}
-          </span>
-        </hgroup>
+        <h2 tuiTitle>{{ stakeholder.name.legal_name }}</h2>
         @if (admin()) {
           <aside tuiAccessories>
             <button
@@ -93,7 +92,7 @@ import { INVITE } from '../users/invite'
           </div>
         }
       }
-      <section [appTiles]="tiles()"></section>
+      <section [appInfoCard]="info()"></section>
       <div tuiCardLarge="compact" appearance="floating">
         <header tuiHeader="body-l">
           <tui-icon icon="@tui.scroll-text" />
@@ -116,20 +115,17 @@ import { INVITE } from '../users/invite'
     }
   `,
   styles: `
-    section,
     [tuiNotification] {
       margin-block-end: 1rem;
     }
   `,
   imports: [
     Documents,
+    InfoCard,
     RouterLink,
     TuiButton,
     TuiIcon,
-    RelationshipPipe,
     SecuritiesTable,
-    Tiles,
-    TitleCasePipe,
     TuiBlockStatus,
     TuiCardLarge,
     TuiHeader,
@@ -175,41 +171,74 @@ export default class StakeholderDetail {
       .sort((a, b) => a.date.localeCompare(b.date)),
   )
 
-  protected readonly tiles = computed((): Tile[] => {
+  protected readonly info = computed((): InfoGroup[] => {
+    const stakeholder = this.stakeholder()
+    if (!stakeholder) return []
     const holding = this.service.holding(this.id())
-    if (!holding) return []
-    const ownership = this.service
-      .snapshot()
-      ?.holdings.get(this.id())?.ownership
-    return [
-      ...holding.stock.map(([classId, shares]) => ({
-        label: this.service.classNames().get(classId) ?? classId,
+    const groups: InfoGroup[] = []
+    if (holding) {
+      const classNames = this.service.classNames()
+      const rows: InfoRow[] = holding.stock.map(([classId, shares]) => ({
+        key: `stock:${classId}`,
+        label: classNames.get(classId) ?? classId,
         value: formatQuantity(shares),
-      })),
-      ...(dec(holding.equityCompensation).isZero()
-        ? []
-        : [
-            {
-              label: 'Awards outstanding',
-              value: formatQuantity(holding.equityCompensation),
-            },
-            {
-              label: 'Awards vested',
-              value: formatQuantity(holding.equityCompensationVested),
-            },
-          ]),
-      ...(dec(holding.warrants).isZero()
-        ? []
-        : [{ label: 'Warrants', value: formatQuantity(holding.warrants) }]),
-      ...holding.convertibles.map(([currency, amount]) => ({
-        label: `Convertibles (${currency})`,
-        value: formatQuantity(amount),
-      })),
-      { label: 'Fully diluted', value: formatQuantity(holding.fullyDiluted) },
-      ...(ownership
-        ? [{ label: 'Ownership', value: formatOwnership(ownership) }]
-        : []),
+      }))
+      if (!dec(holding.equityCompensation).isZero()) {
+        rows.push(
+          {
+            label: 'Awards outstanding',
+            value: formatQuantity(holding.equityCompensation),
+          },
+          {
+            label: 'Awards vested',
+            value: formatQuantity(holding.equityCompensationVested),
+          },
+        )
+      }
+      if (!dec(holding.warrants).isZero()) {
+        rows.push({
+          label: 'Warrants',
+          value: formatQuantity(holding.warrants),
+        })
+      }
+      for (const [currency, amount] of holding.convertibles) {
+        rows.push({
+          label: `Convertibles (${currency})`,
+          value: formatQuantity(amount),
+        })
+      }
+      rows.push({
+        label: 'Fully diluted',
+        value: formatQuantity(holding.fullyDiluted),
+      })
+      const ownership = this.service
+        .snapshot()
+        ?.holdings.get(stakeholder.id)?.ownership
+      if (ownership) {
+        rows.push({ label: 'Ownership', value: formatOwnership(ownership) })
+      }
+      groups.push({ heading: `As of ${this.service.asOf()}`, rows })
+    }
+
+    const pkg = this.service.package()
+    const fields = pkg && objectFields(pkg, 'stakeholder', stakeholder.id)
+    const issuerId = fields?.find(field => field.key === 'issuer_assigned_id')
+    const email = fields?.find(field => field.key === 'email')
+    const rows: InfoRow[] = [
+      { label: 'Legal name', value: stakeholder.name.legal_name },
+      {
+        label: 'Type',
+        value: new TitleCasePipe().transform(stakeholder.stakeholder_type),
+      },
+      {
+        label: 'Relationship',
+        value: relationshipLabel(stakeholder.current_relationship),
+      },
     ]
+    if (issuerId) rows.push(issuerId)
+    groups.push({ heading: 'Stakeholder', rows })
+    if (email) groups.push({ heading: 'Contact', rows: [email] })
+    return groups
   })
 
   constructor() {

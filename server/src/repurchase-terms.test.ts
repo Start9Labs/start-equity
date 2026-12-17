@@ -102,7 +102,7 @@ describe('repurchase terms', () => {
         .map(e => [e.label, e.note]),
       [
         ['CS-3', 'Inherits repurchase terms'],
-        ['CS-3', 'Unvested forfeited, within 0 days; vested: no right'],
+        ['CS-3', 'Unvested forfeited; vested: no right'],
         [
           '2023 Equity Incentive Plan',
           'Unvested at cost, within 90 days; vested at fair market value, within 6 months',
