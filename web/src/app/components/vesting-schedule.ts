@@ -1,6 +1,7 @@
 import { Component, computed, inject, signal } from '@angular/core'
 import { toSignal } from '@angular/core/rxjs-interop'
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
+import { WA_IS_MOBILE } from '@ng-web-apis/platform'
 import {
   buildVestingSchedule,
   describeVestingTerms,
@@ -125,8 +126,18 @@ const STANDARD: SchedulePart[] = [
                   [tuiTextfieldCleaner]="false"
                 >
                   <label tuiLabel>Unit</label>
-                  <input tuiSelect formControlName="unit" />
-                  <tui-data-list-wrapper *tuiDropdown [items]="units" />
+                  @if (isMobile) {
+                    <select
+                      tuiSelect
+                      formControlName="unit"
+                      [items]="units"
+                    ></select>
+                  } @else {
+                    <input tuiSelect formControlName="unit" />
+                  }
+                  @if (!isMobile) {
+                    <tui-data-list-wrapper *tuiDropdown [items]="units" />
+                  }
                 </tui-textfield>
               </div>
               <div tuiForm="m">
@@ -243,6 +254,7 @@ class VestingScheduleDialog {
       ? vestingScheduleEdit(this.pkg, this.terms)
       : undefined
   protected readonly editProblem = this.edit?.problem
+  protected readonly isMobile = inject(WA_IS_MOBILE)
   protected readonly units = Object.keys(UNITS) as Unit[]
   protected readonly unitName = (unit: Unit) => UNITS[unit]
   protected readonly describe = describeVestingTerms

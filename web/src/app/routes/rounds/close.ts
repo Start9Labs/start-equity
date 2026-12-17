@@ -2,6 +2,7 @@ import { Component, computed, inject, input, signal } from '@angular/core'
 import { toSignal } from '@angular/core/rxjs-interop'
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
 import { ActivatedRoute, Router, RouterLink } from '@angular/router'
+import { WA_IS_MOBILE } from '@ng-web-apis/platform'
 import {
   EngineError,
   isIsoDate,
@@ -41,6 +42,7 @@ import {
   TuiHeader,
 } from '@taiga-ui/layout'
 import { map, startWith } from 'rxjs'
+import { hasDistinctOptionLabels } from '../../components/select-labels'
 import { AuthorizedPipe, QuantityPipe } from '../../pipes/format'
 import { CapTableService } from '../../services/cap-table.service'
 import { RoundsService } from '../../services/rounds.service'
@@ -112,8 +114,20 @@ const day = (date: string) => (isIsoDate(date) ? TuiDay.jsonParse(date) : null)
         [tuiTextfieldCleaner]="false"
       >
         <label tuiLabel>Converts one for one into</label>
-        <input tuiSelect formControlName="convertsTo" />
-        <tui-data-list-wrapper *tuiDropdown [items]="classIds()" />
+        @let nativePicker =
+          isMobile && hasDistinctOptionLabels(classIds(), className);
+        @if (nativePicker) {
+          <select
+            tuiSelect
+            formControlName="convertsTo"
+            [items]="classIds()"
+          ></select>
+        } @else {
+          <input tuiSelect formControlName="convertsTo" />
+        }
+        @if (!nativePicker) {
+          <tui-data-list-wrapper *tuiDropdown [items]="classIds()" />
+        }
       </tui-textfield>
 
       <ng-container formArrayName="classes">
@@ -158,8 +172,18 @@ const day = (date: string) => (isIsoDate(date) ? TuiDay.jsonParse(date) : null)
                 [tuiTextfieldCleaner]="false"
               >
                 <label tuiLabel>Type</label>
-                <input tuiSelect formControlName="stakeholderType" />
-                <tui-data-list-wrapper *tuiDropdown [items]="types" />
+                @if (isMobile) {
+                  <select
+                    tuiSelect
+                    formControlName="stakeholderType"
+                    [items]="types"
+                  ></select>
+                } @else {
+                  <input tuiSelect formControlName="stakeholderType" />
+                }
+                @if (!isMobile) {
+                  <tui-data-list-wrapper *tuiDropdown [items]="types" />
+                }
               </tui-textfield>
             }
             <tui-textfield
@@ -168,8 +192,20 @@ const day = (date: string) => (isIsoDate(date) ? TuiDay.jsonParse(date) : null)
               [tuiTextfieldCleaner]="false"
             >
               <label tuiLabel>Class</label>
-              <input tuiSelect formControlName="classKey" />
-              <tui-data-list-wrapper *tuiDropdown [items]="classKeys()" />
+              @let nativePicker =
+                isMobile && hasDistinctOptionLabels(classKeys(), classKeyName);
+              @if (nativePicker) {
+                <select
+                  tuiSelect
+                  formControlName="classKey"
+                  [items]="classKeys()"
+                ></select>
+              } @else {
+                <input tuiSelect formControlName="classKey" />
+              }
+              @if (!nativePicker) {
+                <tui-data-list-wrapper *tuiDropdown [items]="classKeys()" />
+              }
             </tui-textfield>
             <tui-textfield>
               <label tuiLabel>Shares</label>
@@ -279,6 +315,8 @@ class ClosingForm {
   protected readonly planName = this.draft.pool
     ? (this.capTable.planNames().get(this.draft.pool.planId) ?? '')
     : ''
+  protected readonly isMobile = inject(WA_IS_MOBILE)
+  protected readonly hasDistinctOptionLabels = hasDistinctOptionLabels
   protected readonly saving = signal(false)
   protected readonly failure = signal('')
   protected readonly types = Object.keys(STAKEHOLDER_TYPES) as StakeholderType[]

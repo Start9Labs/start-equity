@@ -7,6 +7,7 @@ import {
   ReactiveFormsModule,
 } from '@angular/forms'
 import { ActivatedRoute, Router, RouterLink } from '@angular/router'
+import { WA_IS_MOBILE } from '@ng-web-apis/platform'
 import {
   draftWindows,
   isIssuance,
@@ -58,6 +59,7 @@ import {
   filledWindows,
   windowsForm,
 } from '../../components/exercise-windows'
+import { hasDistinctOptionLabels } from '../../components/select-labels'
 import { engineValidator, required } from '../../components/validators'
 import { CapTableService, ledgerToday } from '../../services/cap-table.service'
 import { COMPENSATION_TYPES, ISSUANCE_TYPES } from '../drafts/labels'
@@ -144,21 +146,33 @@ const day = (date: string) => (date ? TuiDay.jsonParse(date) : null)
             <tui-error [formControl]="values.controls[field.key]!" />
           }
           @default {
+            @let items = options(field.type, field.optional);
+            @let stringify = optionName(field.type);
+            @let nativePicker =
+              isMobile && hasDistinctOptionLabels(items, stringify);
             <tui-textfield
               tuiChevron
-              [stringify]="optionName(field.type)"
+              [stringify]="stringify"
               [tuiTextfieldCleaner]="false"
             >
               <label tuiLabel>{{ field.label }}</label>
-              <input
-                tuiSelect
-                [formControl]="values.controls[field.key]!"
-                [tuiValidator]="problems?.[field.key] | tuiMapper: validator"
-              />
-              <tui-data-list-wrapper
-                *tuiDropdown
-                [items]="options(field.type, field.optional)"
-              />
+              @if (nativePicker) {
+                <select
+                  tuiSelect
+                  [formControl]="values.controls[field.key]!"
+                  [items]="items"
+                  [tuiValidator]="problems?.[field.key] | tuiMapper: validator"
+                ></select>
+              } @else {
+                <input
+                  tuiSelect
+                  [formControl]="values.controls[field.key]!"
+                  [tuiValidator]="problems?.[field.key] | tuiMapper: validator"
+                />
+              }
+              @if (!nativePicker) {
+                <tui-data-list-wrapper *tuiDropdown [items]="items" />
+              }
             </tui-textfield>
             <tui-error [formControl]="values.controls[field.key]!" />
           }
@@ -170,8 +184,14 @@ const day = (date: string) => (date ? TuiDay.jsonParse(date) : null)
         [tuiTextfieldCleaner]="false"
       >
         <label tuiLabel>Reason</label>
-        <input tuiSelect formControlName="reason" />
-        <tui-data-list-wrapper *tuiDropdown [items]="reasons" />
+        @if (isMobile) {
+          <select tuiSelect formControlName="reason" [items]="reasons"></select>
+        } @else {
+          <input tuiSelect formControlName="reason" />
+        }
+        @if (!isMobile) {
+          <tui-data-list-wrapper *tuiDropdown [items]="reasons" />
+        }
       </tui-textfield>
       <tui-error formControlName="reason" />
       @if (amending()) {
@@ -256,6 +276,8 @@ class ModifyForm {
       isIssuance(tx) &&
       tx.security_id === inject(ActivatedRoute).snapshot.paramMap.get('id'),
   )!
+  protected readonly isMobile = inject(WA_IS_MOBILE)
+  protected readonly hasDistinctOptionLabels = hasDistinctOptionLabels
   protected readonly fields = issuanceFields(this.issuance)
   protected readonly values = new FormRecord<FormControl<string>>(
     Object.fromEntries(

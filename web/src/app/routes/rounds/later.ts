@@ -1,6 +1,7 @@
 import { Component, computed, inject, signal } from '@angular/core'
 import { toSignal } from '@angular/core/rxjs-interop'
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
+import { WA_IS_MOBILE } from '@ng-web-apis/platform'
 import {
   EngineError,
   nextCustomId,
@@ -32,6 +33,7 @@ import {
 import { TuiForm, TuiHeader } from '@taiga-ui/layout'
 import { injectContext, PolymorpheusComponent } from '@taiga-ui/polymorpheus'
 import { map, startWith } from 'rxjs'
+import { hasDistinctOptionLabels } from '../../components/select-labels'
 import { CapTableService, ledgerToday } from '../../services/cap-table.service'
 import { RoundsService } from '../../services/rounds.service'
 import { STAKEHOLDER_TYPES } from './labels'
@@ -76,8 +78,20 @@ export interface LaterClosingData {
               [tuiTextfieldCleaner]="false"
             >
               <label tuiLabel>Investor</label>
-              <input tuiSelect formControlName="stakeholderId" />
-              <tui-data-list-wrapper *tuiDropdown [items]="holders()" />
+              @let nativePicker =
+                isMobile && hasDistinctOptionLabels(holders(), holderName);
+              @if (nativePicker) {
+                <select
+                  tuiSelect
+                  formControlName="stakeholderId"
+                  [items]="holders()"
+                ></select>
+              } @else {
+                <input tuiSelect formControlName="stakeholderId" />
+              }
+              @if (!nativePicker) {
+                <tui-data-list-wrapper *tuiDropdown [items]="holders()" />
+              }
             </tui-textfield>
             @if (!value().issues[$index]?.stakeholderId) {
               <tui-textfield>
@@ -90,8 +104,18 @@ export interface LaterClosingData {
                 [tuiTextfieldCleaner]="false"
               >
                 <label tuiLabel>Type</label>
-                <input tuiSelect formControlName="stakeholderType" />
-                <tui-data-list-wrapper *tuiDropdown [items]="types" />
+                @if (isMobile) {
+                  <select
+                    tuiSelect
+                    formControlName="stakeholderType"
+                    [items]="types"
+                  ></select>
+                } @else {
+                  <input tuiSelect formControlName="stakeholderType" />
+                }
+                @if (!isMobile) {
+                  <tui-data-list-wrapper *tuiDropdown [items]="types" />
+                }
               </tui-textfield>
             }
             <tui-textfield
@@ -100,8 +124,20 @@ export interface LaterClosingData {
               [tuiTextfieldCleaner]="false"
             >
               <label tuiLabel>Class</label>
-              <input tuiSelect formControlName="classKey" />
-              <tui-data-list-wrapper *tuiDropdown [items]="classIds" />
+              @let nativeClassPicker =
+                isMobile && hasDistinctOptionLabels(classIds, className);
+              @if (nativeClassPicker) {
+                <select
+                  tuiSelect
+                  formControlName="classKey"
+                  [items]="classIds"
+                ></select>
+              } @else {
+                <input tuiSelect formControlName="classKey" />
+              }
+              @if (!nativeClassPicker) {
+                <tui-data-list-wrapper *tuiDropdown [items]="classIds" />
+              }
             </tui-textfield>
             <tui-textfield>
               <label tuiLabel>Shares</label>
@@ -180,6 +216,8 @@ class LaterClosing {
 
   protected readonly context =
     injectContext<TuiDialogContext<void, LaterClosingData>>()
+  protected readonly isMobile = inject(WA_IS_MOBILE)
+  protected readonly hasDistinctOptionLabels = hasDistinctOptionLabels
   private readonly financingId = this.context.data.financingId
   private readonly terms = financingClasses(
     this.ledger.package,

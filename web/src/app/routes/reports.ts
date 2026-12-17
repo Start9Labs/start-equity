@@ -1,5 +1,6 @@
 import { Component, inject, signal } from '@angular/core'
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
+import { WA_IS_MOBILE } from '@ng-web-apis/platform'
 import {
   REPORT_TAB_LABELS,
   REPORT_TABS,
@@ -63,8 +64,18 @@ type Format = keyof typeof FORMATS
           [tuiTextfieldCleaner]="false"
         >
           <label tuiLabel>Format</label>
-          <input tuiSelect formControlName="format" />
-          <tui-data-list-wrapper *tuiDropdown [items]="formats" />
+          @if (isMobile) {
+            <select
+              tuiSelect
+              formControlName="format"
+              [items]="formats"
+            ></select>
+          } @else {
+            <input tuiSelect formControlName="format" />
+          }
+          @if (!isMobile) {
+            <tui-data-list-wrapper *tuiDropdown [items]="formats" />
+          }
         </tui-textfield>
       </fieldset>
       <ng-container formGroupName="tabs">
@@ -112,6 +123,7 @@ export default class Reports {
   private readonly capTable = inject(CapTableService)
   private readonly fb = inject(NonNullableFormBuilder)
 
+  protected readonly isMobile = inject(WA_IS_MOBILE)
   protected readonly tabs = REPORT_TABS
   protected readonly labels = REPORT_TAB_LABELS
   protected readonly formats = Object.keys(FORMATS) as Format[]

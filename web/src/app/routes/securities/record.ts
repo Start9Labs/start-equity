@@ -1,6 +1,7 @@
 import { Component, computed, inject, signal } from '@angular/core'
 import { toSignal } from '@angular/core/rxjs-interop'
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
+import { WA_IS_MOBILE } from '@ng-web-apis/platform'
 import {
   cancellation,
   dec,
@@ -54,6 +55,7 @@ import {
 import { TuiForm, TuiHeader } from '@taiga-ui/layout'
 import { injectContext, PolymorpheusComponent } from '@taiga-ui/polymorpheus'
 import { map, startWith } from 'rxjs'
+import { hasDistinctOptionLabels } from '../../components/select-labels'
 import { engineValidator, required } from '../../components/validators'
 import { rightText } from '../../components/repurchase-right'
 import { formatQuantity } from '../../pipes/format'
@@ -152,8 +154,20 @@ const removalName = (objectType: string) =>
           [tuiTextfieldCleaner]="false"
         >
           <label tuiLabel>Condition</label>
-          <input tuiSelect formControlName="condition" />
-          <tui-data-list-wrapper *tuiDropdown [items]="conditions" />
+          @let nativePicker =
+            isMobile && hasDistinctOptionLabels(conditions, conditionName);
+          @if (nativePicker) {
+            <select
+              tuiSelect
+              formControlName="condition"
+              [items]="conditions"
+            ></select>
+          } @else {
+            <input tuiSelect formControlName="condition" />
+          }
+          @if (!nativePicker) {
+            <tui-data-list-wrapper *tuiDropdown [items]="conditions" />
+          }
         </tui-textfield>
         <tui-error formControlName="condition" />
       }
@@ -172,8 +186,20 @@ const removalName = (objectType: string) =>
           [tuiTextfieldCleaner]="false"
         >
           <label tuiLabel>Converts under</label>
-          <input tuiSelect formControlName="trigger_id" />
-          <tui-data-list-wrapper *tuiDropdown [items]="triggerIds" />
+          @let nativePicker =
+            isMobile && hasDistinctOptionLabels(triggerIds, triggerName);
+          @if (nativePicker) {
+            <select
+              tuiSelect
+              formControlName="trigger_id"
+              [items]="triggerIds"
+            ></select>
+          } @else {
+            <input tuiSelect formControlName="trigger_id" />
+          }
+          @if (!nativePicker) {
+            <tui-data-list-wrapper *tuiDropdown [items]="triggerIds" />
+          }
         </tui-textfield>
         <tui-error formControlName="trigger_id" />
       }
@@ -184,8 +210,20 @@ const removalName = (objectType: string) =>
           [tuiTextfieldCleaner]="false"
         >
           <label tuiLabel>Into</label>
-          <input tuiSelect formControlName="stock_class_id" />
-          <tui-data-list-wrapper *tuiDropdown [items]="classIds()" />
+          @let nativePicker =
+            isMobile && hasDistinctOptionLabels(classIds(), className);
+          @if (nativePicker) {
+            <select
+              tuiSelect
+              formControlName="stock_class_id"
+              [items]="classIds()"
+            ></select>
+          } @else {
+            <input tuiSelect formControlName="stock_class_id" />
+          }
+          @if (!nativePicker) {
+            <tui-data-list-wrapper *tuiDropdown [items]="classIds()" />
+          }
         </tui-textfield>
         <tui-error formControlName="stock_class_id" />
       }
@@ -319,6 +357,8 @@ class RecordTransaction {
   private readonly action = this.context.data.action
   private readonly removal = this.context.data.removal
   protected readonly right = this.context.data.right
+  protected readonly isMobile = inject(WA_IS_MOBILE)
+  protected readonly hasDistinctOptionLabels = hasDistinctOptionLabels
   protected readonly quotedRight = this.right && rightText(this.right)
   private readonly ledger = this.capTable.loadedLedger()
   private readonly pkg = this.ledger.package

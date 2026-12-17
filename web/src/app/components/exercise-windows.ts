@@ -1,8 +1,9 @@
-import { Component, input } from '@angular/core'
+import { Component, inject, input } from '@angular/core'
 import {
   type NonNullableFormBuilder,
   ReactiveFormsModule,
 } from '@angular/forms'
+import { WA_IS_MOBILE } from '@ng-web-apis/platform'
 import {
   describeWindow,
   TERMINATION_TYPES,
@@ -101,8 +102,18 @@ export const filledWindows = (rows: readonly DraftWindow[]): DraftWindow[] =>
         [tuiTextfieldCleaner]="false"
       >
         <label tuiLabel>Unit</label>
-        <input tuiSelect [formControl]="controls.period_type" />
-        <tui-data-list-wrapper *tuiDropdown [items]="units" />
+        @if (isMobile) {
+          <select
+            tuiSelect
+            [formControl]="controls.period_type"
+            [items]="units"
+          ></select>
+        } @else {
+          <input tuiSelect [formControl]="controls.period_type" />
+        }
+        @if (!isMobile) {
+          <tui-data-list-wrapper *tuiDropdown [items]="units" />
+        }
       </tui-textfield>
     </div>
   `,
@@ -121,6 +132,7 @@ export const filledWindows = (rows: readonly DraftWindow[]): DraftWindow[] =>
   ],
 })
 export class ExerciseWindow {
+  protected readonly isMobile = inject(WA_IS_MOBILE)
   protected readonly units = PERIOD_TYPES
   protected readonly unitName = (unit: PeriodType) => UNITS[unit]
   protected readonly typeName = TERMINATION_TYPES

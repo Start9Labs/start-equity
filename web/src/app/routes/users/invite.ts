@@ -5,6 +5,7 @@ import {
   NonNullableFormBuilder,
   ReactiveFormsModule,
 } from '@angular/forms'
+import { WA_IS_MOBILE } from '@ng-web-apis/platform'
 import type { Stakeholder } from '@start-equity/engine'
 import { tuiMarkControlAsTouchedAndValidate } from '@taiga-ui/cdk'
 import {
@@ -138,8 +139,14 @@ const emailOf = ({ contact_info, primary_contact }: Stakeholder) =>
             [tuiTextfieldCleaner]="false"
           >
             <label tuiLabel>Role</label>
-            <input tuiSelect formControlName="role" />
-            <tui-data-list-wrapper *tuiDropdown [items]="roles" />
+            @if (isMobile) {
+              <select tuiSelect formControlName="role" [items]="roles"></select>
+            } @else {
+              <input tuiSelect formControlName="role" />
+            }
+            @if (!isMobile) {
+              <tui-data-list-wrapper *tuiDropdown [items]="roles" />
+            }
           </tui-textfield>
           @if (holder()) {
             <tui-textfield tuiChevron [stringify]="name">
@@ -223,6 +230,7 @@ class Invite {
       }
     >
   >()
+  protected readonly isMobile = inject(WA_IS_MOBILE)
   protected readonly roles = Object.keys(ROLES) as Role[]
   protected readonly role = (role: Role) => ROLES[role]
   protected readonly name = (stakeholder: Stakeholder) =>

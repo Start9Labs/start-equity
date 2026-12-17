@@ -5,6 +5,7 @@ import {
   NonNullableFormBuilder,
   ReactiveFormsModule,
 } from '@angular/forms'
+import { WA_IS_MOBILE } from '@ng-web-apis/platform'
 import {
   findObject,
   MAX_DOCUMENT_BYTES,
@@ -47,6 +48,7 @@ import { injectContext, PolymorpheusComponent } from '@taiga-ui/polymorpheus'
 import { map, startWith } from 'rxjs'
 import { CapTableService } from '../services/cap-table.service'
 import { newEntityId } from '../services/entity-id'
+import { hasDistinctOptionLabels } from './select-labels'
 import { engineValidator } from './validators'
 
 /** Vesting schedules have their own dialog. */
@@ -99,15 +101,27 @@ const NAMES: Record<FormKind, string> = {
             [tuiTextfieldCleaner]="false"
           >
             <label tuiLabel>{{ label }}</label>
-            <input
-              tuiSelect
-              [formControl]="values.controls[field.key]!"
-              [tuiValidator]="problems()[field.key] | tuiMapper: validator"
-            />
+            @let nativePicker = isMobile && select.hasDistinctLabels;
+            @if (nativePicker) {
+              <select
+                tuiSelect
+                [formControl]="values.controls[field.key]!"
+                [items]="select.items"
+                [tuiValidator]="problems()[field.key] | tuiMapper: validator"
+              ></select>
+            } @else {
+              <input
+                tuiSelect
+                [formControl]="values.controls[field.key]!"
+                [tuiValidator]="problems()[field.key] | tuiMapper: validator"
+              />
+            }
             @if (field.hint) {
               <tui-icon [tuiTooltip]="field.hint" />
             }
-            <tui-data-list-wrapper *tuiDropdown [items]="select.items" />
+            @if (!nativePicker) {
+              <tui-data-list-wrapper *tuiDropdown [items]="select.items" />
+            }
           </tui-textfield>
           <tui-error [formControl]="values.controls[field.key]!" />
         } @else if (field.type === 'date') {
@@ -232,6 +246,7 @@ class ObjectForm {
 
   protected readonly context =
     injectContext<TuiDialogContext<void, ObjectFormData>>()
+  protected readonly isMobile = inject(WA_IS_MOBILE)
   private readonly kind = this.context.data.kind
   protected readonly id =
     this.context.data.id ?? (this.kind === 'issuer' ? this.pkg.issuer.id : '')
@@ -326,9 +341,12 @@ class ObjectForm {
         : field.choices
     if (!choices) return undefined
     const keys = Object.keys(choices)
+    const items = field.optional ? ['', ...keys] : keys
+    const stringify = (key: string) => (key ? (choices[key] ?? key) : 'None')
     return {
-      items: field.optional ? ['', ...keys] : keys,
-      stringify: (key: string) => (key ? (choices[key] ?? key) : 'None'),
+      items,
+      stringify,
+      hasDistinctLabels: hasDistinctOptionLabels(items, stringify),
     }
   }
 
