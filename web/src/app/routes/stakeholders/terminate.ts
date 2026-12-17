@@ -1,6 +1,7 @@
 import { Component, computed, inject, signal } from '@angular/core'
 import { toSignal } from '@angular/core/rxjs-interop'
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
+import { WA_IS_MOBILE } from '@ng-web-apis/platform'
 import {
   EngineError,
   formerRelationship,
@@ -75,8 +76,14 @@ const effectLine = (effect: TerminationEffect) => {
         [tuiTextfieldCleaner]="false"
       >
         <label tuiLabel>Type</label>
-        <input tuiSelect formControlName="type" />
-        <tui-data-list-wrapper *tuiDropdown [items]="types" />
+        @if (isMobile) {
+          <select tuiSelect formControlName="type" [items]="types"></select>
+        } @else {
+          <input tuiSelect formControlName="type" />
+        }
+        @if (!isMobile) {
+          <tui-data-list-wrapper *tuiDropdown [items]="types" />
+        }
       </tui-textfield>
       <tui-textfield
         tuiChevron
@@ -84,8 +91,18 @@ const effectLine = (effect: TerminationEffect) => {
         [tuiTextfieldCleaner]="false"
       >
         <label tuiLabel>Relationship from then on</label>
-        <input tuiSelect formControlName="relationship" />
-        <tui-data-list-wrapper *tuiDropdown [items]="relationships" />
+        @if (isMobile) {
+          <select
+            tuiSelect
+            formControlName="relationship"
+            [items]="relationships"
+          ></select>
+        } @else {
+          <input tuiSelect formControlName="relationship" />
+        }
+        @if (!isMobile) {
+          <tui-data-list-wrapper *tuiDropdown [items]="relationships" />
+        }
       </tui-textfield>
       @if (preview(); as preview) {
         @if ('error' in preview) {
@@ -149,6 +166,7 @@ class Terminate {
   protected readonly context =
     injectContext<TuiDialogContext<void, Stakeholder>>()
   protected readonly stakeholder = this.context.data
+  protected readonly isMobile = inject(WA_IS_MOBILE)
   protected readonly types = Object.keys(TERMINATION_TYPES)
   protected readonly typeName = (type: string) =>
     TERMINATION_TYPES[type as keyof typeof TERMINATION_TYPES] ?? type

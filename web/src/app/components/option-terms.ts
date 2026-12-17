@@ -1,6 +1,7 @@
 import { Component, computed, inject, signal } from '@angular/core'
 import { toSignal } from '@angular/core/rxjs-interop'
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
+import { WA_IS_MOBILE } from '@ng-web-apis/platform'
 import {
   draftPeriod,
   draftWindows,
@@ -91,8 +92,18 @@ export interface OptionTermsData {
             [tuiTextfieldCleaner]="false"
           >
             <label tuiLabel>Unit</label>
-            <input tuiSelect formControlName="period_type" />
-            <tui-data-list-wrapper *tuiDropdown [items]="units" />
+            @if (isMobile) {
+              <select
+                tuiSelect
+                formControlName="period_type"
+                [items]="units"
+              ></select>
+            } @else {
+              <input tuiSelect formControlName="period_type" />
+            }
+            @if (!isMobile) {
+              <tui-data-list-wrapper *tuiDropdown [items]="units" />
+            }
           </tui-textfield>
         </div>
       </fieldset>
@@ -140,6 +151,7 @@ class OptionTermsDialog {
   protected readonly context =
     injectContext<TuiDialogContext<void, OptionTermsData>>()
   protected readonly data = this.context.data
+  protected readonly isMobile = inject(WA_IS_MOBILE)
   protected readonly units = PERIOD_TYPES
   protected readonly unitName = (unit: PeriodType) => UNITS[unit]
   protected readonly windowHelp = EXERCISE_WINDOW_HELP

@@ -2,6 +2,7 @@ import { NgTemplateOutlet } from '@angular/common'
 import { Component, computed, inject, signal } from '@angular/core'
 import { toSignal } from '@angular/core/rxjs-interop'
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
+import { WA_IS_MOBILE } from '@ng-web-apis/platform'
 import { TERMINATION_TYPES } from '@start-equity/engine'
 import {
   describeRepurchaseTerms,
@@ -133,8 +134,18 @@ const REASONS = Object.keys(TERMINATION_TYPES) as Reason[]
             [tuiTextfieldCleaner]="false"
           >
             <label tuiLabel>Termination type</label>
-            <input tuiSelect [formControl]="override.controls.reason" />
-            <tui-data-list-wrapper *tuiDropdown [items]="reasons" />
+            @if (isMobile) {
+              <select
+                tuiSelect
+                [formControl]="override.controls.reason"
+                [items]="reasons"
+              ></select>
+            } @else {
+              <input tuiSelect [formControl]="override.controls.reason" />
+            }
+            @if (!isMobile) {
+              <tui-data-list-wrapper *tuiDropdown [items]="reasons" />
+            }
           </tui-textfield>
           <ng-container
             *ngTemplateOutlet="
@@ -170,8 +181,18 @@ const REASONS = Object.keys(TERMINATION_TYPES) as Reason[]
             <label tuiLabel>
               {{ shares === 'unvested' ? 'Unvested' : 'Vested' }} shares
             </label>
-            <input tuiSelect [formControl]="side.controls.price" />
-            <tui-data-list-wrapper *tuiDropdown [items]="choices[shares]" />
+            @if (isMobile) {
+              <select
+                tuiSelect
+                [formControl]="side.controls.price"
+                [items]="choices[shares]"
+              ></select>
+            } @else {
+              <input tuiSelect [formControl]="side.controls.price" />
+            }
+            @if (!isMobile) {
+              <tui-data-list-wrapper *tuiDropdown [items]="choices[shares]" />
+            }
           </tui-textfield>
           @if (side.controls.price.value !== 'NONE') {
             <fieldset>
@@ -194,8 +215,18 @@ const REASONS = Object.keys(TERMINATION_TYPES) as Reason[]
                   [tuiTextfieldCleaner]="false"
                 >
                   <label tuiLabel>Unit</label>
-                  <input tuiSelect [formControl]="side.controls.unit" />
-                  <tui-data-list-wrapper *tuiDropdown [items]="units" />
+                  @if (isMobile) {
+                    <select
+                      tuiSelect
+                      [formControl]="side.controls.unit"
+                      [items]="units"
+                    ></select>
+                  } @else {
+                    <input tuiSelect [formControl]="side.controls.unit" />
+                  }
+                  @if (!isMobile) {
+                    <tui-data-list-wrapper *tuiDropdown [items]="units" />
+                  }
                 </tui-textfield>
               </div>
             </fieldset>
@@ -247,6 +278,7 @@ class RepurchaseTermsDialog {
   protected readonly context =
     injectContext<TuiDialogContext<void, RepurchaseTermsData>>()
   protected readonly data = this.context.data
+  protected readonly isMobile = inject(WA_IS_MOBILE)
   protected readonly sides = ['unvested', 'vested'] as const
   protected readonly choices = {
     unvested: ['NONE', ...REPURCHASE_PRICES.unvested] as Choice[],

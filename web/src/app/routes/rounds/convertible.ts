@@ -1,5 +1,6 @@
 import { Component, inject } from '@angular/core'
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
+import { WA_IS_MOBILE } from '@ng-web-apis/platform'
 import {
   CONVERTIBLE_TERMS,
   type ConvertibleTerms,
@@ -62,8 +63,14 @@ export interface ConvertibleData {
         [tuiTextfieldCleaner]="false"
       >
         <label tuiLabel>Terms</label>
-        <input tuiSelect formControlName="terms" />
-        <tui-data-list-wrapper *tuiDropdown [items]="terms" />
+        @if (isMobile) {
+          <select tuiSelect formControlName="terms" [items]="terms"></select>
+        } @else {
+          <input tuiSelect formControlName="terms" />
+        }
+        @if (!isMobile) {
+          <tui-data-list-wrapper *tuiDropdown [items]="terms" />
+        }
       </tui-textfield>
       <tui-textfield>
         <label tuiLabel>Amount converting</label>
@@ -130,6 +137,7 @@ class ConvertibleTermsDialog {
   protected readonly context =
     injectContext<TuiDialogContext<RoundConvertible | null, ConvertibleData>>()
   protected readonly data = this.context.data
+  protected readonly isMobile = inject(WA_IS_MOBILE)
   protected readonly terms: readonly (ConvertibleTerms | '')[] = this.data.label
     ? ['', ...CONVERTIBLE_TERMS]
     : CONVERTIBLE_TERMS

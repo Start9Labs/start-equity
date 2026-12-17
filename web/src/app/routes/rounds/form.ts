@@ -2,6 +2,7 @@ import { Component, computed, inject, signal } from '@angular/core'
 import { toSignal } from '@angular/core/rxjs-interop'
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
 import { ActivatedRoute, Router } from '@angular/router'
+import { WA_IS_MOBILE } from '@ng-web-apis/platform'
 import {
   dec,
   EngineError,
@@ -51,6 +52,7 @@ import {
 } from '@taiga-ui/layout'
 import { filter, map, startWith } from 'rxjs'
 import { InfoCard, type InfoGroup } from '../../components/info-card'
+import { hasDistinctOptionLabels } from '../../components/select-labels'
 import {
   formatMoney,
   formatOwnership,
@@ -121,11 +123,21 @@ const day = (date: string) => (isIsoDate(date) ? TuiDay.jsonParse(date) : null)
         [tuiTextfieldCleaner]="false"
       >
         <label tuiLabel>SAFE and note shares</label>
-        <input tuiSelect formControlName="convertiblesIn" />
+        @if (isMobile) {
+          <select
+            tuiSelect
+            formControlName="convertiblesIn"
+            [items]="convertiblesIn"
+          ></select>
+        } @else {
+          <input tuiSelect formControlName="convertiblesIn" />
+        }
         <tui-icon
           tuiTooltip="Whether shares from converting SAFEs and notes count in the pre-money capitalization that sets the round's price"
         />
-        <tui-data-list-wrapper *tuiDropdown [items]="convertiblesIn" />
+        @if (!isMobile) {
+          <tui-data-list-wrapper *tuiDropdown [items]="convertiblesIn" />
+        }
       </tui-textfield>
       <tui-textfield
         tuiChevron
@@ -133,8 +145,20 @@ const day = (date: string) => (isIsoDate(date) ? TuiDay.jsonParse(date) : null)
         [tuiTextfieldCleaner]="false"
       >
         <label tuiLabel>Option pool</label>
-        <input tuiSelect formControlName="planId" />
-        <tui-data-list-wrapper *tuiDropdown [items]="planIds()" />
+        @let nativePicker =
+          isMobile && hasDistinctOptionLabels(planIds(), planName);
+        @if (nativePicker) {
+          <select
+            tuiSelect
+            formControlName="planId"
+            [items]="planIds()"
+          ></select>
+        } @else {
+          <input tuiSelect formControlName="planId" />
+        }
+        @if (!nativePicker) {
+          <tui-data-list-wrapper *tuiDropdown [items]="planIds()" />
+        }
       </tui-textfield>
       @if (value().planId) {
         <fieldset>
@@ -172,8 +196,21 @@ const day = (date: string) => (isIsoDate(date) ? TuiDay.jsonParse(date) : null)
               [tuiTextfieldCleaner]="false"
             >
               <label tuiLabel>Investor</label>
-              <input tuiSelect formControlName="stakeholderId" />
-              <tui-data-list-wrapper *tuiDropdown [items]="investorIds()" />
+              @let nativePicker =
+                isMobile &&
+                hasDistinctOptionLabels(investorIds(), investorName);
+              @if (nativePicker) {
+                <select
+                  tuiSelect
+                  formControlName="stakeholderId"
+                  [items]="investorIds()"
+                ></select>
+              } @else {
+                <input tuiSelect formControlName="stakeholderId" />
+              }
+              @if (!nativePicker) {
+                <tui-data-list-wrapper *tuiDropdown [items]="investorIds()" />
+              }
             </tui-textfield>
             @if (!value().investors[$index]?.stakeholderId) {
               <tui-textfield>
@@ -513,6 +550,8 @@ export class RoundForm {
     emptyRoundModel(packageCurrency(this.capTable.package()!), ledgerToday())
   private revision = this.saved?.revision
 
+  protected readonly isMobile = inject(WA_IS_MOBILE)
+  protected readonly hasDistinctOptionLabels = hasDistinctOptionLabels
   protected readonly basis = BASIS
   protected readonly terms = TERMS
   protected readonly tab = signal(0)

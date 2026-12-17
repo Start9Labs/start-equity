@@ -3,6 +3,7 @@ import { Component, computed, inject, signal } from '@angular/core'
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop'
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
 import { ActivatedRoute, Router } from '@angular/router'
+import { WA_IS_MOBILE } from '@ng-web-apis/platform'
 import {
   defaultDraftWindows,
   draftFieldProblems,
@@ -56,6 +57,7 @@ import {
   windowsForm,
 } from '../../components/exercise-windows'
 import { engineValidator } from '../../components/validators'
+import { hasDistinctOptionLabels } from '../../components/select-labels'
 import { CapTableService } from '../../services/cap-table.service'
 import { DraftsService } from '../../services/drafts.service'
 import { newEntityId } from '../../services/entity-id'
@@ -133,8 +135,18 @@ const label =
             [tuiTextfieldCleaner]="false"
           >
             <label tuiLabel>Type</label>
-            <input tuiSelect formControlName="issuance_type" />
-            <tui-data-list-wrapper *tuiDropdown [items]="issuanceTypes" />
+            @if (isMobile) {
+              <select
+                tuiSelect
+                formControlName="issuance_type"
+                [items]="issuanceTypes"
+              ></select>
+            } @else {
+              <input tuiSelect formControlName="issuance_type" />
+            }
+            @if (!isMobile) {
+              <tui-data-list-wrapper *tuiDropdown [items]="issuanceTypes" />
+            }
           </tui-textfield>
           <ng-container *ngTemplateOutlet="plan" />
           <ng-container
@@ -149,8 +161,18 @@ const label =
             [tuiTextfieldCleaner]="false"
           >
             <label tuiLabel>Type</label>
-            <input tuiSelect formControlName="compensation_type" />
-            <tui-data-list-wrapper *tuiDropdown [items]="compensationTypes" />
+            @if (isMobile) {
+              <select
+                tuiSelect
+                formControlName="compensation_type"
+                [items]="compensationTypes"
+              ></select>
+            } @else {
+              <input tuiSelect formControlName="compensation_type" />
+            }
+            @if (!isMobile) {
+              <tui-data-list-wrapper *tuiDropdown [items]="compensationTypes" />
+            }
           </tui-textfield>
           <ng-container *ngTemplateOutlet="plan" />
           <ng-container
@@ -247,8 +269,18 @@ const label =
                 [tuiTextfieldCleaner]="false"
               >
                 <label tuiLabel>Cap is</label>
-                <input tuiSelect formControlName="timing" />
-                <tui-data-list-wrapper *tuiDropdown [items]="timings" />
+                @if (isMobile) {
+                  <select
+                    tuiSelect
+                    formControlName="timing"
+                    [items]="timings"
+                  ></select>
+                } @else {
+                  <input tuiSelect formControlName="timing" />
+                }
+                @if (!isMobile) {
+                  <tui-data-list-wrapper *tuiDropdown [items]="timings" />
+                }
               </tui-textfield>
             </div>
             <div tuiForm="m">
@@ -314,12 +346,25 @@ const label =
           <label tuiLabel>
             {{ kind === 'warrant' ? 'Exercisable for' : 'Stock class' }}
           </label>
-          <input
-            tuiSelect
-            formControlName="stock_class_id"
-            [tuiValidator]="problems().stock_class_id | tuiMapper: validator"
-          />
-          <tui-data-list-wrapper *tuiDropdown [items]="classIds()" />
+          @let nativePicker =
+            isMobile && hasDistinctOptionLabels(classIds(), className);
+          @if (nativePicker) {
+            <select
+              tuiSelect
+              formControlName="stock_class_id"
+              [items]="classIds()"
+              [tuiValidator]="problems().stock_class_id | tuiMapper: validator"
+            ></select>
+          } @else {
+            <input
+              tuiSelect
+              formControlName="stock_class_id"
+              [tuiValidator]="problems().stock_class_id | tuiMapper: validator"
+            />
+          }
+          @if (!nativePicker) {
+            <tui-data-list-wrapper *tuiDropdown [items]="classIds()" />
+          }
         </tui-textfield>
         <tui-error formControlName="stock_class_id" />
       </ng-template>
@@ -330,8 +375,20 @@ const label =
           [tuiTextfieldCleaner]="false"
         >
           <label tuiLabel>Plan</label>
-          <input tuiSelect formControlName="stock_plan_id" />
-          <tui-data-list-wrapper *tuiDropdown [items]="planIds()" />
+          @let nativePicker =
+            isMobile && hasDistinctOptionLabels(planIds(), planName);
+          @if (nativePicker) {
+            <select
+              tuiSelect
+              formControlName="stock_plan_id"
+              [items]="planIds()"
+            ></select>
+          } @else {
+            <input tuiSelect formControlName="stock_plan_id" />
+          }
+          @if (!nativePicker) {
+            <tui-data-list-wrapper *tuiDropdown [items]="planIds()" />
+          }
         </tui-textfield>
       </ng-template>
       <ng-template #vesting>
@@ -341,8 +398,20 @@ const label =
           [tuiTextfieldCleaner]="false"
         >
           <label tuiLabel>Vesting</label>
-          <input tuiSelect formControlName="vesting_terms_id" />
-          <tui-data-list-wrapper *tuiDropdown [items]="termsIds()" />
+          @let nativePicker =
+            isMobile && hasDistinctOptionLabels(termsIds(), termsName);
+          @if (nativePicker) {
+            <select
+              tuiSelect
+              formControlName="vesting_terms_id"
+              [items]="termsIds()"
+            ></select>
+          } @else {
+            <input tuiSelect formControlName="vesting_terms_id" />
+          }
+          @if (!nativePicker) {
+            <tui-data-list-wrapper *tuiDropdown [items]="termsIds()" />
+          }
         </tui-textfield>
       </ng-template>
       <ng-template #amounts let-price>
@@ -475,6 +544,8 @@ export class DraftForm {
     emptyDraft(this.params.get('kind') as SecurityKind, this.defaultCurrency())
 
   protected readonly saved = this.existing
+  protected readonly isMobile = inject(WA_IS_MOBILE)
+  protected readonly hasDistinctOptionLabels = hasDistinctOptionLabels
   protected readonly kind = this.initial.kind
   protected readonly title = DRAFT_KINDS[this.kind].replace(
     /^[A-Z](?=[a-z])/,

@@ -57,6 +57,15 @@ From the repo root: `npm run check`, `npm test`.
   never a component-wide `required: 'Required'`.
 - Textfields default to size `s` (`app.config.ts`); only a `tuiForm="m"` raises them. A labelled
   textfield outside a `tuiForm` therefore takes the skill's size-`s` label pattern.
+- A select uses the device's native picker on phones, where a long option would not fit the
+  field: `@if (isMobile)` (`inject(WA_IS_MOBILE)`) renders `<select tuiSelect [items]>` with the
+  same control and `[tuiValidator]` bindings, `@else` the `<input tuiSelect>`, and a separate
+  `@if (!isMobile)` holds the `*tuiDropdown` list. `[stringify]` and `[identityMatcher]` stay on
+  the `tui-textfield`, which serves both. Each block keeps one root element, or the textfield
+  can't project it into its `input`/`select` slot. A list with user-defined labels must check
+  `hasDistinctOptionLabels` before using the native picker. Taiga uses the label as the browser
+  option value, so duplicate or empty labels keep the dropdown on phones too. A combo box keeps
+  the dropdown for typeahead.
 - A list table's text cell holds its value in a `tuiFade` element (the cell's link, or a `span`) on
   one line. `.g-table` caps how wide the value asks its column to be at 18rem, and the value fills
   whatever width the column gets, so text fades and scrolls sideways only when the column is

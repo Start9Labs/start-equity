@@ -1,6 +1,7 @@
 import { Component, computed, inject, signal } from '@angular/core'
 import { toSignal } from '@angular/core/rxjs-interop'
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
+import { WA_IS_MOBILE } from '@ng-web-apis/platform'
 import {
   classAuthorization,
   classConversionRatio,
@@ -42,6 +43,7 @@ import { map, startWith } from 'rxjs'
 import { formatQuantity } from '../pipes/format'
 import { CapTableService } from '../services/cap-table.service'
 import { newEntityId } from '../services/entity-id'
+import { hasDistinctOptionLabels } from './select-labels'
 import { engineValidator, required } from './validators'
 
 export interface EventData {
@@ -127,8 +129,20 @@ const EXPLANATIONS: Record<EventKind, string> = {
             [tuiTextfieldCleaner]="false"
           >
             <label tuiLabel>From</label>
-            <input tuiSelect formControlName="security_id" />
-            <tui-data-list-wrapper *tuiDropdown [items]="retiredIds()" />
+            @let nativePicker =
+              isMobile && hasDistinctOptionLabels(retiredIds(), retiredName);
+            @if (nativePicker) {
+              <select
+                tuiSelect
+                formControlName="security_id"
+                [items]="retiredIds()"
+              ></select>
+            } @else {
+              <input tuiSelect formControlName="security_id" />
+            }
+            @if (!nativePicker) {
+              <tui-data-list-wrapper *tuiDropdown [items]="retiredIds()" />
+            }
           </tui-textfield>
           <tui-error formControlName="security_id" />
         }
@@ -200,6 +214,8 @@ class CapTableEvent {
   protected readonly context =
     injectContext<TuiDialogContext<void, EventData>>()
   protected readonly data = this.context.data
+  protected readonly isMobile = inject(WA_IS_MOBILE)
+  protected readonly hasDistinctOptionLabels = hasDistinctOptionLabels
   protected readonly titles = TITLES
   protected readonly explanations = EXPLANATIONS
   private readonly numbers = EVENT_NUMBERS[this.data.kind]
