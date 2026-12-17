@@ -24,7 +24,7 @@ import {
   windowPeriodProblem,
   windowProblemText,
   windowsProblem,
-} from './termination.ts'
+} from './windows.ts'
 
 const PREFIXES: Record<SecurityKind, string> = {
   stock: 'CS-',

@@ -1,4 +1,4 @@
-import { addMonths } from './dates.ts'
+import { addDays, addMonths, isIsoDate } from './dates.ts'
 import {
   dec,
   productOfRatios,
@@ -15,17 +15,20 @@ import {
   isSecurityTransaction,
   isVestingTransaction,
   relatedSecurityIds,
-  terminationReason,
   type EquityCompensationIssuance,
   type IsoDate,
   type Monetary,
   type Ratio,
-  type TerminationWindow,
   type VestingTerms,
 } from './ocf/index.ts'
 import { EngineError, type Package } from './package.ts'
 import { splitsSinceValuation, valuationAt } from './valuation.ts'
 import { issuanceVesting, vestingSchedule } from './vesting.ts'
+import {
+  holderTerminations,
+  knownLastDay,
+  type HolderTermination,
+} from './windows.ts'
 
 /** The annual grant-date value limit for ISO shares first exercisable by one person. */
 export const ISO_ANNUAL_LIMIT = dec(100_000)
@@ -46,6 +49,9 @@ interface IsoGrantIdentity {
   date: IsoDate
   /** The employment deadline for an otherwise qualifying exercise, not option expiration. */
   isoUntil?: IsoDate
+  /** The last day the grant is an ISO (R-ISO-8). */
+  disqualified?: IsoDate
+  expires?: IsoDate
 }
 
 export interface IsoGrant extends IsoGrantIdentity {
@@ -53,22 +59,54 @@ export interface IsoGrant extends IsoGrantIdentity {
   fmv: Monetary
   iso: Decimal
   nso: Decimal
+  /** NSO shares first exercisable after the year its ISO status ended, outside the limit. */
+  outsideLimit: Decimal
   years: IsoYear[]
 }
 
-export interface IsoTermination {
-  date: IsoDate
-  type: TerminationWindow['reason']
-}
+export type IsoTermination = HolderTermination
 
 export interface IsoHistory {
   terminations?: readonly IsoTermination[]
-  /** Expirations that automatic windows shortened, in recording order. */
-  preTerminationExpirations?: readonly {
+  /** Shortened expirations for legacy ISO allocation, newest first. */
+  shortenedExpirations?: readonly {
     securityId: string
     date: IsoDate
-    expires: IsoDate | null
+    granted: IsoDate | null
   }[]
+}
+
+const DISQUALIFIED = /^ISO disqualification date: (\d{4}-\d{2}-\d{2})$/
+
+const commentsOf = (issuance: object): unknown[] => {
+  const { comments } = issuance as { comments?: unknown }
+  return Array.isArray(comments) ? comments : []
+}
+
+const disqualifiedOn = (comment: unknown): IsoDate | undefined => {
+  const date =
+    typeof comment === 'string' ? DISQUALIFIED.exec(comment)?.[1] : undefined
+  return isIsoDate(date) ? date : undefined
+}
+
+/** Whether a comment is the one that keeps an ISO's disqualification date (R-ISO-8). */
+export const isIsoDisqualificationComment = (comment: unknown): boolean =>
+  disqualifiedOn(comment) !== undefined
+
+/** The last day the grant is an ISO, kept in an issuance comment since OCF has no field for it (R-ISO-8). */
+export const isoDisqualification = (issuance: object): IsoDate | undefined =>
+  commentsOf(issuance).map(disqualifiedOn).find(Boolean)
+
+export function setIsoDisqualification(
+  issuance: Record<string, unknown>,
+  date: IsoDate | '',
+): void {
+  const comments = [
+    ...commentsOf(issuance).filter(c => !isIsoDisqualificationComment(c)),
+    ...(date ? [`ISO disqualification date: ${date}`] : []),
+  ]
+  if (comments.length) issuance['comments'] = comments
+  else delete issuance['comments']
 }
 
 export interface IsoReport {
@@ -89,12 +127,28 @@ function firstExercisableShares(
   expires: IsoDate | null,
   terms: ReadonlyMap<string, VestingTerms>,
   order: ReadonlyMap<string, number>,
-): Map<number, Decimal> {
+): { counted: Map<number, Decimal>; outside: Decimal } {
   const { issuance, vestingStopped: stopped } = sec
   const quantity = dec(issuance.quantity)
-  if (expires && expires < sec.date) return new Map()
+  const disqualified = isoDisqualification(issuance)
+  const ended = disqualified ? addDays(disqualified, 1) : undefined
+  const outsideFrom =
+    ended === undefined
+      ? undefined
+      : ended <= sec.date
+        ? -Infinity
+        : yearOf(ended)
+  const counted = new Map<number, Decimal>()
+  let outside = ZERO
+  const add = (year: number, shares: Decimal) => {
+    if (outsideFrom !== undefined && year > outsideFrom)
+      outside = outside.plus(shares)
+    else counted.set(year, (counted.get(year) ?? ZERO).plus(shares))
+  }
+  if (expires && expires < sec.date) return { counted, outside }
   if (issuance.early_exercisable) {
-    return new Map([[yearOf(sec.date), quantity]])
+    add(yearOf(sec.date), quantity)
+    return { counted, outside }
   }
   const schedule = vestingSchedule({
     ...issuanceVesting(issuance, terms),
@@ -117,18 +171,15 @@ function firstExercisableShares(
       return { ...tx, quantity: original.toFixed() }
     }),
   })
-  const shares = new Map<number, Decimal>()
   for (const tranche of schedule) {
     const date = tranche.date < sec.date ? sec.date : tranche.date
     const year = yearOf(date)
     // Cancellation in the first-exercisable year still counts (26 CFR § 1.422-4(b)(5)).
     if (stopped && year > yearOf(stopped)) break
     if (expires && date > expires) break
-    if (!tranche.quantity.isZero()) {
-      shares.set(year, (shares.get(year) ?? ZERO).plus(tranche.quantity))
-    }
+    if (!tranche.quantity.isZero()) add(year, tranche.quantity)
   }
-  return shares
+  return { counted, outside }
 }
 
 function fairMarketValue(
@@ -222,7 +273,7 @@ export function isoLimit(
   pkg: Package,
   stakeholderId: string,
   asOf: IsoDate,
-  { terminations = [], preTerminationExpirations }: IsoHistory = {},
+  { terminations = [], shortenedExpirations = [] }: IsoHistory = {},
 ): IsoReport {
   const state = snapshot(pkg, asOf)
   const grants: Option[] = [...state.securities.values()].flatMap(sec =>
@@ -248,15 +299,7 @@ export function isoLimit(
   }
   const order = new Map(pkg.transactions.map((tx, index) => [tx.id, index]))
   const terms = new Map(pkg.vestingTerms.map(t => [t.id, t]))
-  const recorded = pkg.transactions.flatMap(tx => {
-    if (
-      tx.object_type !== 'CE_STAKEHOLDER_STATUS' ||
-      tx.stakeholder_id !== stakeholderId
-    )
-      return []
-    const type = terminationReason(tx.new_status)
-    return type ? [{ date: tx.date, type }] : []
-  })
+  const recorded = holderTerminations(pkg.transactions, stakeholderId)
   const recordedDates = new Set(recorded.map(tx => tx.date))
   const history = [
     ...recorded,
@@ -273,18 +316,29 @@ export function isoLimit(
             termination.type === 'INVOLUNTARY_DISABILITY' ? 12 : 3,
           )
         : undefined
-    const window = preTerminationExpirations?.find(
-      w => w.securityId === sec.id && w.date === sec.vestingStopped,
+    const disqualified = isoDisqualification(sec.issuance)
+    const expires = knownLastDay(sec.issuance, sec.terminations)
+    const legacy = shortenedExpirations.findLast(
+      window =>
+        window.securityId === sec.id &&
+        window.date === sec.vestingStopped &&
+        !recordedDates.has(window.date),
     )
-    const expiry = window ? window.expires : sec.issuance.expiration_date
     return {
       grant: {
         securityId: sec.id,
         customId: sec.customId,
         date: sec.date,
         ...(isoUntil && { isoUntil }),
+        ...(disqualified && { disqualified }),
+        ...(expires && { expires }),
       },
-      shares: firstExercisableShares(sec, expiry, terms, order),
+      shares: firstExercisableShares(
+        sec,
+        legacy ? legacy.granted : sec.issuance.expiration_date,
+        terms,
+        order,
+      ),
       fmv: fairMarketValue(pkg, sec, order),
     }
   })
@@ -293,7 +347,7 @@ export function isoLimit(
 
 interface AnnualInput {
   grant: IsoGrantIdentity
-  shares: ReadonlyMap<number, Decimal>
+  shares: { counted: ReadonlyMap<number, Decimal>; outside: Decimal }
   fmv: Monetary | { reason: string }
 }
 
@@ -309,7 +363,11 @@ function allocateGrants(
     )
   }
   const report: IsoReport = { grants: [], skipped: [] }
-  for (const { grant, shares, fmv } of inputs) {
+  for (const {
+    grant,
+    shares: { counted: shares, outside },
+    fmv,
+  } of inputs) {
     if ('reason' in fmv) {
       for (const year of shares.keys()) {
         const remaining = budget.get(year) ?? ISO_ANNUAL_LIMIT
@@ -344,7 +402,8 @@ function allocateGrants(
       ...grant,
       fmv,
       iso: sum(years.map(y => y.iso)),
-      nso: sum(years.map(y => y.nso)),
+      nso: sum(years.map(y => y.nso)).plus(outside),
+      outsideLimit: outside,
       years,
     })
   }
@@ -357,6 +416,7 @@ export const isoView = ({ grants, skipped }: IsoReport) => ({
     ...grant,
     iso: grant.iso.toFixed(),
     nso: grant.nso.toFixed(),
+    outsideLimit: grant.outsideLimit.toFixed(),
     years: grant.years.map(y => ({
       year: y.year,
       shares: y.shares.toFixed(),

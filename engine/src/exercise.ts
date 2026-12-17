@@ -13,7 +13,9 @@ import {
   type Snapshot,
 } from './ledger.ts'
 import {
+  isEquityCompensationExercise,
   isOption,
+  type EquityCompensationIssuance,
   type IsoDate,
   type Monetary,
   type Ratio,
@@ -27,6 +29,7 @@ import {
   type Package,
 } from './package.ts'
 import { dateOf, newCertificateId, optionCount, type NewId } from './record.ts'
+import { lastDayToExercise } from './windows.ts'
 
 /** The last day to exercise, if it is strictly before the given date. */
 export const pastExpiration = (
@@ -34,6 +37,30 @@ export const pastExpiration = (
   date: IsoDate,
 ): IsoDate | undefined =>
   expiration !== null && expiration < date ? expiration : undefined
+
+/** Refuses a deadline that newly puts a recorded exercise outside the exercise period. */
+export function checkExerciseDeadline(
+  pkg: Package,
+  {
+    security_id,
+    custom_id,
+  }: Pick<EquityCompensationIssuance, 'security_id' | 'custom_id'>,
+  before: IsoDate | null,
+  after: IsoDate | null,
+): void {
+  const exercise = pkg.transactions.find(
+    tx =>
+      isEquityCompensationExercise(tx) &&
+      tx.security_id === security_id &&
+      pastExpiration(after, tx.date) &&
+      !pastExpiration(before, tx.date),
+  )
+  if (exercise) {
+    throw new EngineError(
+      `${custom_id} was exercised on ${exercise.date}, after the proposed deadline ${after}`,
+    )
+  }
+}
 
 /** The stock, share units, and strike price at which an option can be exercised. */
 export interface ExerciseTerms {
@@ -128,7 +155,14 @@ export function exercisableAt(
   const { issuance, stockPlanId } = security
   if (!isOption(issuance)) return { reason: 'Only an option can be exercised' }
   const date = state.asOf
-  const expiration = pastExpiration(issuance.expiration_date, date)
+  let lastDay: IsoDate | null
+  try {
+    lastDay = lastDayToExercise(issuance, security.terminations)
+  } catch (error) {
+    if (error instanceof EngineError) return { reason: error.message }
+    throw error
+  }
+  const expiration = pastExpiration(lastDay, date)
   if (expiration) return { reason: `It expired on ${expiration}` }
   if (security.outstanding.isZero()) {
     return { reason: `Nothing of it is outstanding on ${date}` }

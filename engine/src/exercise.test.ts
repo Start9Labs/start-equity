@@ -18,6 +18,12 @@ import {
   vestingTrigger,
 } from './record.ts'
 
+const clerical = {
+  reason: 'clerical',
+  today: '2026-01-01',
+  effective: '',
+} as const
+
 const ids = () => {
   let n = 0
   return () => `new-${++n}`
@@ -334,7 +340,13 @@ describe('early exercise', () => {
       '10000',
     )
     refuses(
-      () => modifyIssuance(pkg, 'sec-opt-1', { vesting_terms_id: 'vt-4y-1y' }),
+      () =>
+        modifyIssuance(
+          pkg,
+          'sec-opt-1',
+          { vesting_terms_id: 'vt-4y-1y' },
+          clerical,
+        ),
       /CS-2024-07-01 would have 40000 unvested shares on 2024-07-01, more than the 10000 its holder agreed to/,
     )
   })
@@ -532,7 +544,8 @@ describe('early exercise', () => {
   test('turning off early exercise cannot erase issued stock restrictions', () => {
     const pkg = early(earlyExercisable, '2025-07-01', '70000')
     refuses(
-      () => modifyIssuance(pkg, 'sec-opt-1', { early_exercisable: 'no' }),
+      () =>
+        modifyIssuance(pkg, 'sec-opt-1', { early_exercisable: 'no' }, clerical),
       /determines vesting for an early exercise/,
     )
   })

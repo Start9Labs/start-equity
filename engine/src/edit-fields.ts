@@ -73,13 +73,21 @@ export function changedFields(
     key: string
     label: string
     get(object: Loose): string
+    describe?(object: Loose): string
   }[],
   before: Loose | undefined,
   after: Loose,
 ): FieldChange[] {
-  return fields.flatMap(({ key, label, get }) => {
-    const old = before ? get(before) : ''
-    const value = get(after)
-    return old === value ? [] : [{ key, label, before: old, after: value }]
-  })
+  return fields.flatMap(({ key, label, get, describe = get }) =>
+    (before ? get(before) : '') === get(after)
+      ? []
+      : [
+          {
+            key,
+            label,
+            before: before ? describe(before) : '',
+            after: describe(after),
+          },
+        ],
+  )
 }

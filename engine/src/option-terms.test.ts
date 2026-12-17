@@ -6,7 +6,6 @@ import { isIssuance, isOption, type TerminationWindow } from './ocf/index.ts'
 import {
   applyPlanWindows,
   describeOptionTerms,
-  describeWindows,
   grantsWithoutWindows,
   optionExpiration,
   optionTermsFieldProblems,
@@ -14,6 +13,7 @@ import {
 } from './option-terms.ts'
 import type { Package } from './package.ts'
 import { terminate } from './termination.ts'
+import { describeWindows } from './windows.ts'
 
 const windows: TerminationWindow[] = [
   { reason: 'VOLUNTARY_OTHER', period: 3, period_type: 'MONTHS' },
@@ -125,7 +125,7 @@ test('R-PLAN-9: expiration must fit in the OCF calendar', () => {
   )
 })
 
-test('R-PLAN-10: applying the windows fills only outstanding options that record none', () => {
+test('R-PLAN-10: applying the windows fills only outstanding options that record none, of holders still there', () => {
   assert.deepEqual(
     grantsWithoutWindows(withoutWindows, '2026-01-01')
       .get('plan-2023')
@@ -141,6 +141,21 @@ test('R-PLAN-10: applying the windows fills only outstanding options that record
     ),
   }
   assert.equal(grantsWithoutWindows(kept, '2026-01-01').size, 0)
+  const departed = terminate(
+    withoutWindows,
+    'sh-dev',
+    { date: '2025-07-01', type: 'VOLUNTARY_OTHER', relationship: '' },
+    '2026-01-01',
+    (
+      n => () =>
+        `departure-${++n}`
+    )(0),
+  ).package
+  assert.equal(
+    grantsWithoutWindows(departed, '2026-01-01').size,
+    0,
+    'a terminated holder’s last day stays as it is',
+  )
 
   const applied = applyPlanWindows(
     withoutWindows,
@@ -170,7 +185,7 @@ test('R-PLAN-10: applying the windows fills only outstanding options that record
     ).effects.find(e => e.customId === 'OPT-1' && e.kind.endsWith('window'))
   assert.equal(ended(withoutWindows)?.kind, 'no-window')
   const window = ended(applied.package)
-  assert.equal(window?.kind === 'window' && window.change.after, '2027-02-01')
+  assert.equal(window?.kind === 'window' && window.lastDay, '2027-02-01')
 })
 
 test('R-PLAN-10: a dated preview excludes future grants and includes a balance in its inherited plan', () => {

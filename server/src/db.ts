@@ -4,12 +4,49 @@ import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 import {
   draftDayWindows,
+  holderTerminations,
   isIsoDate,
+  isIssuance,
+  isOption,
+  isTerminationType,
+  knownLastDay,
   returnToPool,
+  type EquityCompensationIssuance,
   type Package,
 } from '@start-equity/engine'
 
 const migrations = fileURLToPath(new URL('../migrations/', import.meta.url))
+
+/** Expirations shortened by automatic exercise windows, newest first. */
+export function shortenedExpirations(
+  db: DatabaseSync,
+  lineage: number,
+  stakeholderId?: string,
+) {
+  return db
+    .prepare(
+      `SELECT a.subject AS securityId, t.date, t.type,
+         json_extract(a."before", '$.expiration_date') AS granted,
+         json_extract(a."after", '$.expiration_date') AS windowed
+       FROM termination t JOIN audit_log a ON a.package_seq = t.package_seq
+       WHERE t.lineage = ? AND t.stakeholder_id = coalesce(?, t.stakeholder_id)
+         AND a.action = 'security.modified'
+         AND json_array_length(a.changes) = 1
+         AND json_extract(a.changes, '$[0].key') = 'expiration_date'
+         AND json_type(a."before", '$.expiration_date') IN ('null', 'text')
+       ORDER BY a.id DESC`,
+    )
+    .all(lineage, stakeholderId ?? null)
+    .flatMap(({ securityId, date, type, granted, windowed }) =>
+      typeof securityId === 'string' &&
+      isIsoDate(date) &&
+      isTerminationType(type) &&
+      (granted === null || isIsoDate(granted)) &&
+      isIsoDate(windowed)
+        ? [{ securityId, date, type, granted, windowed }]
+        : [],
+    )
+}
 
 /** Migrations that need the engine, numbered in the same sequence as the `.sql` files. */
 const steps: Record<string, (db: DatabaseSync) => void> = {
@@ -93,6 +130,83 @@ const steps: Record<string, (db: DatabaseSync) => void> = {
       const { window_days, ...rest } = JSON.parse(fields)
       const windows = draftDayWindows(String(window_days ?? ''))
       update.run(JSON.stringify({ ...rest, windows }), id)
+    }
+  },
+  '021-unshorten-expirations': db => {
+    const row = db
+      .prepare(
+        `SELECT package, (SELECT MAX(seq) FROM package_version WHERE replaces = 1) AS lineage
+         FROM package_version ORDER BY seq DESC LIMIT 1`,
+      )
+      .get() as { package: string; lineage: number | null } | undefined
+    if (!row || row.lineage === null) return
+    const pkg = JSON.parse(row.package) as Package
+    const restored = new Map<
+      string,
+      { before: EquityCompensationIssuance; after: EquityCompensationIssuance }
+    >()
+    const shortened = shortenedExpirations(db, row.lineage)
+    for (const { securityId, date, type, granted, windowed } of shortened) {
+      const index = pkg.transactions.findIndex(
+        tx => isIssuance(tx) && tx.security_id === securityId,
+      )
+      const current = pkg.transactions[index]
+      if (
+        !current ||
+        !isIssuance(current) ||
+        !isOption(current) ||
+        current.expiration_date !== windowed
+      ) {
+        continue
+      }
+      const before = restored.get(securityId)?.before ?? current
+      const after = { ...current, expiration_date: granted }
+      const terminations = holderTerminations(
+        pkg.transactions,
+        after.stakeholder_id,
+        after.date,
+      )
+      if (
+        !terminations.some(t => t.date === date && t.type === type) ||
+        knownLastDay(after, terminations) !== before.expiration_date
+      ) {
+        continue
+      }
+      pkg.transactions[index] = after
+      restored.set(securityId, { before, after })
+    }
+    if (!restored.size) return
+    const note =
+      'Restored the expiration a termination shortened; the last day to exercise follows from the termination and the exercise windows'
+    const seq = Number(
+      db
+        .prepare(
+          'INSERT INTO package_version (package, note, replaces) VALUES (?, ?, 0)',
+        )
+        .run(JSON.stringify(pkg), note).lastInsertRowid,
+    )
+    const audit = db.prepare(
+      `INSERT INTO audit_log (action, subject, label, reason, effective_date, note, changes, before, after, package_seq)
+       VALUES ('security.modified', ?, ?, 'clerical', ?, ?, ?, ?, ?, ?)`,
+    )
+    for (const [id, { before, after }] of restored) {
+      audit.run(
+        id,
+        before.custom_id,
+        before.date,
+        note,
+        JSON.stringify([
+          {
+            key: 'expiration_date',
+            label: 'Expires',
+            before: before.expiration_date ?? '',
+            after: after.expiration_date ?? '',
+          },
+        ]),
+        JSON.stringify(before),
+        JSON.stringify(after),
+        seq,
+      )
     }
   },
 }

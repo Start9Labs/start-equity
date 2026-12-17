@@ -8,6 +8,7 @@ import {
   exercise,
   snapshot,
   transferStock,
+  windowsValue,
   type Package,
 } from '@start-equity/engine'
 import { referenceCompany } from '@start-equity/engine/fixture/reference-company'
@@ -572,27 +573,22 @@ describe('recording against a security', () => {
     ).json()
     assert.deepEqual(
       entries
-        .slice(0, 4)
+        .slice(0, 3)
         .map((e: { action: string }) => e.action)
         .sort(),
       [
         'security.cancelled',
-        'security.modified',
         'security.returned_to_pool',
         'stakeholder.terminated',
       ],
     )
-    const changes = await (
-      await call('GET', '/securities/sec-opt-1/changes', undefined, admin)
-    ).json()
-    assert.deepEqual(changes[0].changes, [
-      {
-        key: 'expiration_date',
-        label: 'Expires',
-        before: '2033-07-01',
-        after: '2025-09-29',
-      },
-    ])
+    assert.deepEqual(
+      await (
+        await call('GET', '/securities/sec-opt-1/changes', undefined, admin)
+      ).json(),
+      [],
+      'R-TERM-4: the grant itself does not change',
+    )
     const before = await (await report('2025-06-30')).json()
     assert.equal(before.grants[0].isoUntil, undefined)
     assert.equal((await report('not-a-date')).status, 400)
@@ -621,5 +617,90 @@ describe('recording against a security', () => {
     const restored = await (await report('2025-07-01')).json()
     assert.equal(restored.grants[0].isoUntil, '2025-10-01')
     assert.equal(restored.grants[0].iso, '72500')
+  })
+  test('R-APPEND-17: an amended extension after termination disqualifies the ISO from its effective date', async () => {
+    const admin = await signIn('admin')
+    await call(
+      'PUT',
+      '/package',
+      { package: referenceCompany, note: 'Imported' },
+      admin,
+    )
+    const terminated = await call(
+      'POST',
+      '/stakeholders/sh-dev/termination',
+      {
+        basedOn: (await latest(admin)).seq,
+        date: '2025-07-01',
+        type: 'VOLUNTARY_OTHER',
+        relationship: '',
+      },
+      admin,
+    )
+    assert.equal(terminated.status, 200)
+    const amend = async (effectiveDate: string) =>
+      call(
+        'PUT',
+        '/securities/sec-opt-1',
+        {
+          basedOn: (await latest(admin)).seq,
+          changes: {
+            termination_exercise_windows: windowsValue([
+              { reason: 'VOLUNTARY_OTHER', period: 12, period_type: 'MONTHS' },
+            ]),
+          },
+          reason: 'amendment',
+          effectiveDate,
+          note: 'Board extension',
+        },
+        admin,
+      )
+    const future = await amend('9999-01-01')
+    assert.equal(future.status, 422)
+    assert.match(
+      (await future.json()).error,
+      /Effective date must be on or before today/,
+    )
+    const res = await amend('2025-08-01')
+    assert.equal(res.status, 200)
+    const saved = await res.json()
+    assert.deepEqual(saved.package, (await latest(admin)).package)
+    const lastIsoDay = '2025-07-31'
+    const changes = await (
+      await call('GET', '/securities/sec-opt-1/changes', undefined, admin)
+    ).json()
+    assert.equal(changes[0].reason, 'amendment')
+    assert.equal(changes[0].effectiveDate, '2025-08-01')
+    assert.deepEqual(changes[0].changes, [
+      {
+        key: 'termination_exercise_windows',
+        label: 'Exercise windows',
+        before: 'Voluntary: 90 days; Involuntary: 90 days; For cause: 0 days',
+        after: 'Voluntary: 12 months',
+      },
+      {
+        key: 'iso_disqualification_date',
+        label: 'ISO disqualification date',
+        before: '',
+        after: lastIsoDay,
+      },
+    ])
+    const iso = await (
+      await call(
+        'GET',
+        '/stakeholders/sh-dev/iso?asOf=2025-07-01',
+        undefined,
+        admin,
+      )
+    ).json()
+    assert.deepEqual(
+      [
+        iso.grants[0].isoUntil,
+        iso.grants[0].expires,
+        iso.grants[0].disqualified,
+        iso.grants[0].iso,
+      ],
+      ['2025-10-01', '2026-07-01', lastIsoDay, '72500'],
+    )
   })
 })

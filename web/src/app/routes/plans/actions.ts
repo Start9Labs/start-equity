@@ -5,13 +5,13 @@ import {
   inject,
   input,
 } from '@angular/core'
-import type {
-  EventKind,
-  IsoDate,
-  TerminationWindow,
-} from '@start-equity/engine'
 import {
   describeWindows,
+  type EventKind,
+  type IsoDate,
+  type TerminationWindow,
+} from '@start-equity/engine'
+import {
   grantsWithoutWindows,
   optionWindowsKey,
   recordedOptionTerms,

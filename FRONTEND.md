@@ -56,6 +56,6 @@ From the repo root: `npm run check`, `npm test`.
   whatever width the column gets, so text fades and scrolls sideways only when the column is
   narrower than it. A column that must wrap uses `g-wrap` instead, with the same cap even for
   unbroken text: the Securities table's Kind, Holder and Plan, the cap table's Stakeholder,
-  and Activity's What and Details. Numeric cells (`g-num`) and values marked `g-nowrap` (such
-  as dates) also stay on one line. A `td` ignores `max-inline-size`, so the cap can't sit on
-  the cell itself.
+  Activity's What and Details, and the Reason and What changed of a security's Changes.
+  Numeric cells (`g-num`) and values marked `g-nowrap` (such as dates) also stay on one line.
+  A `td` ignores `max-inline-size`, so the cap can't sit on the cell itself.

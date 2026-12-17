@@ -51,14 +51,14 @@ export {
 } from './documents.ts'
 export {
   isModificationReason,
-  issuanceFieldProblems,
   issuanceFields,
   MODIFICATION_REASONS,
-  modificationProblem,
   modifyIssuance,
+  previewModification,
   type FieldChange,
   type FieldType,
   type IssuanceField,
+  type ModificationContext,
   type ModificationReason,
 } from './modify.ts'
 export {
@@ -92,6 +92,8 @@ export {
 } from './issue.ts'
 export {
   ISO_ANNUAL_LIMIT,
+  isIsoDisqualificationComment,
+  isoDisqualification,
   isoLimit,
   isoView,
   type IsoGrant,
@@ -105,14 +107,21 @@ export {
   expiredOptions,
   expireOptions,
   formerRelationship,
-  isTerminationType,
   terminate,
-  TERMINATION_TYPES,
-  windowProblemText,
   type Termination,
   type TerminationEffect,
   type TerminationInput,
 } from './termination.ts'
+export {
+  describeWindows,
+  holderTerminations,
+  isTerminationType,
+  knownLastDay,
+  TERMINATION_TYPES,
+  windowProblemText,
+  windowsValue,
+  type HolderTermination,
+} from './windows.ts'
 export {
   exercisable,
   exercise,

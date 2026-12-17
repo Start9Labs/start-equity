@@ -15,7 +15,6 @@ import {
   isIssuance,
   isIsoDate,
   MAX_DOCUMENT_BYTES,
-  modifyIssuance,
   referenceKey,
   reverseRemoval,
   removeVestingSchedule,
@@ -297,21 +296,19 @@ export class CapTableService {
     basedOn: number,
     changes: Record<string, string>,
     reason: ModificationReason,
+    effectiveDate: string | undefined,
     note: string,
   ): Promise<void> {
-    const ledger = this.loadedLedger(basedOn)
-    const { seq } = await this.api.modifySecurity(
+    this.loadedLedger(basedOn)
+    const { package: pkg, seq } = await this.api.modifySecurity(
       id,
       basedOn,
       changes,
       reason,
+      effectiveDate,
       note,
     )
-    if (seq > (this.packageSeq() ?? 0))
-      this.acceptPackage(
-        modifyIssuance(ledger.package, id, changes).package,
-        seq,
-      )
+    if (seq > (this.packageSeq() ?? 0)) this.acceptPackage(pkg, seq)
   }
 
   /** Attaches files under their original names to one existing object. */

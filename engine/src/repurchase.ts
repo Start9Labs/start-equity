@@ -22,7 +22,7 @@ import {
 } from './ocf/index.ts'
 import type { Package } from './package.ts'
 import { vestedRepurchaseBalance } from './stock-balance.ts'
-import { isTerminationType, TERMINATION_TYPES } from './termination.ts'
+import { isTerminationType, TERMINATION_TYPES } from './windows.ts'
 import { splitsSinceValuation, valuationAt } from './valuation.ts'
 
 export { describePeriod, type PeriodType } from './dates.ts'

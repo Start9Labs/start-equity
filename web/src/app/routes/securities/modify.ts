@@ -8,11 +8,14 @@ import {
 } from '@angular/forms'
 import { ActivatedRoute, Router, RouterLink } from '@angular/router'
 import {
+  draftWindows,
   isIssuance,
-  issuanceFieldProblems,
+  isOption,
   issuanceFields,
   MODIFICATION_REASONS,
-  modificationProblem,
+  previewModification,
+  windowsValue,
+  type ModificationContext,
   type ModificationReason,
   type SecurityIssuance,
 } from '@start-equity/engine'
@@ -49,6 +52,12 @@ import {
   TuiHeader,
 } from '@taiga-ui/layout'
 import { map, startWith } from 'rxjs'
+import {
+  EXERCISE_WINDOW_HELP,
+  ExerciseWindow,
+  filledWindows,
+  windowsForm,
+} from '../../components/exercise-windows'
 import { engineValidator, required } from '../../components/validators'
 import { CapTableService, ledgerToday } from '../../services/cap-table.service'
 import { COMPENSATION_TYPES, ISSUANCE_TYPES } from '../drafts/labels'
@@ -76,6 +85,8 @@ const day = (date: string) => (date ? TuiDay.jsonParse(date) : null)
           </p>
         </hgroup>
       </header>
+      @let assessment = preview();
+      @let problems = assessment.fieldProblems;
       @for (field of fields; track field.key) {
         @switch (field.type) {
           @case ('date') {
@@ -84,7 +95,7 @@ const day = (date: string) => (date ? TuiDay.jsonParse(date) : null)
               <input
                 tuiInputDate
                 [formControl]="days.controls[field.key]!"
-                [tuiValidator]="problems()[field.key] | tuiMapper: validator"
+                [tuiValidator]="problems?.[field.key] | tuiMapper: validator"
               />
               <tui-calendar *tuiDropdown />
             </tui-textfield>
@@ -96,7 +107,7 @@ const day = (date: string) => (date ? TuiDay.jsonParse(date) : null)
               <input
                 tuiComboBox
                 [formControl]="values.controls[field.key]!"
-                [tuiValidator]="problems()[field.key] | tuiMapper: validator"
+                [tuiValidator]="problems?.[field.key] | tuiMapper: validator"
               />
               <tui-data-list-wrapper
                 *tuiDropdown
@@ -104,6 +115,20 @@ const day = (date: string) => (date ? TuiDay.jsonParse(date) : null)
               />
             </tui-textfield>
             <tui-error [formControl]="values.controls[field.key]!" />
+          }
+          @case ('windows') {
+            <div tuiHeader="body-l">
+              <h3 tuiTitle>
+                {{ field.label }}
+                <span tuiSubtitle>{{ windowHelp }}</span>
+              </h3>
+            </div>
+            @for (row of form.controls.windows.controls; track row) {
+              <fieldset
+                [appExerciseWindow]="row"
+                [problem]="problems?.[row.controls.reason.value] ?? undefined"
+              ></fieldset>
+            }
           }
           @case ('text')
           @case ('decimal')
@@ -113,7 +138,7 @@ const day = (date: string) => (date ? TuiDay.jsonParse(date) : null)
               <input
                 tuiInput
                 [formControl]="values.controls[field.key]!"
-                [tuiValidator]="problems()[field.key] | tuiMapper: validator"
+                [tuiValidator]="problems?.[field.key] | tuiMapper: validator"
               />
             </tui-textfield>
             <tui-error [formControl]="values.controls[field.key]!" />
@@ -128,7 +153,7 @@ const day = (date: string) => (date ? TuiDay.jsonParse(date) : null)
               <input
                 tuiSelect
                 [formControl]="values.controls[field.key]!"
-                [tuiValidator]="problems()[field.key] | tuiMapper: validator"
+                [tuiValidator]="problems?.[field.key] | tuiMapper: validator"
               />
               <tui-data-list-wrapper
                 *tuiDropdown
@@ -149,12 +174,28 @@ const day = (date: string) => (date ? TuiDay.jsonParse(date) : null)
         <tui-data-list-wrapper *tuiDropdown [items]="reasons" />
       </tui-textfield>
       <tui-error formControlName="reason" />
+      @if (amending()) {
+        <tui-textfield>
+          <label tuiLabel>Effective date</label>
+          <input
+            tuiInputDate
+            formControlName="effectiveDate"
+            [tuiValidator]="problems?.['effectiveDate'] | tuiMapper: validator"
+          />
+          <tui-calendar *tuiDropdown />
+        </tui-textfield>
+        <tui-error formControlName="effectiveDate" />
+      }
       <tui-textfield>
         <label tuiLabel>Note</label>
         <textarea tuiTextarea formControlName="note"></textarea>
       </tui-textfield>
-      @if (problem(); as problem) {
+      @if (assessment.problem; as problem) {
         <div tuiNotification appearance="warning">{{ problem }}</div>
+      } @else if (assessment.notices; as notices) {
+        @for (notice of notices; track notice) {
+          <div tuiNotification appearance="info">{{ notice }}</div>
+        }
       }
       @if (error(); as error) {
         <div tuiNotification appearance="negative">{{ error }}</div>
@@ -178,6 +219,7 @@ const day = (date: string) => (date ? TuiDay.jsonParse(date) : null)
     }
   `,
   imports: [
+    ExerciseWindow,
     ReactiveFormsModule,
     RouterLink,
     TuiButton,
@@ -218,7 +260,7 @@ class ModifyForm {
   protected readonly values = new FormRecord<FormControl<string>>(
     Object.fromEntries(
       this.fields
-        .filter(f => f.type !== 'date')
+        .filter(f => f.type !== 'date' && f.type !== 'windows')
         .map(f => [f.key, this.fb.control(f.value)]),
     ),
   )
@@ -232,7 +274,12 @@ class ModifyForm {
   protected readonly form = this.fb.group({
     values: this.values,
     days: this.days,
+    windows: windowsForm(
+      this.fb,
+      isOption(this.issuance) ? this.issuance.termination_exercise_windows : [],
+    ),
     reason: [null as ModificationReason | null, required('Reason')],
+    effectiveDate: [day(ledgerToday())],
     note: [''],
   })
   protected readonly reasons = Object.keys(
@@ -240,6 +287,7 @@ class ModifyForm {
   ) as ModificationReason[]
   protected readonly reasonName = (reason: ModificationReason) =>
     MODIFICATION_REASONS[reason]
+  protected readonly windowHelp = EXERCISE_WINDOW_HELP
   protected readonly saving = signal(false)
   protected readonly error = signal('')
   protected readonly stakeholderIds = computed(() => [
@@ -256,11 +304,14 @@ class ModifyForm {
     { requireSync: true },
   )
   private readonly current = computed((): Record<string, string> => {
-    const { values, days } = this.value()
+    const { values, days, windows } = this.value()
     return {
       ...values,
       ...Object.fromEntries(
         Object.entries(days).map(([key, d]) => [key, d?.toJSON() ?? '']),
+      ),
+      termination_exercise_windows: windowsValue(
+        draftWindows(filledWindows(windows)),
       ),
     }
   })
@@ -272,21 +323,23 @@ class ModifyForm {
         .map(f => [f.key, current[f.key] ?? '']),
     )
   })
-  protected readonly problems = computed(() =>
-    issuanceFieldProblems(this.package, this.issuance, this.current()),
+  private readonly context = computed((): ModificationContext => ({
+    reason: this.value().reason,
+    today: ledgerToday(),
+    effective: this.value().effectiveDate?.toJSON() ?? '',
+  }))
+  protected readonly amending = computed(
+    () => this.value().reason === 'amendment',
   )
   protected readonly validator = engineValidator
-  protected readonly problem = computed(() => {
-    const changes = this.changes()
-    if (!Object.keys(changes).length) return 'Nothing has changed yet'
-    if (Object.keys(this.problems()).length) return undefined
-    return modificationProblem(
+  protected readonly preview = computed(() =>
+    previewModification(
       this.package,
       this.issuance.security_id,
-      changes,
-      ledgerToday(),
-    )
-  })
+      this.changes(),
+      this.context(),
+    ),
+  )
 
   protected options(type: string, optional: boolean): string[] {
     switch (type) {
@@ -337,13 +390,7 @@ class ModifyForm {
   protected async save() {
     tuiMarkControlAsTouchedAndValidate(this.form)
     const { reason, note } = this.form.getRawValue()
-    if (
-      this.form.invalid ||
-      !reason ||
-      this.problem() ||
-      Object.keys(this.problems()).length
-    )
-      return
+    if (this.form.invalid || !reason || !this.preview().notices) return
     this.saving.set(true)
     this.error.set('')
     try {
@@ -352,6 +399,7 @@ class ModifyForm {
         this.basedOn,
         this.changes(),
         reason,
+        this.amending() ? this.context().effective : undefined,
         note,
       )
       await this.router.navigate(['/securities', this.issuance.security_id])

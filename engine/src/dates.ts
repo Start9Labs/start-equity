@@ -115,3 +115,29 @@ export const addPeriod = (
     : addMonths(date, type === 'YEARS' ? period * 12 : period)
 
 export const earliest = (a: IsoDate, b: IsoDate): IsoDate => (a < b ? a : b)
+
+const spans = new Map<number, { min: number; max: number }>()
+
+/** The fewest and most days a span of whole months covers from any start date. */
+export function monthSpanDays(months: number): { min: number; max: number } {
+  const known = spans.get(months)
+  if (known) return known
+  const day = (index: number) =>
+    Date.UTC(Math.floor(index / 12), index % 12, 1) / 86_400_000
+  const month = (index: number) =>
+    daysInMonth(Math.floor(index / 12), (index % 12) + 1)
+  let min = Infinity
+  let max = 0
+  // The Gregorian calendar repeats every 400 years.
+  for (let index = 2000 * 12; index < 2400 * 12; index++) {
+    const span = day(index + months) - day(index)
+    max = Math.max(max, span)
+    min = Math.min(
+      min,
+      span - Math.max(0, month(index) - month(index + months)),
+    )
+  }
+  const result = { min, max }
+  spans.set(months, result)
+  return result
+}

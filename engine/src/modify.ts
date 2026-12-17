@@ -1,4 +1,4 @@
-import { addDays } from './dates.ts'
+import { addDays, addMonths, earliest, isIsoDate } from './dates.ts'
 import { dec } from './decimal.ts'
 import {
   changedFields,
@@ -10,6 +10,7 @@ import {
   type FieldChange,
   type Loose,
 } from './edit-fields.ts'
+import { checkExerciseDeadline, pastExpiration } from './exercise.ts'
 import { customIdTaken, isAcceptance, isRetraction } from './issue.ts'
 import {
   issuanceKind,
@@ -21,16 +22,37 @@ import {
   validateVestedRepurchases,
   type SecurityKind,
 } from './ledger.ts'
+import { isoDisqualification, setIsoDisqualification } from './iso.ts'
 import {
   exercisePriceKey,
   isEquityCompensationExercise,
+  isIsoOption,
   isIssuance,
   isOption,
   isOptionType,
+  terminationReason,
+  type EquityCompensationIssuance,
   type IsoDate,
   type SecurityIssuance,
+  type TerminationWindow,
 } from './ocf/index.ts'
-import { EngineError, type Package } from './package.ts'
+import {
+  EngineError,
+  engineProblem,
+  issuanceOf,
+  type Package,
+} from './package.ts'
+import { inTheMoney } from './valuation.ts'
+import {
+  describeWindows,
+  extendedWindows,
+  holderTerminations,
+  isTerminationType,
+  lastDayToExercise,
+  windowPeriodProblem,
+  windowsProblem,
+  windowsValue,
+} from './windows.ts'
 
 export const MODIFICATION_REASONS = {
   clerical: 'Clerical error',
@@ -45,6 +67,32 @@ export const isModificationReason = (
 ): value is ModificationReason =>
   typeof value === 'string' && Object.hasOwn(MODIFICATION_REASONS, value)
 
+/** Why a modification is recorded, the UTC day it is saved, and when an amendment takes effect. */
+export interface ModificationContext {
+  /** Only an amendment changes terms (R-APPEND-17, R-APPEND-18); null before one is chosen. */
+  reason: ModificationReason | null
+  today: IsoDate
+  /** Read only for an amendment; a clerical correction stands from the issue date (R-APPEND-15). */
+  effective: string
+}
+
+/** Why an amendment's effective date is refused (R-APPEND-15). */
+function effectiveDateProblem(
+  { date: issued }: SecurityIssuance,
+  { reason, today, effective }: ModificationContext,
+  proposed?: string,
+): string | undefined {
+  if (reason !== 'amendment') return undefined
+  if (!effective) return 'Effective date is required'
+  if (!isIsoDate(effective)) return 'Effective date must be a date'
+  if (effective > today)
+    return `Effective date must be on or before today, ${today}`
+  const issueDate = isIsoDate(proposed) && proposed > issued ? proposed : issued
+  if (effective <= issueDate)
+    return `Effective date must be after the issue date, ${issueDate}`
+  return undefined
+}
+
 /** What an issuance's field holds, which decides how a form edits it. */
 export type FieldType =
   | 'text'
@@ -58,6 +106,7 @@ export type FieldType =
   | 'issuanceType'
   | 'compensationType'
   | 'yesNo'
+  | 'windows'
 
 /** One editable field of an issued security. Values are text; empty means none. */
 export interface IssuanceField {
@@ -73,9 +122,12 @@ interface Lens extends IssuanceField {
   kinds: SecurityKind[]
   supports?(tx: Loose): boolean
   get(tx: Loose): string
+  describe?(tx: Loose): string
   set(tx: Loose, value: string): void
   /** Why a well-formed value is refused. */
   problem?(value: string, pkg: Package): string | undefined
+  /** Why each part of the value is refused, by the key of the input that holds it. */
+  problems?(value: string): Record<string, string>
 }
 
 const ALL: SecurityKind[] = [
@@ -141,6 +193,42 @@ const safeMechanism = (tx: Loose) => {
 }
 
 const hasSafeTerms = (tx: Loose) => !!safeMechanism(tx)
+
+const WINDOWS = 'termination_exercise_windows'
+
+const windowsOf = (tx: Loose) =>
+  (tx[WINDOWS] as TerminationWindow[] | undefined) ?? []
+
+function windowProblems(value: string): Record<string, string> {
+  let windows: unknown
+  try {
+    windows = JSON.parse(value)
+  } catch {
+    return { [WINDOWS]: 'Exercise windows must be a list' }
+  }
+  if (!Array.isArray(windows))
+    return { [WINDOWS]: 'Exercise windows must be a list' }
+  return Object.fromEntries(
+    windows.flatMap((window: TerminationWindow) => {
+      if (!isTerminationType(window?.reason))
+        return [[WINDOWS, 'Exercise windows must name termination types']]
+      const problem = windowPeriodProblem(window)
+      return problem ? [[window.reason, problem]] : []
+    }),
+  )
+}
+
+function parseWindows(value: string): TerminationWindow[] {
+  let windows: unknown
+  try {
+    windows = JSON.parse(value)
+  } catch {
+    throw new EngineError('Expected exercise windows')
+  }
+  const problem = windowsProblem(windows)
+  if (problem !== undefined) throw new EngineError(problem)
+  return JSON.parse(windowsValue(windows as TerminationWindow[]))
+}
 
 const LENSES: Lens[] = [
   {
@@ -281,6 +369,30 @@ const LENSES: Lens[] = [
       else delete tx['early_exercisable']
     },
   },
+  {
+    key: WINDOWS,
+    label: 'Exercise windows',
+    type: 'windows',
+    kinds: ['equity_compensation'],
+    optional: false,
+    supports: tx => isOptionType(tx['compensation_type']),
+    get: tx => windowsValue(windowsOf(tx)),
+    describe: tx => describeWindows(windowsOf(tx)),
+    set: (tx, value) => {
+      tx[WINDOWS] = parseWindows(value)
+    },
+    problems: windowProblems,
+  },
+  {
+    key: 'iso_disqualification_date',
+    label: 'ISO disqualification date',
+    type: 'date',
+    kinds: ['equity_compensation'],
+    optional: true,
+    supports: tx => isIsoOption(tx as unknown as SecurityIssuance),
+    get: tx => isoDisqualification(tx) ?? '',
+    set: setIsoDisqualification,
+  },
   field('warrant_expiration_date', 'Expires', 'date', ['warrant'], true),
   field('board_approval_date', 'Board approval', 'date', ALL, true),
   field('consideration_text', 'Consideration', 'text', ALL, true),
@@ -322,45 +434,73 @@ function checkedChange(
   return trimmed
 }
 
-/** Why each changed value would be refused on its own, by field key. */
+/** The issuance with each changed value applied, after checking each alone. */
+function patched(
+  pkg: Package,
+  before: SecurityIssuance,
+  changes: Record<string, string>,
+): Loose {
+  const after = JSON.parse(JSON.stringify(before)) as Loose
+  for (const lens of lensesFor(before)) {
+    if (!Object.hasOwn(changes, lens.key)) continue
+    const value = checkedChange(
+      lens,
+      changes[lens.key]!,
+      pkg,
+      before as unknown as Loose,
+    )
+    if (value !== undefined) lens.set(after, value)
+  }
+  return after
+}
+
+/** Why an individual changed value is refused, by the key of its input. */
 export function issuanceFieldProblems(
   pkg: Package,
   issuance: SecurityIssuance,
   values: Record<string, string>,
 ): Record<string, string> {
+  const original = issuance as unknown as Loose
   return Object.fromEntries(
     lensesFor(issuance).flatMap(lens => {
       if (!Object.hasOwn(values, lens.key)) return []
-      try {
-        checkedChange(
-          lens,
-          values[lens.key]!,
-          pkg,
-          issuance as unknown as Loose,
-        )
-        return []
-      } catch (error) {
-        if (error instanceof EngineError) return [[lens.key, error.message]]
-        throw error
-      }
+      const value = values[lens.key]!
+      if (lens.problems && value.trim() !== lens.get(original))
+        return Object.entries(lens.problems(value.trim()))
+      const problem = engineProblem(() =>
+        checkedChange(lens, value, pkg, original),
+      )
+      return problem ? [[lens.key, problem]] : []
     }),
   )
 }
 
+class ModificationFieldError extends EngineError {
+  readonly key: string
+
+  constructor(key: string, message: string) {
+    super(message)
+    this.key = key
+  }
+}
+
 /**
- * The package with one issued security modified in place, and what changed. Amount edits keep
- * their currency. An acceptance cannot move to a different stakeholder. A retracted grant's
- * vesting is checked on its last visible day. The caller validates OCF and folds the result.
+ * The package with one issued security modified in place, what changed, and what the change
+ * means. Amount edits keep their currency. An acceptance cannot move to a different stakeholder.
+ * A retracted grant's vesting is checked on its last visible day. The caller validates OCF and
+ * folds the result.
  */
 export function modifyIssuance(
   pkg: Package,
   securityId: string,
   changes: Record<string, string>,
+  context: ModificationContext,
 ): {
   package: Package
   before: SecurityIssuance
   after: SecurityIssuance
   changes: FieldChange[]
+  notices: string[]
 } {
   const index = pkg.transactions.findIndex(
     tx => isIssuance(tx) && tx.security_id === securityId,
@@ -373,16 +513,23 @@ export function modifyIssuance(
     if (!allowed.has(key))
       throw new EngineError(`${key} can't be modified on this security`)
   }
-  const after = JSON.parse(JSON.stringify(before)) as Loose
-  const original = before as unknown as Loose
-  for (const lens of lenses) {
-    if (!Object.hasOwn(changes, lens.key)) continue
-    const value = checkedChange(lens, changes[lens.key]!, pkg, original)
-    if (value !== undefined) lens.set(after, value)
-  }
-  const changed = changedFields(lenses, original, after)
-  if (!changed.length) throw new EngineError('Nothing changed')
+  const after = patched(pkg, before, changes)
   const modified = after as unknown as SecurityIssuance
+  const effective = effectiveDateProblem(before, context, modified.date)
+  if (effective) throw new ModificationFieldError('effectiveDate', effective)
+  const next = {
+    ...pkg,
+    transactions: pkg.transactions.map((tx, i) =>
+      i === index ? modified : tx,
+    ),
+  }
+  const review =
+    isOption(before) && isOption(modified)
+      ? reviewTerms(pkg, next, before, modified, context)
+      : undefined
+  if (review?.disqualified) setIsoDisqualification(after, review.disqualified)
+  const changed = changedFields(lenses, before as unknown as Loose, after)
+  if (!changed.length) throw new EngineError('Nothing changed')
   if (
     isOption(before) &&
     before.early_exercisable &&
@@ -409,12 +556,6 @@ export function modifyIssuance(
   ) {
     throw new EngineError('An accepted security cannot change holder')
   }
-  const next = {
-    ...pkg,
-    transactions: pkg.transactions.map((tx, i) =>
-      i === index ? modified : tx,
-    ),
-  }
   validateGrantRestrictions(pkg, next, securityId)
   const retraction = pkg.transactions.find(
     tx =>
@@ -423,24 +564,218 @@ export function modifyIssuance(
   if (retraction && modified.date < retraction.date) {
     validateSecurityVesting(next, securityId, addDays(retraction.date, -1))
   }
-  return { package: next, before, after: modified, changes: changed }
+  return {
+    package: next,
+    before,
+    after: modified,
+    changes: changed,
+    notices: review?.notices ?? [],
+  }
 }
 
-/** Why the modification can't be saved, or undefined when the ledger still folds with it. */
-export function modificationProblem(
+/** Refuses a last day to exercise that newly contradicts a recorded exercise or expiry (R-APPEND-16). */
+function checkLastDay(
+  pkg: Package,
+  { security_id, custom_id }: EquityCompensationIssuance,
+  before: IsoDate | null,
+  after: IsoDate | null,
+): void {
+  checkExerciseDeadline(pkg, { security_id, custom_id }, before, after)
+  const cancellation = pkg.transactions.find(
+    tx =>
+      'security_id' in tx &&
+      tx.security_id === security_id &&
+      tx.object_type.endsWith('_CANCELLATION') &&
+      pastExpiration(before, tx.date) &&
+      !pastExpiration(after, tx.date),
+  )
+  if (cancellation) {
+    throw new EngineError(
+      `${custom_id} was cancelled on ${cancellation.date}, after its last day to exercise. Reverse the cancellation before moving the last day past it.`,
+    )
+  }
+}
+
+const later = (a: IsoDate | null, b: IsoDate | null) =>
+  b !== null && (a === null || a > b)
+
+/** When the holder was last terminated on or before the date, unless a later status followed. */
+function terminatedOn(
+  pkg: Package,
+  { stakeholder_id, date: granted }: EquityCompensationIssuance,
+  date: IsoDate,
+): IsoDate | undefined {
+  const latest = pkg.transactions
+    .flatMap(tx =>
+      tx.object_type === 'CE_STAKEHOLDER_STATUS' &&
+      tx.stakeholder_id === stakeholder_id &&
+      tx.date <= date
+        ? [tx]
+        : [],
+    )
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .at(-1)
+  return latest &&
+    terminationReason(latest.new_status) &&
+    latest.date >= granted
+    ? latest.date
+    : undefined
+}
+
+const NEW_GRANT = '26 CFR § 1.424-1(e)'
+const EXTENSION_LIMIT = '26 CFR § 1.409A-1(b)(5)(v)(C)(1)'
+
+function reviewTerms(
+  pkg: Package,
+  proposed: Package,
+  before: EquityCompensationIssuance,
+  after: EquityCompensationIssuance,
+  { reason, effective: date }: ModificationContext,
+): { notices: string[]; disqualified?: IsoDate } {
+  const notices: string[] = []
+  const terminations = holderTerminations(
+    pkg.transactions,
+    after.stakeholder_id,
+    after.date,
+  )
+  const lastBefore = lastDayToExercise(
+    before,
+    holderTerminations(pkg.transactions, before.stakeholder_id, before.date),
+  )
+  const lastAfter = lastDayToExercise(after, terminations)
+  if (lastAfter !== lastBefore) {
+    checkLastDay(pkg, before, lastBefore, lastAfter)
+    if (terminations.length) {
+      notices.push(
+        lastAfter
+          ? `The last day to exercise becomes ${lastAfter}${lastBefore ? `, from ${lastBefore}` : ''}.`
+          : 'The option no longer has a last day to exercise.',
+      )
+    }
+  }
+  if (reason !== 'amendment') return { notices }
+  const windows = extendedWindows(
+    before.termination_exercise_windows,
+    after.termination_exercise_windows,
+  )
+  const expiration = later(after.expiration_date, before.expiration_date)
+  if (!windows.length && !expiration) return { notices }
+  const key = expiration
+    ? 'expiration_date'
+    : (windows.find(type => terminations.some(t => t.type === type)) ??
+      windows[0]!)
+  const limit = reviewExtensionLimit(pkg, before, date, key, {
+    previous: lastBefore,
+    proposed: lastAfter,
+  })
+  if (limit) notices.push(limit)
+  if (!isIsoOption(before) || !isIsoOption(after)) return { notices }
+  const iso = reviewIsoExtension(proposed, after, date)
+  if (iso) notices.push(iso.notice)
+  return { notices, disqualified: iso?.disqualified }
+}
+
+function reviewExtensionLimit(
+  original: Package,
+  grant: EquityCompensationIssuance,
+  date: IsoDate,
+  field: string,
+  {
+    previous,
+    proposed,
+  }: { previous: IsoDate | null; proposed: IsoDate | null },
+): string | undefined {
+  const tenYears = addMonths(grant.date, 120)
+  const limit = grant.expiration_date
+    ? earliest(grant.expiration_date, tenYears)
+    : tenYears
+  if (!later(proposed, limit) || !later(proposed, previous)) return undefined
+  const money = inTheMoney(original, grant.security_id, date)
+  if (money !== false) {
+    const label = field === 'expiration_date' ? 'Expires' : 'Exercise within'
+    const why =
+      money === true
+        ? `the option is in the money on ${date}`
+        : `${money.problem}, so nothing shows the option is out of the money that day`
+    throw new ModificationFieldError(
+      field,
+      `${label} must keep the last day to exercise on or before ${limit}, the earlier of the expiration before this change and ten years from the grant, because ${why} (${EXTENSION_LIMIT}).`,
+    )
+  }
+  return `Taking the last day to exercise past ${limit} is a modification that counts as a new grant on ${date}, not an extension, because the option is out of the money that day (${EXTENSION_LIMIT}). Counsel should review it.`
+}
+
+function reviewIsoExtension(
+  proposed: Package,
+  grant: EquityCompensationIssuance,
+  date: IsoDate,
+): { disqualified?: IsoDate; notice: string } | undefined {
+  const disqualified = isoDisqualification(grant)
+  if (disqualified && disqualified < date) return undefined
+  const terminated = terminatedOn(proposed, grant, date)
+  const disqualify = (cause: string) => {
+    const last = addDays(date, -1)
+    return {
+      disqualified: last,
+      notice: `Extending an ISO's exercise period makes it a new grant on ${date} (${NEW_GRANT}). ${cause}, so it is an ISO through ${last}, and exercises after that are NSO exercises.`,
+    }
+  }
+  if (terminated)
+    return disqualify(
+      `Its holder was terminated on ${terminated} and is not an employee on ${date}`,
+    )
+  const money = inTheMoney(proposed, grant.security_id, date)
+  if (money === true)
+    return disqualify(
+      `Its exercise price is below the fair market value on ${date}`,
+    )
+  return {
+    notice:
+      money === false
+        ? `Extending an ISO's exercise period makes it a new ISO grant on ${date} (${NEW_GRANT}), and it stays an ISO only if it qualifies that day. Counsel should review it.`
+        : `Extending an ISO's exercise period makes it a new grant on ${date} (${NEW_GRANT}), and ${money.problem}, so whether it stays an ISO can't be determined. Counsel should review it.`,
+  }
+}
+
+type ModificationPreview =
+  | { fieldProblems: Record<string, string>; problem?: never; notices?: never }
+  | { problem: string; fieldProblems?: never; notices?: never }
+  | { notices: string[]; fieldProblems?: never; problem?: never }
+
+/** The field errors, ledger error, or notices for the same proposed modification. */
+export function previewModification(
   pkg: Package,
   securityId: string,
   changes: Record<string, string>,
-  today: IsoDate,
-): string | undefined {
+  context: ModificationContext,
+): ModificationPreview {
+  const issuance = issuanceOf(pkg, securityId)
+  if (!issuance) return { problem: `no security ${securityId}` }
+  const fieldProblems = issuanceFieldProblems(pkg, issuance, changes)
+  const effective = effectiveDateProblem(
+    issuance,
+    context,
+    changes['date']?.trim(),
+  )
+  if (effective) fieldProblems['effectiveDate'] = effective
+  if (Object.keys(fieldProblems).length) return { fieldProblems }
+  if (!Object.keys(changes).length)
+    return { problem: 'Nothing has changed yet' }
   try {
-    const next = modifyIssuance(pkg, securityId, changes).package
-    validateLedger(next, today)
+    const { package: next, notices } = modifyIssuance(
+      pkg,
+      securityId,
+      changes,
+      context,
+    )
+    validateLedger(next, context.today)
     validateShareChange(pkg, next)
     validateVestedRepurchases(pkg, next)
-    return undefined
+    return { notices }
   } catch (error) {
-    if (error instanceof EngineError) return error.message
+    if (error instanceof ModificationFieldError)
+      return { fieldProblems: { [error.key]: error.message } }
+    if (error instanceof EngineError) return { problem: error.message }
     throw error
   }
 }
