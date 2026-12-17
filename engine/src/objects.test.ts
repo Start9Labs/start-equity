@@ -140,7 +140,7 @@ describe('stakeholders', () => {
         saveObject(referenceCompany, 'stakeholder', 'sh-dev', {
           stakeholder_type: 'ROBOT',
         }),
-      /Choose a type/,
+      /Type must be one of its options/,
     )
   })
 })
@@ -186,14 +186,14 @@ describe('classes, plans and valuations', () => {
           ...common,
           default_id_prefix: 'CS-',
         }),
-      /prefix CS-/,
+      /Certificate prefix must be unique. Another class uses CS-/,
     )
     refuses(
       () =>
         saveObject(referenceCompany, 'stockClass', 'cls-common', {
           converts_to: 'cls-common',
         }),
-      /cannot convert into itself/,
+      /Converts into must be another class/,
     )
   })
 
@@ -205,7 +205,7 @@ describe('classes, plans and valuations', () => {
       {
         key: 'default_id_prefix',
         value: ` ${prefix} `,
-        message: `Another class uses the prefix ${prefix}`,
+        message: `Certificate prefix must be unique. Another class uses ${prefix}.`,
       },
     ]) {
       assert.equal(
@@ -340,7 +340,7 @@ describe('classes, plans and valuations', () => {
         saveObject(valuation, 'valuation', 'val-2026', {
           stock_class_id: 'missing',
         }),
-      /No stock class missing/,
+      /Stock class must be a stock class/,
     )
   })
 
@@ -571,22 +571,25 @@ describe('vesting terms', () => {
           {
             part: 0,
             field: 'portion',
-            message: 'Only the last part can vest the rest',
+            message:
+              'Portion must be a fraction or a percentage. Only the last part can vest the rest.',
           },
           {
             part: 1,
             field: 'installments',
-            message: "50 installments don't divide 51 months evenly",
+            message: 'Installments must divide 51 months evenly',
           },
           {
             part: 1,
             field: 'portion',
-            message: 'Enter a fraction such as 1/4 or a percentage such as 25%',
+            message:
+              'Portion must be a fraction such as 1/4 or a percentage such as 25%',
           },
           {
             part: 2,
             field: 'length',
-            message: 'Only the first part can vest at once, in one installment',
+            message:
+              'Over must be more than 0. Only the first part can vest at once.',
           },
         ],
       },
@@ -599,7 +602,7 @@ describe('vesting terms', () => {
         {
           part: 0,
           field: 'installments',
-          message: 'Only the first part can vest at once, in one installment',
+          message: 'Installments must be 1 for a part that vests at once',
         },
       ],
     })
@@ -622,13 +625,16 @@ describe('vesting terms', () => {
     refuses(() => save(parts(['all', 12, 1])), /fraction such as 1\/4/)
     refuses(
       () => save(parts(['rest', 12, 1], ['1/4', 12, 1])),
-      /only the last part can vest the rest/,
+      /Part 1: Portion must be a fraction or a percentage. Only the last part can vest the rest/,
     )
     refuses(
       () => save(parts(['1/4', 12, 1], ['rest', 0, 1])),
-      /only the first part can vest at once/,
+      /Part 2: Over must be more than 0. Only the first part can vest at once/,
     )
-    refuses(() => save(parts(['rest', 12, 5])), /don't divide 12 months/)
+    refuses(
+      () => save(parts(['rest', 12, 5])),
+      /Installments must divide 12 months evenly/,
+    )
     refuses(() => save(parts(['rest', 1201, 1])), /at most 100 years/)
     refuses(
       () => save(parts(['1/2', 1200, 1], ['rest', 1, 1, 'DAYS'])),

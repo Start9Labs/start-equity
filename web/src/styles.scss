@@ -129,6 +129,10 @@ tui-root._mobile :is([tuiCardLarge], router-outlet + *) > [tuiHeader] {
   }
 }
 
+tui-root._mobile [tuiForm] > footer {
+  flex-wrap: wrap;
+}
+
 tui-root._mobile .g-table {
   thead {
     display: none;

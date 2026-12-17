@@ -3,6 +3,7 @@ import {
   dec,
   type Decimal,
   isUnsignedDecimal,
+  NUMERIC_DECIMAL_PLACES,
   scaleByRatio,
 } from './decimal.ts'
 import { documentsFor, referenceOf } from './documents.ts'
@@ -18,6 +19,7 @@ import {
   validateAppendedVesting,
   vestedBalanceId,
   type Security,
+  type SecurityKind,
   type Snapshot,
 } from './ledger.ts'
 import {
@@ -35,6 +37,7 @@ import {
 } from './ocf/index.ts'
 import {
   EngineError,
+  engineProblem,
   issuanceOf,
   withTransactions,
   type Package,
@@ -61,8 +64,33 @@ export const positive = (value: string, label: string): Decimal => {
 
 export const wholeShares = (value: string, label: string) => {
   const shares = positive(value, label)
-  if (!shares.isInteger()) throw new EngineError(`${label} must be whole`)
+  if (!shares.isInteger())
+    throw new EngineError(`${label} must be a whole number`)
   return shares
+}
+
+const QUANTITY_LABELS = { quantity: 'Shares', amount: 'Amount' } as const
+
+type QuantityField = keyof typeof QUANTITY_LABELS
+
+/** The field and label for a quantity in the security's units. */
+export function recordQuantity(kind: SecurityKind) {
+  const field: QuantityField = kind === 'convertible' ? 'amount' : 'quantity'
+  return { field, label: QUANTITY_LABELS[field] }
+}
+
+const quantityOf = (value: string, field: QuantityField = 'quantity') =>
+  positive(value, QUANTITY_LABELS[field])
+
+/** Options to exercise, before checking what is exercisable. */
+export function optionCount(value: string, label: string): Decimal {
+  const quantity = positive(value.trim(), label)
+  if (quantity.decimalPlaces() > NUMERIC_DECIMAL_PLACES) {
+    throw new EngineError(
+      `${label} must have at most ${NUMERIC_DECIMAL_PLACES} decimal places`,
+    )
+  }
+  return quantity
 }
 
 const required = (value: string, label: string): string => {
@@ -106,7 +134,7 @@ const within = (quantity: Decimal, limit: Decimal, what: string) => {
 
 /** A removal without a balance takes all unvested shares first. */
 function removalQuantity(security: Security, value: string): string {
-  const quantity = positive(value, 'Quantity')
+  const quantity = quantityOf(value, recordQuantity(security.kind).field)
   within(quantity, security.outstanding, 'is outstanding')
   if (security.kind !== 'convertible' && quantity.lt(security.unvested)) {
     const stranded = security.unvested.minus(quantity)
@@ -125,14 +153,44 @@ function sharePrice(value: string, currency: string) {
   return { amount, currency }
 }
 
+/**
+ * A typed field of a recorded transaction: `quantity` in shares, `amount` of a convertible,
+ * `options` to exercise, or a conversion's whole `shares`.
+ */
+export type RecordField =
+  QuantityField | 'options' | 'shares' | 'price' | 'custom_id'
+
+const FIELD_CHECKS: Record<
+  RecordField,
+  (pkg: Package, value: string) => unknown
+> = {
+  quantity: (_pkg, value) => quantityOf(value),
+  amount: (_pkg, value) => quantityOf(value, 'amount'),
+  options: (_pkg, value) => optionCount(value, 'Shares'),
+  shares: (_pkg, value) => wholeShares(value, 'Shares'),
+  price: (_pkg, value) => sharePrice(value, ''),
+  custom_id: (pkg, value) => newCertificateId(pkg, value),
+}
+
+/** Why one typed value would be refused, before any check against the ledger. */
+export function recordFieldProblem(
+  pkg: Package,
+  field: RecordField,
+  value: string,
+): string | undefined {
+  return engineProblem(() => FIELD_CHECKS[field](pkg, value))
+}
+
 export const newCertificateId = (
   pkg: Package,
   value: string,
   reserved?: ReadonlySet<string>,
 ) => {
-  const customId = required(value, 'Certificate ID')
+  const customId = required(value, 'New certificate ID')
   if (reserved?.has(customId) || customIdTaken(pkg, customId)) {
-    throw new EngineError(`${customId} is already in use`)
+    throw new EngineError(
+      `New certificate ID must be unique. ${customId} is already in use.`,
+    )
   }
   return customId
 }
@@ -172,7 +230,7 @@ export function transferStock(
   if (input.stakeholderId === security.stakeholderId) {
     throw new EngineError('The shares already belong to that stakeholder')
   }
-  const quantity = positive(input.quantity, 'Quantity')
+  const quantity = quantityOf(input.quantity)
   within(quantity, security.vested, 'vested shares can be transferred')
   const price = sharePrice(input.price, source.share_price.currency)
   const customId = newCertificateId(pkg, input.customId)
@@ -298,7 +356,7 @@ export function repurchase(
       planId,
     )
   }
-  const quantity = positive(input.quantity, 'Quantity')
+  const quantity = quantityOf(input.quantity)
   const balance = vestedRepurchaseBalance(
     pkg,
     security,
@@ -468,7 +526,7 @@ export function vestingAcceleration(
   const limit = accelerable(security, state)
   if (limit.isZero())
     throw new EngineError(`Nothing of it is unvested on ${date}`)
-  const quantity = positive(input.quantity, 'Quantity')
+  const quantity = quantityOf(input.quantity)
   within(quantity, limit, 'is unvested')
   const tx: Transaction = {
     id: newId(),
@@ -639,7 +697,7 @@ export function stockConversion(
       `The class it converts into isn't approved on ${date}`,
     )
   }
-  const quantity = positive(input.quantity, 'Shares')
+  const quantity = quantityOf(input.quantity)
   within(quantity, security.vested, 'vested shares can be converted')
   const shares = scaleByRatio(quantity, target.ratio)
   if (!shares.isInteger()) {

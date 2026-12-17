@@ -1,10 +1,9 @@
-import { Component, inject, signal } from '@angular/core'
+import { Component, computed, inject, signal } from '@angular/core'
+import { toSignal } from '@angular/core/rxjs-interop'
 import {
   FormRecord,
   NonNullableFormBuilder,
   ReactiveFormsModule,
-  Validators,
-  type ValidatorFn,
 } from '@angular/forms'
 import {
   findObject,
@@ -18,8 +17,9 @@ import {
 } from '@start-equity/engine'
 import {
   TuiDay,
+  TuiMapperPipe,
   tuiMarkControlAsTouchedAndValidate,
-  TuiValidationError,
+  TuiValidator,
 } from '@taiga-ui/cdk'
 import {
   TuiButton,
@@ -43,8 +43,10 @@ import {
 } from '@taiga-ui/kit'
 import { TuiForm, TuiHeader } from '@taiga-ui/layout'
 import { injectContext, PolymorpheusComponent } from '@taiga-ui/polymorpheus'
+import { map, startWith } from 'rxjs'
 import { CapTableService } from '../services/cap-table.service'
 import { newEntityId } from '../services/entity-id'
+import { engineValidator } from './validators'
 
 /** Vesting schedules have their own dialog. */
 type FormKind = Exclude<ObjectKind, 'vestingTerms'>
@@ -96,14 +98,22 @@ const NAMES: Record<FormKind, string> = {
             [tuiTextfieldCleaner]="false"
           >
             <label tuiLabel>{{ label }}</label>
-            <input tuiSelect [formControl]="values.controls[field.key]!" />
+            <input
+              tuiSelect
+              [formControl]="values.controls[field.key]!"
+              [tuiValidator]="problems()[field.key] | tuiMapper: validator"
+            />
             <tui-data-list-wrapper *tuiDropdown [items]="select.items" />
           </tui-textfield>
           <tui-error [formControl]="values.controls[field.key]!" />
         } @else if (field.type === 'date') {
           <tui-textfield>
             <label tuiLabel>{{ label }}</label>
-            <input tuiInputDate [formControl]="days.controls[field.key]!" />
+            <input
+              tuiInputDate
+              [formControl]="days.controls[field.key]!"
+              [tuiValidator]="problems()[field.key] | tuiMapper: validator"
+            />
             <tui-calendar *tuiDropdown />
           </tui-textfield>
           <tui-error [formControl]="days.controls[field.key]!" />
@@ -121,6 +131,7 @@ const NAMES: Record<FormKind, string> = {
               "
               [attr.type]="field.type === 'email' ? 'email' : null"
               [formControl]="values.controls[field.key]!"
+              [tuiValidator]="problems()[field.key] | tuiMapper: validator"
             />
           </tui-textfield>
           <tui-error [formControl]="values.controls[field.key]!" />
@@ -178,7 +189,6 @@ const NAMES: Record<FormKind, string> = {
   `,
   providers: [
     tuiValidationErrorsProvider({
-      required: 'Required',
       [TUI_SIZE_ERROR]: `Each file must be ${MAX_DOCUMENT_BYTES / 1024 ** 2} MiB or smaller`,
     }),
   ],
@@ -195,10 +205,12 @@ const NAMES: Record<FormKind, string> = {
     TuiIcon,
     TuiInput,
     TuiInputDate,
+    TuiMapperPipe,
     TuiNotification,
     TuiSelect,
     TuiTextfield,
     TuiTitle,
+    TuiValidator,
   ],
 })
 class ObjectForm {
@@ -225,7 +237,7 @@ class ObjectForm {
     Object.fromEntries(
       this.fields
         .filter(f => f.type !== 'date')
-        .map(f => [f.key, this.fb.control(f.value, this.engineCheck(f.key))]),
+        .map(f => [f.key, this.fb.control(f.value)]),
     ),
   )
   protected readonly days = new FormRecord(
@@ -234,10 +246,7 @@ class ObjectForm {
         .filter(f => f.type === 'date')
         .map(f => [
           f.key,
-          this.fb.control(
-            f.value ? TuiDay.jsonParse(f.value) : null,
-            f.optional ? [] : Validators.required,
-          ),
+          this.fb.control(f.value ? TuiDay.jsonParse(f.value) : null),
         ]),
     ),
   )
@@ -257,21 +266,39 @@ class ObjectForm {
       !this.capTable.documents(this.attachable.target(this.id)).length)
       ? this.attachable
       : undefined
+  private readonly current = toSignal(
+    this.form.valueChanges.pipe(
+      startWith(null),
+      map((): Record<string, string> => {
+        const { days, values } = this.form.getRawValue()
+        return Object.fromEntries(
+          this.fields.map(({ key, type }) => [
+            key,
+            type === 'date' ? (days[key]?.toJSON() ?? '') : (values[key] ?? ''),
+          ]),
+        )
+      }),
+    ),
+    { requireSync: true },
+  )
+  protected readonly problems = computed(() => {
+    const current = this.current()
+    return Object.fromEntries(
+      this.fields.flatMap(({ key }) => {
+        const problem = objectFieldProblem(
+          this.pkg,
+          this.kind,
+          key,
+          current[key] ?? '',
+          this.id || undefined,
+        )
+        return problem ? [[key, problem]] : []
+      }),
+    )
+  })
+  protected readonly validator = engineValidator
   // Once saved, this dialog can only retry the attachment.
   protected readonly savedId = signal<string | null>(null)
-
-  private engineCheck(key: string): ValidatorFn {
-    return ({ value }) => {
-      const problem = objectFieldProblem(
-        this.pkg,
-        this.kind,
-        key,
-        value,
-        this.id || undefined,
-      )
-      return problem ? { engine: new TuiValidationError(problem) } : null
-    }
-  }
 
   protected removeFile(file: File) {
     this.files.setValue(this.files.value.filter(f => f !== file))
@@ -295,22 +322,18 @@ class ObjectForm {
   }
 
   private changes() {
-    const { days, values } = this.form.getRawValue()
+    const current = this.current()
     return Object.fromEntries(
-      this.fields.flatMap(field => {
-        const value =
-          field.type === 'date'
-            ? (days[field.key]?.toJSON() ?? '')
-            : (values[field.key] ?? '')
-        return this.id && value === field.value ? [] : [[field.key, value]]
-      }),
+      this.fields.flatMap(({ key, value }) =>
+        this.id && current[key] === value ? [] : [[key, current[key]]],
+      ),
     )
   }
 
   protected async submit() {
     if (this.saving()) return
     tuiMarkControlAsTouchedAndValidate(this.form)
-    if (this.form.invalid) return
+    if (this.form.invalid || Object.keys(this.problems()).length) return
     const files = this.files.value
     const id = this.savedId() ?? (this.id || newEntityId())
     this.saving.set(true)

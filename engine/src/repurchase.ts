@@ -106,12 +106,57 @@ function rightProblem(
   if (!isPeriodType(period_type)) {
     return `Invalid period for ${shares} shares`
   }
-  if (!isBoundedPeriod(period, period_type)) {
-    return `The ${shares} right needs a whole number of periods, at most 100 years`
-  }
+  const problem = periodProblem(value as RepurchaseRight)
+  if (problem) return `${SHARES[shares]}: ${problem}`
   return Object.keys(value).length === 3
     ? undefined
     : `Unexpected fields in the ${shares} right`
+}
+
+const SHARES = { unvested: 'Unvested shares', vested: 'Vested shares' }
+
+const periodProblem = ({ period, period_type }: RepurchaseRight) =>
+  isBoundedPeriod(period, period_type)
+    ? undefined
+    : 'Within must be a whole number, at most 100 years'
+
+const sameRight = (a: RepurchaseRight | null, b: RepurchaseRight | null) =>
+  a?.price === b?.price &&
+  a?.period === b?.period &&
+  a?.period_type === b?.period_type
+
+const rightsPeriodProblems = (
+  rights: RepurchaseRights,
+  before: RepurchaseRights | undefined,
+) =>
+  Object.fromEntries(
+    (['unvested', 'vested'] as const).flatMap(shares => {
+      const right = rights[shares]
+      const problem =
+        right && !(before && sameRight(before[shares], right))
+          ? periodProblem(right)
+          : undefined
+      return problem ? [[shares, problem]] : []
+    }),
+  ) as Partial<Record<'unvested' | 'vested', string>>
+
+/**
+ * Why each right's period would be refused, for the general rights and each override in
+ * order, leaving out rights unchanged from before.
+ */
+export function repurchaseTermsFieldProblems(
+  terms: RepurchaseTerms,
+  before?: RepurchaseTerms | null,
+) {
+  return {
+    general: rightsPeriodProblems(terms, before ?? undefined),
+    overrides: (terms.overrides ?? []).map(override =>
+      rightsPeriodProblems(
+        override,
+        before?.overrides?.find(o => o.reason === override.reason),
+      ),
+    ),
+  }
 }
 
 function rightsProblem(value: Record<string, unknown>): string | undefined {

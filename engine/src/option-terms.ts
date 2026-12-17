@@ -14,7 +14,12 @@ import {
   type TerminationWindow,
 } from './ocf/index.ts'
 import type { Package } from './package.ts'
-import { TERMINATION_TYPES, windowsProblem } from './termination.ts'
+import {
+  TERMINATION_TYPES,
+  windowPeriodProblem,
+  windowProblemText,
+  windowsProblem,
+} from './termination.ts'
 
 /**
  * A plan's terms for the options it grants, which OCF has no field for: the window to
@@ -51,23 +56,13 @@ export const optionWindowsKey = (
 ): string =>
   JSON.stringify([asOf, windows.map(w => [w.reason, w.period, w.period_type])])
 
-/** Why the value isn't option terms, or undefined when it is. */
-export function optionTermsProblem(value: unknown): string | undefined {
-  if (!value || typeof value !== 'object') return 'Expected option terms'
-  const { windows, term, ...rest } = value as Record<string, unknown>
-  if (Object.keys(rest).length) return 'Unexpected fields in option terms'
-  const problem = windowsProblem(windows)
-  if (problem !== undefined) return problem
-  for (const {
-    reason,
-    period,
-    period_type,
-  } of windows as TerminationWindow[]) {
-    if (!isBoundedPeriod(period, period_type)) {
-      return `The ${TERMINATION_TYPES[reason]} window must be at most 100 years`
-    }
-  }
-  if (term === null) return undefined
+const windowProblem = (window: TerminationWindow) =>
+  windowPeriodProblem(window) ??
+  (isBoundedPeriod(window.period, window.period_type)
+    ? undefined
+    : 'Exercise within must be at most 100 years')
+
+const termProblem = (term: unknown) => {
   const { period, period_type, ...extra } = (term ?? {}) as Record<
     string,
     unknown
@@ -76,7 +71,54 @@ export function optionTermsProblem(value: unknown): string | undefined {
     period > 0 &&
     !Object.keys(extra).length
     ? undefined
-    : 'The option term needs a positive whole number of periods, at most 100 years'
+    : 'Expires after must be a whole number more than 0, at most 100 years'
+}
+
+/** Why the value isn't option terms, or undefined when it is. */
+export function optionTermsProblem(value: unknown): string | undefined {
+  if (!value || typeof value !== 'object') return 'Expected option terms'
+  const { windows, term, ...rest } = value as Record<string, unknown>
+  if (Object.keys(rest).length) return 'Unexpected fields in option terms'
+  return (
+    windowsProblem(windows) ??
+    (windows as TerminationWindow[])
+      .map(w => {
+        const problem = windowProblem(w)
+        return problem && windowProblemText(w.reason, problem)
+      })
+      .find(Boolean) ??
+    (term === null ? undefined : termProblem(term))
+  )
+}
+
+/** A window's termination type, or the option term. */
+export type OptionTermsField = TerminationWindow['reason'] | 'term'
+
+const samePeriod = (
+  a: { period: number; period_type: PeriodType } | null | undefined,
+  b: { period: number; period_type: PeriodType } | null | undefined,
+) => a?.period === b?.period && a?.period_type === b?.period_type
+
+/** Why each window or the term would be refused, leaving out values unchanged from before. */
+export function optionTermsFieldProblems(
+  { windows, term }: OptionTerms,
+  before?: OptionTerms | null,
+): Partial<Record<OptionTermsField, string>> {
+  const problems: Partial<Record<OptionTermsField, string>> = {}
+  for (const window of windows) {
+    const recorded = before?.windows.find(w => w.reason === window.reason)
+    const problem =
+      recorded && samePeriod(recorded, window)
+        ? undefined
+        : windowProblem(window)
+    if (problem) problems[window.reason] = problem
+  }
+  const problem =
+    term && !(before?.term && samePeriod(before.term, term))
+      ? termProblem(term)
+      : undefined
+  if (problem) problems.term = problem
+  return problems
 }
 
 /** The windows in words, in the order termination types are listed. */

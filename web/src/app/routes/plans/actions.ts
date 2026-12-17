@@ -5,7 +5,11 @@ import {
   inject,
   input,
 } from '@angular/core'
-import { type IsoDate, type TerminationWindow } from '@start-equity/engine'
+import type {
+  EventKind,
+  IsoDate,
+  TerminationWindow,
+} from '@start-equity/engine'
 import {
   describeWindows,
   grantsWithoutWindows,
@@ -20,7 +24,7 @@ import {
 } from '@taiga-ui/core'
 import { TUI_CONFIRM } from '@taiga-ui/kit'
 import { filter } from 'rxjs'
-import { EVENT, type EventKind } from '../../components/event'
+import { EVENT } from '../../components/event'
 import { OBJECT_FORM } from '../../components/object-form'
 import { OPTION_TERMS } from '../../components/option-terms'
 import { REPURCHASE_TERMS } from '../../components/repurchase-terms'

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import {
-  draftInputProblem,
+  draftFieldProblems,
   emptyDraft,
   isDraftValue,
   snapshot,
@@ -210,7 +210,7 @@ test('R-PLAN-9: a migrated grant draft stays issuable above the plan default’s
     ],
   })
   assert.ok(isDraftValue(migrated))
-  assert.equal(draftInputProblem(migrated), undefined)
+  assert.deepEqual(draftFieldProblems(referenceCompany, migrated), {})
   db.close()
 })
 

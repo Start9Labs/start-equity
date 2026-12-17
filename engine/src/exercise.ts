@@ -26,7 +26,7 @@ import {
   withTransactions,
   type Package,
 } from './package.ts'
-import { dateOf, newCertificateId, positive, type NewId } from './record.ts'
+import { dateOf, newCertificateId, optionCount, type NewId } from './record.ts'
 
 /** The last day to exercise, if it is strictly before the given date. */
 export const pastExpiration = (
@@ -196,13 +196,9 @@ export function exerciseQuantity(
   available: Decimal,
   value: string,
   date: IsoDate,
+  label = 'Options',
 ): string {
-  const quantity = positive(value.trim(), 'Options')
-  if (quantity.decimalPlaces() > NUMERIC_DECIMAL_PLACES) {
-    throw new EngineError(
-      `Options must have at most ${NUMERIC_DECIMAL_PLACES} decimal places`,
-    )
-  }
+  const quantity = optionCount(value, label)
   if (quantity.gt(available)) {
     throw new EngineError(
       `Only ${available.toFixed()} can be exercised on ${date}`,
@@ -233,7 +229,12 @@ export function exercise(
   const quote = exerciseQuote(pkg, securityId, date)
   if ('reason' in quote) throw new EngineError(quote.reason)
   const { available, security } = quote
-  const quantity = exerciseQuantity(available.quantity, input.quantity, date)
+  const quantity = exerciseQuantity(
+    available.quantity,
+    input.quantity,
+    date,
+    'Shares',
+  )
   const terms = exerciseRequestTerms(
     available.terms,
     dec(quantity),

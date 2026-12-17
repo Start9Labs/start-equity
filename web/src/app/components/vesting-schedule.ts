@@ -1,10 +1,6 @@
 import { Component, computed, inject, signal } from '@angular/core'
 import { toSignal } from '@angular/core/rxjs-interop'
-import {
-  NonNullableFormBuilder,
-  ReactiveFormsModule,
-  type ValidatorFn,
-} from '@angular/forms'
+import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
 import {
   buildVestingSchedule,
   describeVestingTerms,
@@ -16,7 +12,6 @@ import {
 import {
   tuiMarkControlAsTouchedAndValidate,
   TuiMapperPipe,
-  TuiValidationError,
   TuiValidator,
 } from '@taiga-ui/cdk'
 import {
@@ -42,6 +37,7 @@ import { injectContext, PolymorpheusComponent } from '@taiga-ui/polymorpheus'
 import { filter, map } from 'rxjs'
 import { CapTableService } from '../services/cap-table.service'
 import { newEntityId } from '../services/entity-id'
+import { engineValidator } from './validators'
 
 type Unit = 'DAYS' | 'MONTHS' | 'YEARS'
 
@@ -122,15 +118,17 @@ const STANDARD: SchedulePart[] = [
                 </tui-textfield>
                 <tui-error formControlName="length" />
               </div>
-              <tui-textfield
-                tuiChevron
-                [stringify]="unitName"
-                [tuiTextfieldCleaner]="false"
-              >
-                <label tuiLabel>Unit</label>
-                <input tuiSelect formControlName="unit" />
-                <tui-data-list-wrapper *tuiDropdown [items]="units" />
-              </tui-textfield>
+              <div tuiForm="m">
+                <tui-textfield
+                  tuiChevron
+                  [stringify]="unitName"
+                  [tuiTextfieldCleaner]="false"
+                >
+                  <label tuiLabel>Unit</label>
+                  <input tuiSelect formControlName="unit" />
+                  <tui-data-list-wrapper *tuiDropdown [items]="units" />
+                </tui-textfield>
+              </div>
               <div tuiForm="m">
                 <tui-textfield>
                   <label tuiLabel>Installments</label>
@@ -302,18 +300,14 @@ class VestingScheduleDialog {
     const built = this.built()
     return 'problems' in built ? '' : describeVestingTerms(built)
   })
-  protected readonly validator =
-    (
-      problems: readonly ScheduleProblem[],
-      part: number,
-      field: SchedulePartField,
-    ): ValidatorFn =>
-    () => {
-      const problem = problems.find(p => p.part === part && p.field === field)
-      return problem
-        ? { schedule: new TuiValidationError(problem.message) }
-        : null
-    }
+  protected readonly validator = (
+    problems: readonly ScheduleProblem[],
+    part: number,
+    field: SchedulePartField,
+  ) =>
+    engineValidator(
+      problems.find(p => p.part === part && p.field === field)?.message,
+    )
 
   protected addPart() {
     this.form.controls.parts.push(

@@ -15,6 +15,8 @@ import { EngineError, type Package } from './package.ts'
 import {
   cancellation,
   recordedConditions,
+  recordFieldProblem,
+  recordQuantity,
   repurchase,
   reverseRemoval,
   transferStock,
@@ -753,4 +755,26 @@ describe('reversing a cancellation or repurchase', () => {
       /Only a cancellation or repurchase/,
     )
   })
+})
+
+test('each typed field says why its value is refused before the ledger is read', () => {
+  const problem = recordFieldProblem.bind(undefined, referenceCompany)
+  assert.equal(problem('quantity', '0'), 'Shares must be a positive number')
+  assert.equal(problem('quantity', '12.5'), undefined)
+  assert.equal(
+    problem(recordQuantity('convertible').field, '0'),
+    'Amount must be a positive number',
+  )
+  assert.equal(
+    problem('options', '1.00000000001'),
+    'Shares must have at most 10 decimal places',
+  )
+  assert.equal(problem('shares', '1.5'), 'Shares must be a whole number')
+  assert.equal(problem('price', 'free'), 'Price per share must be a number')
+  assert.equal(problem('custom_id', ' '), 'New certificate ID is required')
+  assert.equal(
+    problem('custom_id', 'CS-1'),
+    'New certificate ID must be unique. CS-1 is already in use.',
+  )
+  assert.equal(problem('custom_id', 'CS-99'), undefined)
 })

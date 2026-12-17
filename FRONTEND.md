@@ -38,6 +38,17 @@ From the repo root: `npm run check`, `npm test`.
   root index: `@start-equity/engine/round`, `/closing`, `/report`, `/repurchase` and
   `/option-terms`. Anything the root index re-exports lands in the initial bundle, since
   root services import it. Root code reaches a subpath with `await import(…)` or `import type`.
+- A form shows each value the engine refuses under its field. The engine says why each field's
+  value is refused; the form derives those problems from its value signal, and each input binds
+  its own with `[tuiValidator]="problems().key | tuiMapper: validator"` (`engineValidator`) above
+  a `<tui-error>`, even when the check reads only that field. Taiga displays the error once the
+  field is touched; submit marks every control touched and stops while any field problem remains.
+  Checks of several values together, or of the ledger, stay in a notification above the form's
+  actions and never repeat a message a field already shows.
+- A field message reads "<Field label> is required" or "<Field label> must be …", with the
+  field's visible label; a further sentence may follow. Validators that aren't the engine's
+  (`required`, `email`, `minLength`, `pattern` in `components/validators.ts`) take the label;
+  never a component-wide `required: 'Required'`.
 - Textfields default to size `s` (`app.config.ts`); only a `tuiForm="m"` raises them. A labelled
   textfield outside a `tuiForm` therefore takes the skill's size-`s` label pattern.
 - A list table's text cell holds its value in a `tuiFade` element (the cell's link, or a `span`) on

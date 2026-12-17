@@ -46,6 +46,21 @@ export const isTerminationType = (
 ): value is TerminationWindowType =>
   typeof value === 'string' && Object.hasOwn(TERMINATION_TYPES, value)
 
+const WINDOW_PERIOD = 'Exercise within must be a whole number'
+
+/** A window's problem, naming its termination type. */
+export const windowProblemText = (
+  reason: TerminationWindowType,
+  problem: string,
+) => `${TERMINATION_TYPES[reason]}: ${problem}`
+
+/** Why one exercise window's period is refused. */
+export const windowPeriodProblem = ({
+  period,
+  period_type,
+}: TerminationWindow): string | undefined =>
+  isWholePeriod(period) && isPeriodType(period_type) ? undefined : WINDOW_PERIOD
+
 /** The first invalid exercise window in a draft or plan default, if any. */
 export function windowsProblem(windows: unknown): string | undefined {
   if (!Array.isArray(windows)) return 'Expected exercise windows'
@@ -59,13 +74,10 @@ export function windowsProblem(windows: unknown): string | undefined {
     if (reasons.has(reason))
       return `Two windows for ${TERMINATION_TYPES[reason]}`
     reasons.add(reason)
-    if (
-      !isWholePeriod(period) ||
-      !isPeriodType(period_type) ||
-      Object.keys(extra).length
-    ) {
-      return `The ${TERMINATION_TYPES[reason]} window needs a whole, non-negative number of days, months or years`
-    }
+    const problem = Object.keys(extra).length
+      ? WINDOW_PERIOD
+      : windowPeriodProblem(window as TerminationWindow)
+    if (problem !== undefined) return windowProblemText(reason, problem)
   }
   return undefined
 }

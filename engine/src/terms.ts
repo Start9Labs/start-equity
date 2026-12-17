@@ -85,9 +85,7 @@ export type ScheduleProblem =
 
 /** The problem as one sentence that names its part. */
 export const scheduleProblemText = ({ part, message }: ScheduleProblem) =>
-  part === undefined
-    ? message
-    : `Part ${part + 1}: ${message[0]!.toLowerCase()}${message.slice(1)}`
+  part === undefined ? message : `Part ${part + 1}: ${message}`
 
 function checkTiming(
   { length, unit, installments }: SchedulePart,
@@ -102,19 +100,19 @@ function checkTiming(
     problems.push({
       part,
       field: 'unit',
-      message: 'Lengths are in days or months',
+      message: 'Unit must be days or months',
     })
   if (!lengthOk)
     problems.push({
       part,
       field: 'length',
-      message: 'The length is a whole number',
+      message: 'Over must be a whole number',
     })
   if (!installmentsOk) {
     problems.push({
       part,
       field: 'installments',
-      message: 'It needs at least one installment',
+      message: 'Installments must be a whole number more than 0',
     })
   }
   if (
@@ -122,16 +120,25 @@ function checkTiming(
     length === 0 &&
     (part > 0 || (installmentsOk && installments !== 1))
   ) {
-    problems.push({
-      part,
-      field: part > 0 ? 'length' : 'installments',
-      message: 'Only the first part can vest at once, in one installment',
-    })
+    problems.push(
+      part > 0
+        ? {
+            part,
+            field: 'length',
+            message:
+              'Over must be more than 0. Only the first part can vest at once.',
+          }
+        : {
+            part,
+            field: 'installments',
+            message: 'Installments must be 1 for a part that vests at once',
+          },
+    )
   } else if (span && installmentsOk && length % installments) {
     problems.push({
       part,
       field: 'installments',
-      message: `${installments} installments don't divide ${describePeriod(length, unit)} evenly`,
+      message: `Installments must divide ${describePeriod(length, unit)} evenly`,
     })
   }
   return { span, problems }
@@ -144,14 +151,18 @@ function checkPortion(
   if (text.trim() === 'rest') {
     return last
       ? { portion: 'rest' }
-      : { message: 'Only the last part can vest the rest' }
+      : {
+          message:
+            'Portion must be a fraction or a percentage. Only the last part can vest the rest.',
+        }
   }
   const portion = parsePortion(text)
   if (!portion)
     return {
-      message: 'Enter a fraction such as 1/4 or a percentage such as 25%',
+      message:
+        'Portion must be a fraction such as 1/4 or a percentage such as 25%',
     }
-  if (portion[0] === 0n) return { message: 'The portion must be positive' }
+  if (portion[0] === 0n) return { message: 'Portion must be more than 0' }
   return { portion }
 }
 

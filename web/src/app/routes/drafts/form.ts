@@ -5,20 +5,27 @@ import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
 import { ActivatedRoute, Router } from '@angular/router'
 import {
   defaultDraftWindows,
-  draftInputProblem,
+  draftFieldProblems,
+  draftPriceLabel,
   emptyDraft,
   isIsoDate,
   isOptionType,
-  isSar,
+  isTerminationType,
   suggestedCustomId,
   type DraftValue,
+  windowProblemText,
   type SecurityKind,
 } from '@start-equity/engine'
 import {
   optionExpiration,
   recordedOptionTerms,
 } from '@start-equity/engine/option-terms'
-import { TuiDay, tuiMarkControlAsTouchedAndValidate } from '@taiga-ui/cdk'
+import {
+  TuiDay,
+  TuiMapperPipe,
+  tuiMarkControlAsTouchedAndValidate,
+  TuiValidator,
+} from '@taiga-ui/cdk'
 import {
   TuiButton,
   TuiCheckbox,
@@ -48,6 +55,7 @@ import {
   windowRows,
   windowsForm,
 } from '../../components/exercise-windows'
+import { engineValidator } from '../../components/validators'
 import { CapTableService } from '../../services/cap-table.service'
 import { DraftsService } from '../../services/drafts.service'
 import { newEntityId } from '../../services/entity-id'
@@ -79,24 +87,42 @@ const label =
       </header>
       <tui-textfield tuiChevron [stringify]="stakeholderName">
         <label tuiLabel>Holder</label>
-        <input tuiComboBox formControlName="stakeholder_id" />
+        <input
+          tuiComboBox
+          formControlName="stakeholder_id"
+          [tuiValidator]="problems().stakeholder_id | tuiMapper: validator"
+        />
         <tui-data-list-wrapper
           *tuiDropdown
           [items]="stakeholderIds() | tuiFilterByInput"
         />
       </tui-textfield>
+      <tui-error formControlName="stakeholder_id" />
       <fieldset>
-        <tui-textfield>
-          <label tuiLabel>Issue date</label>
-          <input tuiInputDate formControlName="date" />
-          <tui-calendar *tuiDropdown />
-        </tui-textfield>
-        <tui-textfield>
-          <label tuiLabel>ID, or blank for {{ suggestedId() }}</label>
-          <input tuiInput formControlName="custom_id" />
-        </tui-textfield>
+        <div tuiForm="m">
+          <tui-textfield>
+            <label tuiLabel>Issue date</label>
+            <input
+              tuiInputDate
+              formControlName="date"
+              [tuiValidator]="problems().date | tuiMapper: validator"
+            />
+            <tui-calendar *tuiDropdown />
+          </tui-textfield>
+          <tui-error formControlName="date" />
+        </div>
+        <div tuiForm="m">
+          <tui-textfield>
+            <label tuiLabel>ID, or blank for {{ suggestedId() }}</label>
+            <input
+              tuiInput
+              formControlName="custom_id"
+              [tuiValidator]="problems().custom_id | tuiMapper: validator"
+            />
+          </tui-textfield>
+          <tui-error formControlName="custom_id" />
+        </div>
       </fieldset>
-      <tui-error formControlName="date" />
 
       @switch (kind) {
         @case ('stock') {
@@ -112,10 +138,7 @@ const label =
           </tui-textfield>
           <ng-container *ngTemplateOutlet="plan" />
           <ng-container
-            *ngTemplateOutlet="
-              amounts;
-              context: { $implicit: 'Price per share' }
-            "
+            *ngTemplateOutlet="amounts; context: { $implicit: priceLabel() }"
           />
           <ng-container *ngTemplateOutlet="vesting" />
         }
@@ -131,14 +154,15 @@ const label =
           </tui-textfield>
           <ng-container *ngTemplateOutlet="plan" />
           <ng-container
-            *ngTemplateOutlet="
-              amounts;
-              context: { $implicit: awardPriceLabel() }
-            "
+            *ngTemplateOutlet="amounts; context: { $implicit: priceLabel() }"
           />
           <tui-textfield>
             <label tuiLabel>Expires</label>
-            <input tuiInputDate formControlName="expiration_date" />
+            <input
+              tuiInputDate
+              formControlName="expiration_date"
+              [tuiValidator]="problems().expiration_date | tuiMapper: validator"
+            />
             <tui-calendar *tuiDropdown />
           </tui-textfield>
           <tui-error formControlName="expiration_date" />
@@ -149,7 +173,10 @@ const label =
             </h3>
           </div>
           @for (row of form.controls.windows.controls; track row) {
-            <fieldset [appExerciseWindow]="row"></fieldset>
+            <fieldset
+              [appExerciseWindow]="row"
+              [problem]="problems()[row.controls.reason.value]"
+            ></fieldset>
           }
           <ng-container *ngTemplateOutlet="vesting" />
           @if (option()) {
@@ -165,39 +192,76 @@ const label =
         }
         @case ('convertible') {
           <fieldset>
-            <tui-textfield>
-              <label tuiLabel>Investment</label>
-              <input tuiInput formControlName="price" />
-            </tui-textfield>
-            <tui-textfield>
-              <label tuiLabel>Currency</label>
-              <input tuiInput formControlName="currency" />
-            </tui-textfield>
+            <div tuiForm="m">
+              <tui-textfield>
+                <label tuiLabel>Investment</label>
+                <input
+                  tuiInput
+                  formControlName="price"
+                  [tuiValidator]="problems().price | tuiMapper: validator"
+                />
+              </tui-textfield>
+              <tui-error formControlName="price" />
+            </div>
+            <div tuiForm="m">
+              <tui-textfield>
+                <label tuiLabel>Currency</label>
+                <input
+                  tuiInput
+                  formControlName="currency"
+                  [tuiValidator]="problems().currency | tuiMapper: validator"
+                />
+              </tui-textfield>
+              <tui-error formControlName="currency" />
+            </div>
           </fieldset>
           <fieldset>
-            <tui-textfield>
-              <label tuiLabel>Valuation cap</label>
-              <input tuiInput formControlName="cap" />
-            </tui-textfield>
-            <tui-textfield>
-              <label tuiLabel>Discount (%)</label>
-              <input tuiInput formControlName="discount" />
-            </tui-textfield>
+            <div tuiForm="m">
+              <tui-textfield>
+                <label tuiLabel>Valuation cap</label>
+                <input
+                  tuiInput
+                  formControlName="cap"
+                  [tuiValidator]="problems().cap | tuiMapper: validator"
+                />
+              </tui-textfield>
+              <tui-error formControlName="cap" />
+            </div>
+            <div tuiForm="m">
+              <tui-textfield>
+                <label tuiLabel>Discount (%)</label>
+                <input
+                  tuiInput
+                  formControlName="discount"
+                  [tuiValidator]="problems().discount | tuiMapper: validator"
+                />
+              </tui-textfield>
+              <tui-error formControlName="discount" />
+            </div>
           </fieldset>
           <fieldset>
-            <tui-textfield
-              tuiChevron
-              [stringify]="timing"
-              [tuiTextfieldCleaner]="false"
-            >
-              <label tuiLabel>Cap is</label>
-              <input tuiSelect formControlName="timing" />
-              <tui-data-list-wrapper *tuiDropdown [items]="timings" />
-            </tui-textfield>
-            <tui-textfield>
-              <label tuiLabel>Seniority</label>
-              <input tuiInput formControlName="seniority" />
-            </tui-textfield>
+            <div tuiForm="m">
+              <tui-textfield
+                tuiChevron
+                [stringify]="timing"
+                [tuiTextfieldCleaner]="false"
+              >
+                <label tuiLabel>Cap is</label>
+                <input tuiSelect formControlName="timing" />
+                <tui-data-list-wrapper *tuiDropdown [items]="timings" />
+              </tui-textfield>
+            </div>
+            <div tuiForm="m">
+              <tui-textfield>
+                <label tuiLabel>Seniority</label>
+                <input
+                  tuiInput
+                  formControlName="seniority"
+                  [tuiValidator]="problems().seniority | tuiMapper: validator"
+                />
+              </tui-textfield>
+              <tui-error formControlName="seniority" />
+            </div>
           </fieldset>
           <label tuiLabel>
             <input type="checkbox" tuiCheckbox formControlName="mfn" />
@@ -207,23 +271,37 @@ const label =
         @case ('warrant') {
           <ng-container *ngTemplateOutlet="stockClass" />
           <ng-container
-            *ngTemplateOutlet="
-              amounts;
-              context: { $implicit: 'Exercise price' }
-            "
+            *ngTemplateOutlet="amounts; context: { $implicit: priceLabel() }"
           />
           <fieldset>
-            <tui-textfield>
-              <label tuiLabel>Purchase price</label>
-              <input tuiInput formControlName="purchase_price" />
-            </tui-textfield>
-            <tui-textfield>
-              <label tuiLabel>Expires</label>
-              <input tuiInputDate formControlName="expiration_date" />
-              <tui-calendar *tuiDropdown />
-            </tui-textfield>
+            <div tuiForm="m">
+              <tui-textfield>
+                <label tuiLabel>Purchase price</label>
+                <input
+                  tuiInput
+                  formControlName="purchase_price"
+                  [tuiValidator]="
+                    problems().purchase_price | tuiMapper: validator
+                  "
+                />
+              </tui-textfield>
+              <tui-error formControlName="purchase_price" />
+            </div>
+            <div tuiForm="m">
+              <tui-textfield>
+                <label tuiLabel>Expires</label>
+                <input
+                  tuiInputDate
+                  formControlName="expiration_date"
+                  [tuiValidator]="
+                    problems().expiration_date | tuiMapper: validator
+                  "
+                />
+                <tui-calendar *tuiDropdown />
+              </tui-textfield>
+              <tui-error formControlName="expiration_date" />
+            </div>
           </fieldset>
-          <tui-error formControlName="expiration_date" />
         }
       }
 
@@ -236,9 +314,14 @@ const label =
           <label tuiLabel>
             {{ kind === 'warrant' ? 'Exercisable for' : 'Stock class' }}
           </label>
-          <input tuiSelect formControlName="stock_class_id" />
+          <input
+            tuiSelect
+            formControlName="stock_class_id"
+            [tuiValidator]="problems().stock_class_id | tuiMapper: validator"
+          />
           <tui-data-list-wrapper *tuiDropdown [items]="classIds()" />
         </tui-textfield>
+        <tui-error formControlName="stock_class_id" />
       </ng-template>
       <ng-template #plan>
         <tui-textfield
@@ -264,27 +347,49 @@ const label =
       </ng-template>
       <ng-template #amounts let-price>
         <fieldset>
-          <tui-textfield>
-            <label tuiLabel>Quantity</label>
-            <input tuiInput formControlName="quantity" />
-          </tui-textfield>
-          <tui-textfield>
-            <label tuiLabel>{{ price }}</label>
-            <input tuiInput formControlName="price" />
-          </tui-textfield>
-          <tui-textfield>
-            <label tuiLabel>Currency</label>
-            <input tuiInput formControlName="currency" />
-          </tui-textfield>
+          <div tuiForm="m">
+            <tui-textfield>
+              <label tuiLabel>Quantity</label>
+              <input
+                tuiInput
+                formControlName="quantity"
+                [tuiValidator]="problems().quantity | tuiMapper: validator"
+              />
+            </tui-textfield>
+            <tui-error formControlName="quantity" />
+          </div>
+          <div tuiForm="m">
+            <tui-textfield>
+              <label tuiLabel>{{ price }}</label>
+              <input
+                tuiInput
+                formControlName="price"
+                [tuiValidator]="problems().price | tuiMapper: validator"
+              />
+            </tui-textfield>
+            <tui-error formControlName="price" />
+          </div>
+          <div tuiForm="m">
+            <tui-textfield>
+              <label tuiLabel>Currency</label>
+              <input
+                tuiInput
+                formControlName="currency"
+                [tuiValidator]="problems().currency | tuiMapper: validator"
+              />
+            </tui-textfield>
+            <tui-error formControlName="currency" />
+          </div>
         </fieldset>
       </ng-template>
 
       @if (
-        problem() ||
-          (form.pristine || saved?.current === false ? saved?.problem : null);
+        (form.pristine || saved?.current === false) && saved?.problem;
         as problem
       ) {
-        <div tuiNotification appearance="warning">{{ problem }}</div>
+        @if (!shownByField(problem)) {
+          <div tuiNotification appearance="warning">{{ problem }}</div>
+        }
       }
       @if (error(); as error) {
         <div tuiNotification appearance="negative">{{ error }}</div>
@@ -347,10 +452,12 @@ const label =
     TuiInput,
     TuiInputDate,
     TuiLabel,
+    TuiMapperPipe,
     TuiNotification,
     TuiSelect,
     TuiTextfield,
     TuiTitle,
+    TuiValidator,
   ],
 })
 export class DraftForm {
@@ -377,7 +484,6 @@ export class DraftForm {
     null,
   )
   protected readonly error = signal('')
-  private readonly attempted = signal(false)
   protected readonly issuanceTypes = Object.keys(ISSUANCE_TYPES)
   protected readonly issuanceType = label(ISSUANCE_TYPES)
   protected readonly compensationTypes = Object.keys(COMPENSATION_TYPES)
@@ -501,12 +607,27 @@ export class DraftForm {
   protected readonly option = computed(() =>
     isOptionType(this.fields().compensation_type),
   )
-  protected readonly awardPriceLabel = computed(() =>
-    isSar(this.fields().compensation_type) ? 'Base price' : 'Exercise price',
-  )
-  protected readonly problem = computed(() =>
-    this.attempted() ? draftInputProblem(this.fields()) : undefined,
-  )
+  protected readonly priceLabel = computed(() => draftPriceLabel(this.fields()))
+  protected readonly problems = computed(() => {
+    const pkg = this.capTable.package()
+    return pkg ? draftFieldProblems(pkg, this.fields()) : {}
+  })
+  protected readonly validator = engineValidator
+
+  protected shownByField(message: string): boolean {
+    const { windows, ...controls } = this.form.controls
+    return Object.entries(this.problems()).some(
+      ([field, problem]) =>
+        (problem === message ||
+          (isTerminationType(field) &&
+            windowProblemText(field, problem) === message)) &&
+        (
+          controls[field as keyof typeof controls] ??
+          windows.controls.find(row => row.controls.reason.value === field)
+            ?.controls.period
+        )?.touched,
+    )
+  }
 
   private defaultCurrency(): string {
     const price = this.capTable
@@ -540,9 +661,8 @@ export class DraftForm {
   }
 
   protected issue() {
-    this.attempted.set(true)
     tuiMarkControlAsTouchedAndValidate(this.form)
-    if (this.form.invalid || this.problem()) return
+    if (this.form.invalid || Object.keys(this.problems()).length) return
     return this.run('issuing', async () => {
       const issuance = await this.capTable.issueDraft(this.edit())
       const asOf = this.capTable.asOf()

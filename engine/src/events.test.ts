@@ -3,6 +3,7 @@ import { describe, test } from 'node:test'
 import {
   classAuthorization,
   classConversionRatio,
+  EVENT_NUMBERS,
   issuerAuthorization,
   classSplit,
   poolAdjustment,
@@ -45,6 +46,27 @@ const valid = (pkg: Package) => {
 }
 
 const approvals = { boardApproval: '', stockholderApproval: '' }
+
+test('event fields refuse invalid values by their own labels', () => {
+  assert.equal(
+    EVENT_NUMBERS.split.numerator.problem(''),
+    'Shares after is required',
+  )
+  assert.equal(EVENT_NUMBERS.split.numerator.problem('1.5'), undefined)
+  assert.equal(
+    EVENT_NUMBERS.split.denominator.problem('0'),
+    'For every … before must be a positive number',
+  )
+  assert.equal(
+    EVENT_NUMBERS.ratio.numerator.problem('many'),
+    'Converts into must be a positive number',
+  )
+  assert.equal(
+    EVENT_NUMBERS.reserved.shares.problem('1.5'),
+    'Reserved shares must be a whole number',
+  )
+  assert.equal(EVENT_NUMBERS.return.shares.problem('1.5'), undefined)
+})
 
 describe('stock class events', () => {
   test('a split scales the class, its plan and every security in it', () => {

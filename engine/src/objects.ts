@@ -296,10 +296,11 @@ const OBJECTS = {
           'Country of formation (ISO code)',
           'text',
         ),
+        problem: value =>
+          /^[A-Za-z]{2}$/.test(value)
+            ? undefined
+            : 'Country of formation (ISO code) must be a two-letter code',
         set: (object, value) => {
-          if (!/^[A-Za-z]{2}$/.test(value)) {
-            throw new EngineError('Country of formation is a two-letter code')
-          }
           object['country_of_formation'] = value.toUpperCase()
         },
       },
@@ -405,7 +406,7 @@ const OBJECTS = {
           pkg.stockClasses.some(
             c => c.id !== id && c.default_id_prefix === value,
           )
-            ? `Another class uses the prefix ${value}`
+            ? `Certificate prefix must be unique. Another class uses ${value}.`
             : undefined,
       },
       {
@@ -463,7 +464,7 @@ const OBJECTS = {
             ratioConversionRight(asClass(object))?.converts_to_stock_class_id,
           ),
         problem: (value, _pkg, id) =>
-          value === id ? 'A class cannot convert into itself' : undefined,
+          value === id ? 'Converts into must be another class' : undefined,
         set: (object, value, pkg) => {
           const right = ratioConversionRight(asClass(object))
           if (!value) {
@@ -618,10 +619,10 @@ function check(lens: Lens, value: string, pkg: Package, id?: string): void {
   const problem = lens.problem?.(value, pkg, id)
   if (problem) throw new EngineError(problem)
   if (lens.choices && !Object.hasOwn(lens.choices, value)) {
-    throw new EngineError(`Choose a ${lens.label.toLowerCase()}`)
+    throw new EngineError(`${lens.label} must be one of its options`)
   }
   if (lens.type === 'stockClass' && !findObject(pkg, 'stockClass', value)) {
-    throw new EngineError(`No stock class ${value}`)
+    throw new EngineError(`${lens.label} must be a stock class`)
   }
 }
 

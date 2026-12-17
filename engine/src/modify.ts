@@ -74,6 +74,8 @@ interface Lens extends IssuanceField {
   supports?(tx: Loose): boolean
   get(tx: Loose): string
   set(tx: Loose, value: string): void
+  /** Why a well-formed value is refused. */
+  problem?(value: string, pkg: Package): string | undefined
 }
 
 const ALL: SecurityKind[] = [
@@ -141,7 +143,13 @@ const safeMechanism = (tx: Loose) => {
 const hasSafeTerms = (tx: Loose) => !!safeMechanism(tx)
 
 const LENSES: Lens[] = [
-  field('custom_id', 'ID', 'text', ALL),
+  {
+    ...field('custom_id', 'ID', 'text', ALL),
+    problem: (value, pkg) =>
+      customIdTaken(pkg, value)
+        ? `ID must be unique. ${value} is already in use.`
+        : undefined,
+  },
   field('date', 'Issue date', 'date', ALL),
   field('stakeholder_id', 'Holder', 'stakeholder', ALL),
   field('stock_class_id', 'Stock class', 'stockClass', ['stock']),
@@ -299,6 +307,46 @@ export function issuanceFields(
   }))
 }
 
+/** The trimmed value when it changes the field, after checking it alone. */
+function checkedChange(
+  lens: Lens,
+  value: string,
+  pkg: Package,
+  original: Loose,
+): string | undefined {
+  const trimmed = value.trim()
+  if (trimmed === lens.get(original)) return undefined
+  checkField(lens, trimmed)
+  const problem = trimmed ? lens.problem?.(trimmed, pkg) : undefined
+  if (problem) throw new EngineError(problem)
+  return trimmed
+}
+
+/** Why each changed value would be refused on its own, by field key. */
+export function issuanceFieldProblems(
+  pkg: Package,
+  issuance: SecurityIssuance,
+  values: Record<string, string>,
+): Record<string, string> {
+  return Object.fromEntries(
+    lensesFor(issuance).flatMap(lens => {
+      if (!Object.hasOwn(values, lens.key)) return []
+      try {
+        checkedChange(
+          lens,
+          values[lens.key]!,
+          pkg,
+          issuance as unknown as Loose,
+        )
+        return []
+      } catch (error) {
+        if (error instanceof EngineError) return [[lens.key, error.message]]
+        throw error
+      }
+    }),
+  )
+}
+
 /**
  * The package with one issued security modified in place, and what changed. Amount edits keep
  * their currency. An acceptance cannot move to a different stakeholder. A retracted grant's
@@ -329,10 +377,8 @@ export function modifyIssuance(
   const original = before as unknown as Loose
   for (const lens of lenses) {
     if (!Object.hasOwn(changes, lens.key)) continue
-    const value = changes[lens.key]!.trim()
-    if (value === lens.get(original)) continue
-    checkField(lens, value)
-    lens.set(after, value)
+    const value = checkedChange(lens, changes[lens.key]!, pkg, original)
+    if (value !== undefined) lens.set(after, value)
   }
   const changed = changedFields(lenses, original, after)
   if (!changed.length) throw new EngineError('Nothing changed')
@@ -351,12 +397,6 @@ export function modifyIssuance(
     })
   ) {
     throw new EngineError('This grant determines vesting for an early exercise')
-  }
-  if (
-    modified.custom_id !== before.custom_id &&
-    customIdTaken(pkg, modified.custom_id)
-  ) {
-    throw new EngineError(`${modified.custom_id} is already in use`)
   }
   if (
     modified.stakeholder_id !== before.stakeholder_id &&

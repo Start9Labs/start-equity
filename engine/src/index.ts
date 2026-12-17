@@ -51,6 +51,7 @@ export {
 } from './documents.ts'
 export {
   isModificationReason,
+  issuanceFieldProblems,
   issuanceFields,
   MODIFICATION_REASONS,
   modificationProblem,
@@ -62,7 +63,8 @@ export {
 } from './modify.ts'
 export {
   defaultDraftWindows,
-  draftInputProblem,
+  draftFieldProblems,
+  draftPriceLabel,
   draftIssuance,
   draftPeriod,
   draftWindows,
@@ -70,6 +72,7 @@ export {
   isDraftKind,
   isDraftValue,
   suggestedCustomId,
+  type DraftField,
   type DraftValue,
   type DraftWindow,
 } from './draft.ts'
@@ -105,6 +108,7 @@ export {
   isTerminationType,
   terminate,
   TERMINATION_TYPES,
+  windowProblemText,
   type Termination,
   type TerminationEffect,
   type TerminationInput,
@@ -156,9 +160,11 @@ export {
   issuerAuthorization,
   classConversionRatio,
   classSplit,
+  EVENT_NUMBERS,
   poolAdjustment,
   poolReturn,
   retiredShares,
+  type EventKind,
   type SharesInput,
   type SplitInput,
 } from './events.ts'
@@ -169,6 +175,8 @@ export {
   convertibleConversion,
   isReversible,
   recordedConditions,
+  recordFieldProblem,
+  recordQuantity,
   repurchase,
   reverseRemoval,
   stockConversion,
@@ -179,6 +187,7 @@ export {
   type ConvertibleConversionInput,
   type NewId,
   type PendingCondition,
+  type RecordField,
   type RepurchaseInput,
   type StockConversionInput,
   type TransferInput,

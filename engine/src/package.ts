@@ -54,3 +54,13 @@ export const issuanceOf = (pkg: Package, securityId: string) =>
   )
 
 export class EngineError extends Error {}
+
+/** Returns an expected engine refusal and propagates unexpected errors. */
+export function engineProblem(check: () => unknown): string | undefined {
+  try {
+    check()
+  } catch (error) {
+    if (error instanceof EngineError) return error.message
+    throw error
+  }
+}

@@ -5,9 +5,9 @@ import {
   inject,
   input,
 } from '@angular/core'
-import { ratioConversionRight } from '@start-equity/engine'
+import { ratioConversionRight, type EventKind } from '@start-equity/engine'
 import { TuiDataList, TuiDialogService } from '@taiga-ui/core'
-import { EVENT, type EventKind } from '../../components/event'
+import { EVENT } from '../../components/event'
 import { OBJECT_FORM } from '../../components/object-form'
 import { CapTableService } from '../../services/cap-table.service'
 

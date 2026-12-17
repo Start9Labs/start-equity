@@ -355,7 +355,7 @@ option drafted in the plan starts with its windows and, given a term, the
 expiration the day before the term ends from the grant date. A date outside
 the OCF calendar is not proposed. The draft may change both defaults. Draft
 exercise windows take whole non-negative periods without the plan's cap.
-(`optionExpiration`, option-terms.ts; `draftInputProblem`, draft.ts)
+(`optionExpiration`, option-terms.ts; `draftFieldProblems`, draft.ts)
 
 **R-PLAN-10.** Applying a plan's windows writes a non-empty set of windows as
 clerical modifications on its outstanding options that record none. The write

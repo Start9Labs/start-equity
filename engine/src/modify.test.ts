@@ -4,6 +4,7 @@ import { referenceCompany } from './fixture/reference-company.ts'
 import { acceptance, retraction } from './issue.ts'
 import { snapshot } from './ledger.ts'
 import {
+  issuanceFieldProblems,
   issuanceFields,
   modificationProblem,
   modifyIssuance,
@@ -285,4 +286,30 @@ describe('modifying an issued security', () => {
       undefined,
     )
   })
+})
+
+test('each changed field says why its value is refused, and an unchanged one never is', () => {
+  const option = issuance('sec-opt-1')
+  const fields = Object.fromEntries(
+    issuanceFields(option).map(f => [f.key, f.value]),
+  )
+  assert.deepEqual(issuanceFieldProblems(referenceCompany, option, fields), {})
+  assert.deepEqual(
+    issuanceFieldProblems(referenceCompany, option, {
+      ...fields,
+      custom_id: 'CS-1',
+      quantity: 'many',
+      date: '',
+    }),
+    {
+      custom_id: 'ID must be unique. CS-1 is already in use.',
+      date: 'Issue date is required',
+      quantity: 'Quantity must be a number',
+    },
+  )
+  const broken = { ...option, quantity: 'many' }
+  assert.deepEqual(
+    issuanceFieldProblems(withIssuance(broken), broken, { quantity: 'many' }),
+    {},
+  )
 })

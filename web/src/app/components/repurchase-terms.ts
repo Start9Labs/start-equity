@@ -1,11 +1,12 @@
 import { NgTemplateOutlet } from '@angular/common'
-import { Component, inject, signal } from '@angular/core'
+import { Component, computed, inject, signal } from '@angular/core'
 import { toSignal } from '@angular/core/rxjs-interop'
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
 import { TERMINATION_TYPES } from '@start-equity/engine'
 import {
   describeRepurchaseTerms,
   REPURCHASE_PRICES,
+  repurchaseTermsFieldProblems,
   repurchaseTermsProblem,
   type PeriodType,
   type RepurchaseOverride,
@@ -16,9 +17,15 @@ import {
   type RepurchaseTermsSubject,
 } from '@start-equity/engine/repurchase'
 import {
+  TuiMapperPipe,
+  tuiMarkControlAsTouchedAndValidate,
+  TuiValidator,
+} from '@taiga-ui/cdk'
+import {
   TuiButton,
   TuiCheckbox,
   type TuiDialogContext,
+  TuiError,
   TuiInput,
   TuiLabel,
   TuiNotification,
@@ -33,7 +40,9 @@ import {
 } from '@taiga-ui/kit'
 import { TuiForm, TuiHeader } from '@taiga-ui/layout'
 import { injectContext, PolymorpheusComponent } from '@taiga-ui/polymorpheus'
+import { map } from 'rxjs'
 import { CapTableService } from '../services/cap-table.service'
+import { engineValidator } from './validators'
 import { PERIOD_TYPES, UNITS } from './exercise-windows'
 
 export interface RepurchaseTermsData {
@@ -92,7 +101,10 @@ const REASONS = Object.keys(TERMINATION_TYPES) as Reason[]
         <ng-container
           *ngTemplateOutlet="
             rightsFields;
-            context: { $implicit: form.controls.general }
+            context: {
+              $implicit: form.controls.general,
+              problems: problems().general,
+            }
           "
         />
         @for (
@@ -127,7 +139,10 @@ const REASONS = Object.keys(TERMINATION_TYPES) as Reason[]
           <ng-container
             *ngTemplateOutlet="
               rightsFields;
-              context: { $implicit: override.controls.rights }
+              context: {
+                $implicit: override.controls.rights,
+                problems: problems().overrides[i],
+              }
             "
           />
         }
@@ -144,7 +159,7 @@ const REASONS = Object.keys(TERMINATION_TYPES) as Reason[]
           </button>
         }
       }
-      <ng-template #rightsFields let-rights>
+      <ng-template #rightsFields let-rights let-problems="problems">
         @for (shares of sides; track shares) {
           @let side = rights.controls[shares];
           <tui-textfield
@@ -160,23 +175,29 @@ const REASONS = Object.keys(TERMINATION_TYPES) as Reason[]
           </tui-textfield>
           @if (side.controls.price.value !== 'NONE') {
             <fieldset>
-              <tui-textfield>
-                <label tuiLabel>Within</label>
-                <input
-                  tuiInput
-                  inputmode="numeric"
-                  [formControl]="side.controls.period"
-                />
-              </tui-textfield>
-              <tui-textfield
-                tuiChevron
-                [stringify]="unitName"
-                [tuiTextfieldCleaner]="false"
-              >
-                <label tuiLabel>Unit</label>
-                <input tuiSelect [formControl]="side.controls.unit" />
-                <tui-data-list-wrapper *tuiDropdown [items]="units" />
-              </tui-textfield>
+              <div tuiForm="m">
+                <tui-textfield>
+                  <label tuiLabel>Within</label>
+                  <input
+                    tuiInput
+                    inputmode="numeric"
+                    [formControl]="side.controls.period"
+                    [tuiValidator]="problems[shares] | tuiMapper: validator"
+                  />
+                </tui-textfield>
+                <tui-error [formControl]="side.controls.period" />
+              </div>
+              <div tuiForm="m">
+                <tui-textfield
+                  tuiChevron
+                  [stringify]="unitName"
+                  [tuiTextfieldCleaner]="false"
+                >
+                  <label tuiLabel>Unit</label>
+                  <input tuiSelect [formControl]="side.controls.unit" />
+                  <tui-data-list-wrapper *tuiDropdown [items]="units" />
+                </tui-textfield>
+              </div>
             </fieldset>
           }
         }
@@ -205,14 +226,17 @@ const REASONS = Object.keys(TERMINATION_TYPES) as Reason[]
     TuiCheckbox,
     TuiChevron,
     TuiDataListWrapper,
+    TuiError,
     TuiForm,
     TuiHeader,
     TuiInput,
     TuiLabel,
+    TuiMapperPipe,
     TuiNotification,
     TuiSelect,
     TuiTextfield,
     TuiTitle,
+    TuiValidator,
   ],
 })
 class RepurchaseTermsDialog {
@@ -265,9 +289,30 @@ class RepurchaseTermsDialog {
     ),
   })
 
-  protected readonly value = toSignal(this.form.valueChanges, {
-    initialValue: this.form.getRawValue(),
+  protected readonly value = toSignal(
+    this.form.valueChanges.pipe(map(() => this.form.getRawValue())),
+    { initialValue: this.form.getRawValue() },
+  )
+  private readonly terms = computed((): RepurchaseTerms | null => {
+    const value = this.value()
+    const overrides = value.overrides.map(o => ({
+      reason: o.reason,
+      ...this.toRights(o.rights),
+    }))
+    return value.own
+      ? {
+          ...this.toRights(value.general),
+          ...(overrides.length && { overrides }),
+        }
+      : null
   })
+  protected readonly problems = computed(() => {
+    const terms = this.terms()
+    return terms
+      ? repurchaseTermsFieldProblems(terms, this.data.terms)
+      : { general: {}, overrides: [] }
+  })
+  protected readonly validator = engineValidator
 
   protected addOverride() {
     const used = new Set(
@@ -301,23 +346,16 @@ class RepurchaseTermsDialog {
   }
 
   protected async submit() {
-    const value = this.form.getRawValue()
-    const overrides = value.overrides.map(o => ({
-      reason: o.reason,
-      ...this.toRights(o.rights),
-    }))
-    const terms: RepurchaseTerms | null = value.own
-      ? {
-          ...this.toRights(value.general),
-          ...(overrides.length && { overrides }),
-        }
-      : null
+    tuiMarkControlAsTouchedAndValidate(this.form)
+    const { general, overrides } = this.problems()
+    if ([general, ...overrides].some(p => Object.keys(p).length)) return
+    const terms = this.terms()
     const cleared =
       terms &&
       this.data.subject === 'plan' &&
       !terms.unvested &&
       !terms.vested &&
-      !overrides.length
+      !terms.overrides
     const problem =
       terms && !cleared ? repurchaseTermsProblem(terms) : undefined
     if (problem) {

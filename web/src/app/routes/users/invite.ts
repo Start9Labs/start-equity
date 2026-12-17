@@ -4,7 +4,6 @@ import {
   type AbstractControl,
   NonNullableFormBuilder,
   ReactiveFormsModule,
-  Validators,
 } from '@angular/forms'
 import type { Stakeholder } from '@start-equity/engine'
 import { tuiMarkControlAsTouchedAndValidate } from '@taiga-ui/cdk'
@@ -40,6 +39,7 @@ import {
 } from '../../services/api.service'
 import { CapTableService } from '../../services/cap-table.service'
 import { UsersService } from '../../services/users.service'
+import { email, required } from '../../components/validators'
 
 const ROLES: Record<Role, string> = {
   holder: 'Holder: sees their own equity',
@@ -182,8 +182,7 @@ const emailOf = ({ contact_info, primary_contact }: Stakeholder) =>
   `,
   providers: [
     tuiValidationErrorsProvider({
-      required: 'Required',
-      email: 'Not an email address',
+      required: 'Stakeholder is required',
     }),
   ],
   imports: [
@@ -244,7 +243,7 @@ class Invite {
       this.context.data.stakeholder
         ? emailOf(this.context.data.stakeholder)
         : '',
-      [Validators.required, Validators.email],
+      [required('Email'), email('Email')],
     ],
   })
   protected readonly holder = toSignal(

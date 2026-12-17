@@ -1,9 +1,5 @@
 import { Component, inject, resource, signal } from '@angular/core'
-import {
-  NonNullableFormBuilder,
-  ReactiveFormsModule,
-  Validators,
-} from '@angular/forms'
+import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
 import { ActivatedRoute, Router, RouterLink } from '@angular/router'
 import { WA_IS_MOBILE } from '@ng-web-apis/platform'
 import { TuiAutoFocus, tuiMarkControlAsTouchedAndValidate } from '@taiga-ui/cdk'
@@ -15,13 +11,13 @@ import {
   TuiNotification,
   TuiTextfield,
   TuiTitle,
-  tuiValidationErrorsProvider,
 } from '@taiga-ui/core'
 import { TuiButtonLoading, TuiPassword } from '@taiga-ui/kit'
 import { TuiCardLarge, TuiForm, TuiHeader } from '@taiga-ui/layout'
 import { ApiError, ApiService } from '../../services/api.service'
 import { SessionService } from '../../services/session.service'
 import { Logo } from '../../components/logo'
+import { required } from '../../components/validators'
 
 const SSO_PROBLEMS: Record<string, string> = {
   unavailable: 'Single sign-on is not set up on this server.',
@@ -105,7 +101,6 @@ const SSO_PROBLEMS: Record<string, string> = {
       inline-size: min(24rem, 100% - 2rem);
     }
   `,
-  providers: [tuiValidationErrorsProvider({ required: 'Required' })],
   imports: [
     Logo,
     RouterLink,
@@ -143,8 +138,8 @@ export default class SignIn {
   protected readonly loading = signal(false)
   protected readonly error = signal('')
   protected readonly form = inject(NonNullableFormBuilder).group({
-    username: ['', Validators.required],
-    password: ['', Validators.required],
+    username: ['', required('Username or email')],
+    password: ['', required('Password')],
   })
 
   protected async signIn(): Promise<void> {

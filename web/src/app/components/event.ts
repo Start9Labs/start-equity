@@ -1,22 +1,25 @@
 import { Component, computed, inject, signal } from '@angular/core'
 import { toSignal } from '@angular/core/rxjs-interop'
-import {
-  NonNullableFormBuilder,
-  ReactiveFormsModule,
-  Validators,
-} from '@angular/forms'
+import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
 import {
   classAuthorization,
   classConversionRatio,
   classSplit,
+  EVENT_NUMBERS,
   issuerAuthorization,
   poolAdjustment,
   poolReturn,
   retiredShares,
   snapshot,
+  type EventKind,
   type Transaction,
 } from '@start-equity/engine'
-import { TuiDay, tuiMarkControlAsTouchedAndValidate } from '@taiga-ui/cdk'
+import {
+  TuiDay,
+  TuiMapperPipe,
+  tuiMarkControlAsTouchedAndValidate,
+  TuiValidator,
+} from '@taiga-ui/cdk'
 import {
   TuiButton,
   type TuiDialogContext,
@@ -25,7 +28,6 @@ import {
   TuiNotification,
   TuiTextfield,
   TuiTitle,
-  tuiValidationErrorsProvider,
 } from '@taiga-ui/core'
 import {
   TuiButtonLoading,
@@ -36,12 +38,11 @@ import {
 } from '@taiga-ui/kit'
 import { TuiForm, TuiHeader } from '@taiga-ui/layout'
 import { injectContext, PolymorpheusComponent } from '@taiga-ui/polymorpheus'
+import { map, startWith } from 'rxjs'
 import { formatQuantity } from '../pipes/format'
 import { CapTableService } from '../services/cap-table.service'
 import { newEntityId } from '../services/entity-id'
-
-export type EventKind =
-  'split' | 'ratio' | 'authorized' | 'issuer' | 'reserved' | 'return'
+import { engineValidator, required } from './validators'
 
 export interface EventData {
   kind: EventKind
@@ -91,28 +92,34 @@ const EXPLANATIONS: Record<EventKind, string> = {
         <tui-calendar *tuiDropdown />
       </tui-textfield>
       <tui-error formControlName="date" />
-      @if (ratio) {
+      @if (ratio; as ratio) {
         <fieldset>
-          <tui-textfield>
-            <label tuiLabel>
-              {{ data.kind === 'split' ? 'Shares after' : 'Converts into' }}
-            </label>
-            <input tuiInput inputmode="decimal" formControlName="numerator" />
-          </tui-textfield>
-          <tui-textfield>
-            <label tuiLabel>
-              {{
-                data.kind === 'split'
-                  ? 'For every … before'
-                  : 'For every … of the class'
-              }}
-            </label>
-            <input tuiInput inputmode="decimal" formControlName="denominator" />
-          </tui-textfield>
+          <div tuiForm="m">
+            <tui-textfield>
+              <label tuiLabel>{{ ratio.numerator.label }}</label>
+              <input
+                tuiInput
+                inputmode="decimal"
+                formControlName="numerator"
+                [tuiValidator]="problems().numerator | tuiMapper: validator"
+              />
+            </tui-textfield>
+            <tui-error formControlName="numerator" />
+          </div>
+          <div tuiForm="m">
+            <tui-textfield>
+              <label tuiLabel>{{ ratio.denominator.label }}</label>
+              <input
+                tuiInput
+                inputmode="decimal"
+                formControlName="denominator"
+                [tuiValidator]="problems().denominator | tuiMapper: validator"
+              />
+            </tui-textfield>
+            <tui-error formControlName="denominator" />
+          </div>
         </fieldset>
-        <tui-error formControlName="numerator" />
-        <tui-error formControlName="denominator" />
-      } @else {
+      } @else if (shares; as shares) {
         @if (data.kind === 'return') {
           <tui-textfield
             tuiChevron
@@ -126,11 +133,12 @@ const EXPLANATIONS: Record<EventKind, string> = {
           <tui-error formControlName="security_id" />
         }
         <tui-textfield>
-          <label tuiLabel>{{ sharesLabel }}</label>
+          <label tuiLabel>{{ shares.label }}</label>
           <input
             tuiInput
             [attr.inputmode]="data.kind === 'return' ? 'decimal' : 'numeric'"
             formControlName="shares"
+            [tuiValidator]="problems().shares | tuiMapper: validator"
           />
         </tui-textfield>
         <tui-error formControlName="shares" />
@@ -165,7 +173,6 @@ const EXPLANATIONS: Record<EventKind, string> = {
       </footer>
     </form>
   `,
-  providers: [tuiValidationErrorsProvider({ required: 'Required' })],
   imports: [
     ReactiveFormsModule,
     TuiButton,
@@ -177,10 +184,12 @@ const EXPLANATIONS: Record<EventKind, string> = {
     TuiHeader,
     TuiInput,
     TuiInputDate,
+    TuiMapperPipe,
     TuiNotification,
     TuiSelect,
     TuiTextfield,
     TuiTitle,
+    TuiValidator,
   ],
 })
 class CapTableEvent {
@@ -193,12 +202,10 @@ class CapTableEvent {
   protected readonly data = this.context.data
   protected readonly titles = TITLES
   protected readonly explanations = EXPLANATIONS
-  protected readonly sharesLabel =
-    this.data.kind === 'reserved'
-      ? 'Reserved shares'
-      : this.data.kind === 'authorized' || this.data.kind === 'issuer'
-        ? 'Authorized shares'
-        : 'Shares'
+  private readonly numbers = EVENT_NUMBERS[this.data.kind]
+  protected readonly ratio = 'numerator' in this.numbers ? this.numbers : null
+  protected readonly shares =
+    'shares' in this.numbers ? this.numbers.shares : null
   private readonly initiallyRetired =
     this.data.kind === 'return'
       ? retiredShares(this.capTable.snapshot()!, this.data.id)
@@ -206,29 +213,42 @@ class CapTableEvent {
 
   protected readonly saving = signal(false)
   protected readonly error = signal('')
-  protected readonly ratio =
-    this.data.kind === 'split' || this.data.kind === 'ratio'
   protected readonly form = inject(NonNullableFormBuilder).group({
     date: [
       TuiDay.jsonParse(this.capTable.asOf()) as TuiDay | null,
-      Validators.required,
+      required('Date'),
     ],
-    numerator: ['', this.ratio ? Validators.required : []],
-    denominator: ['', this.ratio ? Validators.required : []],
+    numerator: [''],
+    denominator: [''],
     shares: [
       this.data.kind === 'return'
         ? (this.initiallyRetired[0]?.shares ?? '')
         : (this.data.current ?? ''),
-      this.ratio ? [] : Validators.required,
     ],
     security_id: [
       this.initiallyRetired[0]?.securityId ?? '',
-      this.data.kind === 'return' ? Validators.required : [],
+      this.data.kind === 'return' ? required('From') : [],
     ],
     board_approval: [null as TuiDay | null],
     stockholder_approval: [null as TuiDay | null],
   })
 
+  private readonly value = toSignal(
+    this.form.valueChanges.pipe(
+      startWith(null),
+      map(() => this.form.getRawValue()),
+    ),
+    { requireSync: true },
+  )
+  protected readonly problems = computed(() => {
+    const { numerator, denominator, shares } = this.value()
+    return {
+      numerator: this.ratio?.numerator.problem(numerator),
+      denominator: this.ratio?.denominator.problem(denominator),
+      shares: this.shares?.problem(shares),
+    }
+  })
+  protected readonly validator = engineValidator
   private readonly date = toSignal(this.form.controls.date.valueChanges, {
     initialValue: this.form.controls.date.value,
   })
@@ -249,7 +269,8 @@ class CapTableEvent {
 
   protected async submit() {
     tuiMarkControlAsTouchedAndValidate(this.form)
-    if (this.form.invalid) return
+    if (this.form.invalid || Object.values(this.problems()).some(Boolean))
+      return
     this.saving.set(true)
     this.error.set('')
     try {

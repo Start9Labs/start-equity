@@ -1,4 +1,5 @@
-import { Component, inject, signal } from '@angular/core'
+import { Component, computed, inject, signal } from '@angular/core'
+import { toSignal } from '@angular/core/rxjs-interop'
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
 import {
   draftPeriod,
@@ -6,12 +7,19 @@ import {
   type PeriodType,
 } from '@start-equity/engine'
 import {
+  optionTermsFieldProblems,
   optionTermsProblem,
   type OptionTerms,
 } from '@start-equity/engine/option-terms'
 import {
+  TuiMapperPipe,
+  tuiMarkControlAsTouchedAndValidate,
+  TuiValidator,
+} from '@taiga-ui/cdk'
+import {
   TuiButton,
   type TuiDialogContext,
+  TuiError,
   TuiInput,
   TuiLabel,
   TuiNotification,
@@ -26,7 +34,9 @@ import {
 } from '@taiga-ui/kit'
 import { TuiForm, TuiHeader } from '@taiga-ui/layout'
 import { injectContext, PolymorpheusComponent } from '@taiga-ui/polymorpheus'
+import { map, startWith } from 'rxjs'
 import { CapTableService } from '../services/cap-table.service'
+import { engineValidator } from './validators'
 import {
   EXERCISE_WINDOW_HELP,
   ExerciseWindow,
@@ -55,23 +65,36 @@ export interface OptionTermsData {
     </header>
     <form tuiForm="m" [formGroup]="form" (submit.prevent)="submit()">
       @for (row of form.controls.windows.controls; track row) {
-        <fieldset [appExerciseWindow]="row"></fieldset>
+        <fieldset
+          [appExerciseWindow]="row"
+          [problem]="problems()[row.controls.reason.value]"
+        ></fieldset>
       }
       <fieldset formGroupName="term">
         <legend>Option term</legend>
-        <tui-textfield>
-          <label tuiLabel>Expires after</label>
-          <input tuiInput inputmode="numeric" formControlName="period" />
-        </tui-textfield>
-        <tui-textfield
-          tuiChevron
-          [stringify]="unitName"
-          [tuiTextfieldCleaner]="false"
-        >
-          <label tuiLabel>Unit</label>
-          <input tuiSelect formControlName="period_type" />
-          <tui-data-list-wrapper *tuiDropdown [items]="units" />
-        </tui-textfield>
+        <div tuiForm="m">
+          <tui-textfield>
+            <label tuiLabel>Expires after</label>
+            <input
+              tuiInput
+              inputmode="numeric"
+              formControlName="period"
+              [tuiValidator]="problems().term | tuiMapper: validator"
+            />
+          </tui-textfield>
+          <tui-error formControlName="period" />
+        </div>
+        <div tuiForm="m">
+          <tui-textfield
+            tuiChevron
+            [stringify]="unitName"
+            [tuiTextfieldCleaner]="false"
+          >
+            <label tuiLabel>Unit</label>
+            <input tuiSelect formControlName="period_type" />
+            <tui-data-list-wrapper *tuiDropdown [items]="units" />
+          </tui-textfield>
+        </div>
       </fieldset>
       @if (error(); as error) {
         <div tuiNotification appearance="negative">{{ error }}</div>
@@ -96,14 +119,17 @@ export interface OptionTermsData {
     TuiButtonLoading,
     TuiChevron,
     TuiDataListWrapper,
+    TuiError,
     TuiForm,
     TuiHeader,
     TuiInput,
     TuiLabel,
+    TuiMapperPipe,
     TuiNotification,
     TuiSelect,
     TuiTextfield,
     TuiTitle,
+    TuiValidator,
   ],
 })
 class OptionTermsDialog {
@@ -130,13 +156,31 @@ class OptionTermsDialog {
     }),
   })
 
+  private readonly terms = toSignal(
+    this.form.valueChanges.pipe(
+      startWith(null),
+      map((): OptionTerms => {
+        const { windows, term } = this.form.getRawValue()
+        return {
+          windows: draftWindows(filledWindows(windows)),
+          term: term.period
+            ? { ...term, period: draftPeriod(term.period) }
+            : null,
+        }
+      }),
+    ),
+    { requireSync: true },
+  )
+  protected readonly problems = computed(() =>
+    optionTermsFieldProblems(this.terms(), this.data.terms),
+  )
+  protected readonly validator = engineValidator
+
   protected async submit() {
     if (this.saving()) return
-    const { windows, term } = this.form.getRawValue()
-    const terms: OptionTerms = {
-      windows: draftWindows(filledWindows(windows)),
-      term: term.period ? { ...term, period: draftPeriod(term.period) } : null,
-    }
+    tuiMarkControlAsTouchedAndValidate(this.form)
+    if (Object.keys(this.problems()).length) return
+    const terms = this.terms()
     const problem = optionTermsProblem(terms)
     if (problem) {
       this.error.set(problem)

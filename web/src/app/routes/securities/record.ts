@@ -1,10 +1,6 @@
 import { Component, computed, inject, signal } from '@angular/core'
 import { toSignal } from '@angular/core/rxjs-interop'
-import {
-  NonNullableFormBuilder,
-  ReactiveFormsModule,
-  Validators,
-} from '@angular/forms'
+import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
 import {
   cancellation,
   dec,
@@ -13,6 +9,8 @@ import {
   convertibleClasses,
   convertibleConversion,
   recordedConditions,
+  recordFieldProblem,
+  recordQuantity,
   repurchase,
   issuanceOf,
   returnsToPoolByDefault,
@@ -23,11 +21,17 @@ import {
   vestingAcceleration,
   vestingTrigger,
   type PendingCondition,
+  type RecordField,
   type SecurityView,
   type Transaction,
 } from '@start-equity/engine'
 import type { OpenRepurchaseRight } from '@start-equity/engine/repurchase'
-import { TuiDay, tuiMarkControlAsTouchedAndValidate } from '@taiga-ui/cdk'
+import {
+  TuiDay,
+  TuiMapperPipe,
+  tuiMarkControlAsTouchedAndValidate,
+  TuiValidator,
+} from '@taiga-ui/cdk'
 import {
   TuiButton,
   TuiCheckbox,
@@ -38,7 +42,6 @@ import {
   TuiNotification,
   TuiTextfield,
   TuiTitle,
-  tuiValidationErrorsProvider,
 } from '@taiga-ui/core'
 import {
   TuiButtonLoading,
@@ -50,6 +53,8 @@ import {
 } from '@taiga-ui/kit'
 import { TuiForm, TuiHeader } from '@taiga-ui/layout'
 import { injectContext, PolymorpheusComponent } from '@taiga-ui/polymorpheus'
+import { map, startWith } from 'rxjs'
+import { engineValidator, required } from '../../components/validators'
 import { rightText } from '../../components/repurchase-right'
 import { formatQuantity } from '../../pipes/format'
 import { CapTableService } from '../../services/cap-table.service'
@@ -116,7 +121,14 @@ const CONVERTIBLE_CONVERSION: Field[] = [
   'reason',
 ]
 
-const OPTIONAL = new Set<Field>(['consideration', 'return_to_pool'])
+const LABELS = {
+  date: 'Date',
+  stakeholder_id: 'To',
+  trigger_id: 'Converts under',
+  stock_class_id: 'Into',
+  reason: 'Reason',
+  condition: 'Condition',
+} satisfies Partial<Record<Field, string>>
 
 const removalName = (objectType: string) =>
   objectType === 'TX_STOCK_REPURCHASE' ? 'repurchase' : 'cancellation'
@@ -180,7 +192,12 @@ const removalName = (objectType: string) =>
       @if (fields.has('shares')) {
         <tui-textfield>
           <label tuiLabel>Shares</label>
-          <input tuiInput inputmode="numeric" formControlName="shares" />
+          <input
+            tuiInput
+            inputmode="numeric"
+            formControlName="shares"
+            [tuiValidator]="problems().shares | tuiMapper: validator"
+          />
         </tui-textfield>
         <tui-error formControlName="shares" />
       }
@@ -198,21 +215,35 @@ const removalName = (objectType: string) =>
       @if (!right && fields.has('quantity')) {
         <tui-textfield>
           <label tuiLabel>{{ quantityLabel }}</label>
-          <input tuiInput inputmode="decimal" formControlName="quantity" />
+          <input
+            tuiInput
+            inputmode="decimal"
+            formControlName="quantity"
+            [tuiValidator]="problems().quantity | tuiMapper: validator"
+          />
         </tui-textfield>
         <tui-error formControlName="quantity" />
       }
       @if (!right && fields.has('price')) {
         <tui-textfield>
           <label tuiLabel>Price per share ({{ currency }})</label>
-          <input tuiInput inputmode="decimal" formControlName="price" />
+          <input
+            tuiInput
+            inputmode="decimal"
+            formControlName="price"
+            [tuiValidator]="problems().price | tuiMapper: validator"
+          />
         </tui-textfield>
         <tui-error formControlName="price" />
       }
       @if (fields.has('custom_id')) {
         <tui-textfield>
           <label tuiLabel>New certificate ID</label>
-          <input tuiInput formControlName="custom_id" />
+          <input
+            tuiInput
+            formControlName="custom_id"
+            [tuiValidator]="problems().custom_id | tuiMapper: validator"
+          />
         </tui-textfield>
         <tui-error formControlName="custom_id" />
       }
@@ -257,7 +288,6 @@ const removalName = (objectType: string) =>
       </footer>
     </form>
   `,
-  providers: [tuiValidationErrorsProvider({ required: 'Required' })],
   imports: [
     ReactiveFormsModule,
     TuiButton,
@@ -272,10 +302,12 @@ const removalName = (objectType: string) =>
     TuiHeader,
     TuiInput,
     TuiInputDate,
+    TuiMapperPipe,
     TuiNotification,
     TuiSelect,
     TuiTextfield,
     TuiTitle,
+    TuiValidator,
   ],
 })
 class RecordTransaction {
@@ -317,10 +349,11 @@ class RecordTransaction {
     this.action === 'cancel' || this.action === 'reverse'
   protected readonly currency =
     this.security.currency ?? this.security.price?.currency ?? 'USD'
+  private readonly quantity = recordQuantity(this.security.kind)
   protected readonly quantityLabel =
-    this.security.kind === 'convertible'
-      ? `Amount (${this.security.currency})`
-      : 'Shares'
+    this.quantity.field === 'amount'
+      ? `${this.quantity.label} (${this.currency})`
+      : this.quantity.label
   protected readonly plan = this.stockPlan?.plan_name
   protected readonly conditions = recordedConditions(
     this.pkg,
@@ -398,13 +431,11 @@ class RecordTransaction {
             : this.action === 'accelerate'
               ? this.security.accelerable
               : this.security.outstanding),
-      this.required('quantity'),
     ],
     price: [
       (this.right
         ? this.right.pricePerShare?.amount
         : this.security.price?.amount) ?? '',
-      this.required('price'),
     ],
     custom_id: [
       this.action === 'transfer' ||
@@ -419,11 +450,10 @@ class RecordTransaction {
               '',
           )
         : '',
-      this.required('custom_id'),
     ],
     trigger_id: [this.triggerIds[0] ?? '', this.required('trigger_id')],
     stock_class_id: ['', this.required('stock_class_id')],
-    shares: ['', this.required('shares')],
+    shares: [''],
     consideration: [''],
     reason: [
       this.right?.price === 'FORFEIT' ? 'Forfeited at termination' : '',
@@ -435,6 +465,33 @@ class RecordTransaction {
     condition: [this.conditions[0] ?? null, this.required('condition')],
   })
 
+  private readonly value = toSignal(
+    this.form.valueChanges.pipe(
+      startWith(null),
+      map(() => this.form.getRawValue()),
+    ),
+    { requireSync: true },
+  )
+  protected readonly problems = computed(() => {
+    const { quantity, shares, price, custom_id } = this.value()
+    const check = (key: Field, field: RecordField, value: string) =>
+      this.fields.has(key)
+        ? recordFieldProblem(this.pkg, field, value)
+        : undefined
+    return {
+      quantity: this.right
+        ? undefined
+        : check(
+            'quantity',
+            this.action === 'exercise' ? 'options' : this.quantity.field,
+            quantity,
+          ),
+      shares: check('shares', 'shares', shares),
+      price: this.right ? undefined : check('price', 'price', price),
+      custom_id: check('custom_id', 'custom_id', custom_id),
+    }
+  })
+  protected readonly validator = engineValidator
   private readonly date = toSignal(this.form.controls.date.valueChanges, {
     initialValue: this.form.controls.date.value,
   })
@@ -468,15 +525,14 @@ class RecordTransaction {
       : 'Vested shares convert at the ratio on the transaction date.'
   }
 
-  private required(field: Field) {
-    return this.fields.has(field) && !OPTIONAL.has(field)
-      ? Validators.required
-      : []
+  private required(field: keyof typeof LABELS) {
+    return this.fields.has(field) ? required(LABELS[field]) : []
   }
 
   protected async submit() {
     tuiMarkControlAsTouchedAndValidate(this.form)
-    if (this.form.invalid) return
+    if (this.form.invalid || Object.values(this.problems()).some(Boolean))
+      return
     this.saving.set(true)
     this.error.set('')
     try {

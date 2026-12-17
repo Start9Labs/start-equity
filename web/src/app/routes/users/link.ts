@@ -1,9 +1,5 @@
 import { Component, inject, signal } from '@angular/core'
-import {
-  NonNullableFormBuilder,
-  ReactiveFormsModule,
-  Validators,
-} from '@angular/forms'
+import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
 import type { Stakeholder } from '@start-equity/engine'
 import { tuiMarkControlAsTouchedAndValidate } from '@taiga-ui/cdk'
 import {
@@ -14,7 +10,6 @@ import {
   TuiNotification,
   TuiTextfield,
   TuiTitle,
-  tuiValidationErrorsProvider,
 } from '@taiga-ui/core'
 import {
   TuiButtonLoading,
@@ -27,6 +22,7 @@ import { injectContext, PolymorpheusComponent } from '@taiga-ui/polymorpheus'
 import type { User } from '../../services/api.service'
 import { CapTableService } from '../../services/cap-table.service'
 import { UsersService } from '../../services/users.service'
+import { required } from '../../components/validators'
 
 @Component({
   template: `
@@ -65,7 +61,6 @@ import { UsersService } from '../../services/users.service'
       </footer>
     </form>
   `,
-  providers: [tuiValidationErrorsProvider({ required: 'Required' })],
   imports: [
     ReactiveFormsModule,
     TuiButton,
@@ -92,7 +87,7 @@ class Link {
   protected readonly loading = signal(false)
   protected readonly error = signal('')
   protected readonly form = inject(NonNullableFormBuilder).group({
-    stakeholder: [null as Stakeholder | null, Validators.required],
+    stakeholder: [null as Stakeholder | null, required('Stakeholder')],
   })
 
   protected async link() {
