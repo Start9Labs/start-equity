@@ -8,8 +8,8 @@ import {
 } from '@taiga-ui/core'
 import { TuiBlockStatus, TuiHeader } from '@taiga-ui/layout'
 import { Documents } from '../../components/documents'
+import { InfoCard, type InfoGroup } from '../../components/info-card'
 import { OBJECT_FORM } from '../../components/object-form'
-import { Tiles, type Tile } from '../../components/tiles'
 import { formatMoney } from '../../pipes/format'
 import { CapTableService } from '../../services/cap-table.service'
 import { SessionService } from '../../services/session.service'
@@ -18,12 +18,7 @@ import { SessionService } from '../../services/session.service'
   template: `
     @if (valuation(); as valuation) {
       <header tuiHeader>
-        <hgroup tuiTitle>
-          <h2>{{ title() }}</h2>
-          @if (valuation.provider) {
-            <span tuiSubtitle>By {{ valuation.provider }}</span>
-          }
-        </hgroup>
+        <h2 tuiTitle>{{ title() }}</h2>
         @if (admin()) {
           <aside tuiAccessories>
             <button
@@ -37,7 +32,7 @@ import { SessionService } from '../../services/session.service'
           </aside>
         }
       </header>
-      <section [appTiles]="tiles()"></section>
+      <section [appInfoCard]="info()"></section>
       <app-documents title="Documents" [target]="documentTarget()" />
     } @else if (service.package()) {
       <tui-block-status size="l">
@@ -52,14 +47,9 @@ import { SessionService } from '../../services/session.service'
       <tui-loader size="l" />
     }
   `,
-  styles: `
-    section {
-      margin-block-end: 1rem;
-    }
-  `,
   imports: [
     Documents,
-    Tiles,
+    InfoCard,
     TuiBlockStatus,
     TuiButton,
     TuiHeader,
@@ -88,25 +78,43 @@ export default class ValuationDetail {
     kind: 'valuation',
     valuationId: this.id(),
   }))
-  protected readonly tiles = computed((): Tile[] => {
+  protected readonly info = computed((): InfoGroup[] => {
     const valuation = this.valuation()
     if (!valuation) return []
+    const classId = valuation.stock_class_id
     return [
       {
-        label: 'Price per share',
-        value: formatMoney(valuation.price_per_share),
+        heading: 'Valuation',
+        rows: [
+          { label: 'Type', value: valuation.valuation_type },
+          { label: 'Provider', value: valuation.provider ?? '' },
+          { label: 'Effective', value: valuation.effective_date },
+        ],
       },
       {
-        label: 'Stock class',
-        value:
-          this.service.classNames().get(valuation.stock_class_id) ??
-          valuation.stock_class_id,
+        heading: 'Price',
+        rows: [
+          {
+            label: 'Stock class',
+            value: this.service.classNames().get(classId) ?? classId,
+            link: ['/stock-classes', classId],
+          },
+          {
+            label: 'Price per share',
+            value: formatMoney(valuation.price_per_share),
+          },
+        ],
       },
-      { label: 'Effective', value: valuation.effective_date },
-      ...(valuation.board_approval_date
-        ? [{ label: 'Board approval', value: valuation.board_approval_date }]
-        : []),
-      { label: 'Type', value: valuation.valuation_type },
+      {
+        heading: 'Approval',
+        rows: [
+          { label: 'Board', value: valuation.board_approval_date ?? '' },
+          {
+            label: 'Stockholders',
+            value: valuation.stockholder_approval_date ?? '',
+          },
+        ],
+      },
     ]
   })
 

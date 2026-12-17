@@ -207,20 +207,34 @@ export const REPURCHASE_PRICE_LABELS: Record<RepurchasePrice, string> = {
   FORFEIT: 'forfeited',
 }
 
-const describeRights = ({ unvested, vested }: RepurchaseRights) => {
+/** One right's price and period, e.g. "at cost, within 90 days", or "no right". */
+export const describeRepurchaseRight = (
+  right: RepurchaseRight | null,
+): string => {
+  if (!right) return 'no right'
+  const price = REPURCHASE_PRICE_LABELS[right.price]
+  return right.price === 'FORFEIT' && right.period === 0
+    ? price
+    : `${price}, within ${describePeriod(right.period, right.period_type)}`
+}
+
+/** Both rights in words, e.g. "Unvested at cost, within 90 days; vested: no right". */
+export const describeRepurchaseRights = ({
+  unvested,
+  vested,
+}: RepurchaseRights): string => {
   const part = (shares: string, right: RepurchaseRight | null) =>
-    !right
-      ? `${shares}: no right`
-      : `${shares} ${REPURCHASE_PRICE_LABELS[right.price]}, within ${describePeriod(right.period, right.period_type)}`
+    `${shares}${right ? ' ' : ': '}${describeRepurchaseRight(right)}`
   return `${part('Unvested', unvested)}; ${part('vested', vested)}`
 }
 
 /** The terms in words, for the change log and summaries. */
 export const describeRepurchaseTerms = (terms: RepurchaseTerms): string =>
   [
-    describeRights(terms),
+    describeRepurchaseRights(terms),
     ...(terms.overrides ?? []).map(
-      o => `${TERMINATION_TYPES[o.reason]}: ${describeRights(o).toLowerCase()}`,
+      o =>
+        `${TERMINATION_TYPES[o.reason]}: ${describeRepurchaseRights(o).toLowerCase()}`,
     ),
   ].join('. ')
 

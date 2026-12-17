@@ -24,7 +24,7 @@ export const UNITS: Record<PeriodType, string> = {
 export const PERIOD_TYPES = Object.keys(UNITS) as PeriodType[]
 
 export const EXERCISE_WINDOW_HELP =
-  'Leave blank to keep the grant’s expiration. Enter 0 to end exercise no later than termination.'
+  'Leave blank to keep the grant’s expiration. Enter 0 to allow exercise through the termination date.'
 
 const REASONS = Object.keys(TERMINATION_TYPES) as TerminationWindow['reason'][]
 

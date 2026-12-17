@@ -13,7 +13,7 @@ import {
 } from './option-terms.ts'
 import type { Package } from './package.ts'
 import { terminate } from './termination.ts'
-import { describeWindows } from './windows.ts'
+import { describeWindow, describeWindows } from './windows.ts'
 
 const windows: TerminationWindow[] = [
   { reason: 'VOLUNTARY_OTHER', period: 3, period_type: 'MONTHS' },
@@ -65,7 +65,11 @@ test('R-PLAN-8: option terms take one whole window per termination type and a po
       windows,
       term: { period: 10, period_type: 'YEARS' },
     }),
-    'Voluntary: 3 months; Involuntary: 3 months; Death: 12 months; For cause: 0 days. Expires after 10 years',
+    'Voluntary: within 3 months; Involuntary: within 3 months; Death: within 12 months; For cause: through the termination date. Expires after 10 years',
+  )
+  assert.equal(
+    describeWindow({ period: 0, period_type: 'MONTHS' }),
+    'through the termination date',
   )
 })
 

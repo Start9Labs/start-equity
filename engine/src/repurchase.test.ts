@@ -13,6 +13,8 @@ import { assertValidOcf } from './ocf/validate.testing.ts'
 import { EngineError, withTransactions, type Package } from './package.ts'
 import { repurchase } from './record.ts'
 import {
+  describeRepurchaseRight,
+  describeRepurchaseRights,
   describeRepurchaseTerms,
   repurchaseRights,
   repurchaseTermsFieldProblems,
@@ -744,7 +746,24 @@ describe('repurchase rights', () => {
     )
     assert.equal(
       describeRepurchaseTerms({ ...planTerms, overrides: [cause] }),
-      'Unvested at cost, within 90 days; vested at fair market value, within 6 months. For cause: unvested forfeited, within 0 days; vested at the lower of cost and fair market value, within 6 months',
+      'Unvested at cost, within 90 days; vested at fair market value, within 6 months. For cause: unvested forfeited; vested at the lower of cost and fair market value, within 6 months',
+    )
+    assert.equal(
+      describeRepurchaseRight({
+        price: 'FORFEIT',
+        period: 30,
+        period_type: 'DAYS',
+      }),
+      'forfeited, within 30 days',
+    )
+    assert.equal(
+      describeRepurchaseRight(planTerms.vested),
+      'at fair market value, within 6 months',
+    )
+    assert.equal(describeRepurchaseRight(null), 'no right')
+    assert.equal(
+      describeRepurchaseRights({ ...planTerms, vested: null }),
+      'Unvested at cost, within 90 days; vested: no right',
     )
   })
 

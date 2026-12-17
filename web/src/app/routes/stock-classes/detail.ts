@@ -14,8 +14,12 @@ import {
 } from '@taiga-ui/core'
 import { TuiBlockStatus, TuiHeader } from '@taiga-ui/layout'
 import { Documents } from '../../components/documents'
+import {
+  InfoCard,
+  type InfoGroup,
+  type InfoRow,
+} from '../../components/info-card'
 import { OBJECT_FORM } from '../../components/object-form'
-import { Tiles, type Tile } from '../../components/tiles'
 import {
   formatAuthorized,
   formatMoney,
@@ -58,7 +62,7 @@ import { ClassActions } from './actions'
           </aside>
         }
       </header>
-      <section [appTiles]="tiles()"></section>
+      <section [appInfoCard]="info()"></section>
       <app-documents [target]="documentTarget()" />
     } @else if (service.package()) {
       <tui-block-status size="l">
@@ -73,15 +77,10 @@ import { ClassActions } from './actions'
       <tui-loader size="l" />
     }
   `,
-  styles: `
-    section {
-      margin-block-end: 1rem;
-    }
-  `,
   imports: [
     ClassActions,
     Documents,
-    Tiles,
+    InfoCard,
     TuiBlockStatus,
     TuiButton,
     TuiDropdown,
@@ -107,7 +106,7 @@ export default class StockClassDetail {
     kind: 'stockClass',
     stockClassId: this.id(),
   }))
-  protected readonly tiles = computed((): Tile[] => {
+  protected readonly info = computed((): InfoGroup[] => {
     const stockClass = this.stockClass()
     if (!stockClass) return []
     const state = this.service.snapshot()?.stockClasses.get(this.id())
@@ -116,74 +115,94 @@ export default class StockClassDetail {
     const preference = stockClass.liquidation_preference_multiple
     const cap = participationCap(stockClass.participation_cap_multiple)
     let participation = ''
-    if (stockClass.class_type === 'PREFERRED') {
-      if (cap === undefined) participation = 'Non-participating'
-      else if (cap.valid)
-        participation = `Capped at ${formatQuantity(cap.value)}×`
-      else participation = `Invalid cap (${cap.value}×)`
+    if (cap) {
+      participation = cap.valid
+        ? `Capped at ${formatQuantity(cap.value)}×`
+        : `Invalid cap (${cap.value}×)`
+    } else if (stockClass.class_type === 'PREFERRED') {
+      participation = 'Non-participating'
     }
-    const tiles: Tile[] = [
-      ...(state
-        ? [
-            { label: 'Authorized', value: formatAuthorized(state.authorized) },
-            { label: 'Outstanding', value: formatQuantity(state.outstanding) },
-            {
-              label: 'As converted',
-              value: formatQuantity(state.asConverted),
-            },
-          ]
-        : []),
+    const groups: InfoGroup[] = []
+    if (state) {
+      const rows: InfoRow[] = [
+        { label: 'Authorized', value: formatAuthorized(state.authorized) },
+        { label: 'Outstanding', value: formatQuantity(state.outstanding) },
+        { label: 'As converted', value: formatQuantity(state.asConverted) },
+      ]
+      if (convertsTo) {
+        rows.push({
+          label: 'Conversion ratio',
+          value: `${formatQuantity(state.conversionRatio.numerator)}:${formatQuantity(state.conversionRatio.denominator)}`,
+        })
+      }
+      groups.push({ heading: `As of ${this.service.asOf()}`, rows })
+    }
+    groups.push(
       {
-        label: 'Type',
-        value: new TitleCasePipe().transform(stockClass.class_type),
+        heading: 'Class',
+        rows: [
+          { label: 'Name', value: stockClass.name },
+          {
+            label: 'Type',
+            value: new TitleCasePipe().transform(stockClass.class_type),
+          },
+          { label: 'Certificate prefix', value: stockClass.default_id_prefix },
+          {
+            label: 'Initial authorized shares',
+            value: formatAuthorized(stockClass.initial_shares_authorized),
+          },
+        ],
       },
       {
-        label: 'Price per share',
-        value: formatMoney(stockClass.price_per_share),
-      },
-      { label: 'Par value', value: formatMoney(stockClass.par_value) },
-      {
-        label: 'Votes per share',
-        value: formatQuantity(stockClass.votes_per_share),
-      },
-      { label: 'Seniority', value: formatQuantity(stockClass.seniority) },
-      {
-        label: 'Liquidation preference',
-        value: preference === undefined ? '' : `${formatQuantity(preference)}×`,
-      },
-      { label: 'Participation', value: participation },
-      ...(convertsTo
-        ? [
-            {
-              label: 'Converts into',
-              value: this.service.classNames().get(convertsTo) ?? convertsTo,
-              link: ['/stock-classes', convertsTo],
-            },
-          ]
-        : []),
-      ...(convertsTo && state
-        ? [
-            {
-              label: 'Conversion ratio',
-              value: `${formatQuantity(state.conversionRatio.numerator)}:${formatQuantity(state.conversionRatio.denominator)}`,
-            },
-          ]
-        : []),
-      { label: 'Certificate prefix', value: stockClass.default_id_prefix },
-      {
-        label: 'Initial authorized shares',
-        value: formatAuthorized(stockClass.initial_shares_authorized),
+        heading: 'Economics',
+        rows: [
+          {
+            label: 'Price per share',
+            value: formatMoney(stockClass.price_per_share),
+          },
+          { label: 'Par value', value: formatMoney(stockClass.par_value) },
+          {
+            label: 'Liquidation preference',
+            value:
+              preference === undefined ? '' : `${formatQuantity(preference)}×`,
+          },
+          { label: 'Participation', value: participation },
+        ],
       },
       {
-        label: 'Board approval',
-        value: stockClass.board_approval_date ?? '',
+        heading: 'Voting and seniority',
+        rows: [
+          {
+            label: 'Votes per share',
+            value: formatQuantity(stockClass.votes_per_share),
+          },
+          { label: 'Seniority', value: formatQuantity(stockClass.seniority) },
+        ],
       },
       {
-        label: 'Stockholder approval',
-        value: stockClass.stockholder_approval_date ?? '',
+        heading: 'Conversion',
+        rows: [
+          {
+            label: 'Converts into',
+            value: convertsTo
+              ? (this.service.classNames().get(convertsTo) ?? convertsTo)
+              : '',
+            ...(convertsTo && { link: ['/stock-classes', convertsTo] }),
+          },
+        ],
       },
-    ]
-    return tiles.filter(tile => tile.value)
+      {
+        heading: 'Approval',
+        rows: [
+          { label: 'Board', value: stockClass.board_approval_date ?? '' },
+          {
+            label: 'Stockholders',
+            value: stockClass.stockholder_approval_date ?? '',
+          },
+        ],
+      },
+    )
+    return groups
   })
 
   protected edit(id: string) {

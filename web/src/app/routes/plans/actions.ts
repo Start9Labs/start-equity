@@ -135,7 +135,7 @@ export class PlanActions {
         label: 'Record exercise windows?',
         size: 's',
         data: {
-          content: `Record ${describeWindows(windows)} on ${count} outstanding option${count === 1 ? '' : 's'} without windows? This does not change any expiration dates.`,
+          content: `Record the plan's exercise windows on ${count} outstanding option${count === 1 ? '' : 's'} without windows? ${describeWindows(windows)}. This does not change any expiration dates.`,
           yes: 'Record',
           no: 'Cancel',
         },

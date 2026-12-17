@@ -93,14 +93,21 @@ export function windowEnd(
   return end
 }
 
+/** A zero-day window includes the termination date. */
+export const describeWindow = ({
+  period,
+  period_type,
+}: Pick<TerminationWindow, 'period' | 'period_type'>): string =>
+  period === 0
+    ? 'through the termination date'
+    : `within ${describePeriod(period, period_type)}`
+
 /** The windows in words, in the order termination types are listed. */
 export function describeWindows(windows: readonly TerminationWindow[]): string {
   const byType = new Map(windows.map(w => [w.reason, w]))
   const parts = Object.entries(TERMINATION_TYPES).flatMap(([type, label]) => {
     const window = byType.get(type as TerminationWindowType)
-    return window
-      ? [`${label}: ${describePeriod(window.period, window.period_type)}`]
-      : []
+    return window ? [`${label}: ${describeWindow(window)}`] : []
   })
   return parts.length ? parts.join('; ') : 'No exercise windows recorded'
 }
