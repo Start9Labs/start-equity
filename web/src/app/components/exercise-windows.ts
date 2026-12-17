@@ -4,6 +4,7 @@ import {
   ReactiveFormsModule,
 } from '@angular/forms'
 import {
+  describeWindow,
   TERMINATION_TYPES,
   type DraftWindow,
   type PeriodType,
@@ -13,6 +14,8 @@ import { TuiMapperPipe, TuiValidator } from '@taiga-ui/cdk'
 import { TuiError, TuiInput, TuiLabel, TuiTextfield } from '@taiga-ui/core'
 import { TuiChevron, TuiDataListWrapper, TuiSelect } from '@taiga-ui/kit'
 import { TuiForm } from '@taiga-ui/layout'
+import { sentence } from '../pipes/format'
+import type { InfoRow } from './info-card'
 import { engineValidator } from './validators'
 
 export const UNITS: Record<PeriodType, string> = {
@@ -54,6 +57,21 @@ export const windowsForm = (
       }),
     ),
   )
+
+export const windowInfoRows = (
+  windows: readonly TerminationWindow[],
+): InfoRow[] =>
+  REASONS.map(reason => ({
+    key: `window:${reason}`,
+    label: TERMINATION_TYPES[reason],
+    value: [
+      ...new Set(
+        windows
+          .filter(window => window.reason === reason)
+          .map(window => sentence(describeWindow(window))),
+      ),
+    ].join('; '),
+  }))
 
 /** The rows with a period, as a draft holds them. */
 export const filledWindows = (rows: readonly DraftWindow[]): DraftWindow[] =>

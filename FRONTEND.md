@@ -34,9 +34,10 @@ From the repo root: `npm run check`, `npm test`.
   (`[tuiCardLarge] { --tui-shadow-medium: none }` in `web/src/styles.scss`); a darker light
   `base-alt` carries the contrast.
 - A detail page shows its object in one info card (`components/info-card.ts`) below its header:
-  every field of the object's edit form (`objectFields` for its kind), an unset one as "—", in
-  groups under subheadings, and first the selected date's computed figures as an "As of <date>"
-  group. A holder's stakeholder card omits email and issuer-assigned ID.
+  every field of the object's edit form (`objectFields` for its kind, `issuanceFields` for a
+  security), an unset one as "—", in groups under subheadings, and first the selected date's
+  computed figures as an "As of <date>" group. A holder's card shows only the fields their view
+  carries.
 - Heavy libraries load on demand: `await import('exceljs')`, `await import('fflate')`.
 - Engine features only lazy pages use are subpath exports, never re-exported from the engine's
   root index: `@start-equity/engine/round`, `/closing`, `/report`, `/repurchase` and

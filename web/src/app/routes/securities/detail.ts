@@ -17,9 +17,11 @@ import {
   isIsoDisqualificationComment,
   isReversible,
   isSar,
+  issuanceFields,
   MODIFICATION_REASONS,
   recordedConditions,
   type DocumentTarget,
+  type SecurityIssuance,
   type SecurityTransaction,
   type SecurityView,
 } from '@start-equity/engine'
@@ -48,13 +50,19 @@ import {
 import { filter } from 'rxjs'
 import { changeLines } from '../../components/changes'
 import { DOCUMENTS, Documents } from '../../components/documents'
+import { windowInfoRows } from '../../components/exercise-windows'
+import {
+  InfoCard,
+  type InfoGroup,
+  type InfoRow,
+} from '../../components/info-card'
 import { Iso } from '../../components/iso'
 import { rightText } from '../../components/repurchase-right'
 import { REPURCHASE_TERMS } from '../../components/repurchase-terms'
-import { Tiles, type Tile } from '../../components/tiles'
 import { formatMoney, formatQuantity, QuantityPipe } from '../../pipes/format'
 import {
-  KindPipe,
+  instrumentLabel,
+  kindLabel,
   StatusAppearancePipe,
   transactionAttachmentLabel,
   TransactionTypePipe,
@@ -64,6 +72,7 @@ import { CapTableService, ledgerToday } from '../../services/cap-table.service'
 import { SessionService } from '../../services/session.service'
 import { ExercisesService } from '../../services/exercises.service'
 import { UsersService } from '../../services/users.service'
+import { COMPENSATION_TYPES, ISSUANCE_TYPES } from '../drafts/labels'
 import { INVITE } from '../users/invite'
 import { LIFECYCLE } from './lifecycle'
 import { REQUEST_EXERCISE } from './request-exercise'
@@ -83,6 +92,67 @@ const MENU: [MenuAction, string][] = [
   ['retract', 'Retraction'],
 ]
 
+const GROUPS = ['Security', 'Terms', 'Vesting', 'Exercise', 'Approval'] as const
+
+type Group = (typeof GROUPS)[number]
+
+const GROUP: Partial<Record<string, Group>> = {
+  custom_id: 'Security',
+  date: 'Security',
+  stakeholder_id: 'Security',
+  issuance_type: 'Security',
+  compensation_type: 'Security',
+  vesting_terms_id: 'Vesting',
+  early_exercisable: 'Vesting',
+  expiration_date: 'Exercise',
+  warrant_expiration_date: 'Exercise',
+  iso_disqualification_date: 'Exercise',
+  termination_exercise_windows: 'Exercise',
+  board_approval_date: 'Approval',
+}
+
+type GroupRows = Partial<Record<Group, InfoRow[]>>
+
+type Field = ReturnType<typeof issuanceFields>[number]
+
+const priceLabel = (security: SecurityView): string =>
+  security.kind === 'stock'
+    ? 'Price per share'
+    : isSar(security.instrumentType)
+      ? 'Base price'
+      : 'Exercise price'
+
+const referenceRow = (
+  label: string,
+  id: string,
+  names: ReadonlyMap<string, string>,
+  route?: string,
+): InfoRow => ({
+  label,
+  value: names.get(id) ?? id,
+  ...(route && id && { link: [route, id] }),
+})
+
+const securityAmount = (value: string, currency?: string): string =>
+  currency ? formatMoney({ amount: value, currency }) : formatQuantity(value)
+
+const ISSUANCE_LABELS: Partial<Record<string, string>> = ISSUANCE_TYPES
+
+const COMPENSATION_LABELS: Partial<Record<string, string>> = {
+  ...COMPENSATION_TYPES,
+  ISO: COMPENSATION_TYPES.OPTION_ISO,
+  NSO: COMPENSATION_TYPES.OPTION_NSO,
+}
+
+const typeLabel = ({ kind, instrumentType }: SecurityView): string =>
+  (kind === 'stock'
+    ? ISSUANCE_LABELS[instrumentType ?? '']
+    : kind === 'equity_compensation' && instrumentType
+      ? COMPENSATION_LABELS[instrumentType]
+      : undefined) ??
+  instrumentLabel(instrumentType) ??
+  kindLabel(kind)
+
 @Component({
   template: `
     @if (security(); as security) {
@@ -94,27 +164,6 @@ const MENU: [MenuAction, string][] = [
               {{ security.status | titlecase }}
             </span>
           </h2>
-          <span tuiSubtitle>
-            {{ security.kind | kind }} held by
-            <a tuiLink [routerLink]="['/stakeholders', security.stakeholderId]">
-              {{ holder() }}
-            </a>
-            · issued {{ security.date }} ·
-            {{
-              security.accepted
-                ? 'accepted ' + security.accepted
-                : 'not accepted'
-            }}
-            @if (security.earlyExercisable) {
-              · early exercisable
-            }
-            @if (security.vestsWith; as grant) {
-              · vests with
-              <a tuiLink [routerLink]="['/securities', grant.id]">
-                {{ grant.customId }}
-              </a>
-            }
-          </span>
         </hgroup>
         @let pending = security.awaitingAcceptance;
         @let admin = session.user()?.role === 'admin';
@@ -234,7 +283,7 @@ const MENU: [MenuAction, string][] = [
           </div>
         }
       }
-      <section [appTiles]="tiles()"></section>
+      <section [appInfoCard]="info()"></section>
 
       @if (repurchase(); as terms) {
         @let staffAdmin = session.user()?.role === 'admin';
@@ -506,10 +555,6 @@ const MENU: [MenuAction, string][] = [
     </ng-template>
   `,
   styles: `
-    section {
-      margin-block-end: 1rem;
-    }
-
     :host > [tuiNotification] {
       margin-block: 1rem;
     }
@@ -540,11 +585,10 @@ const MENU: [MenuAction, string][] = [
     TuiDropdown,
     TuiExpand,
     TuiIcon,
-    KindPipe,
+    InfoCard,
     QuantityPipe,
     RouterLink,
     StatusAppearancePipe,
-    Tiles,
     TitleCasePipe,
     TransactionTypePipe,
     TuiBadge,
@@ -630,93 +674,181 @@ export default class SecurityDetail {
     })),
   )
 
-  protected readonly holder = computed(() => {
-    const security = this.security()
-    return (
-      security &&
-      (this.service.stakeholders().get(security.stakeholderId)?.name
-        .legal_name ??
-        security.stakeholderId)
-    )
-  })
-
-  protected readonly tiles = computed((): Tile[] => {
+  protected readonly info = computed((): InfoGroup[] => {
     const security = this.security()
     if (!security) return []
-    const {
-      currency,
-      exerciseTerms,
-      stockClassId,
-      stockPlanId,
-      vestingSchedule,
-    } = security
-    const price = exerciseTerms?.price ?? security.price
-    const amount = (value: string) =>
-      `${formatQuantity(value)}${currency ? ` ${currency}` : ''}`
-    const counters = (
-      [
-        ['transferred', 'Transferred'],
-        ['cancelled', 'Cancelled'],
-        ['repurchased', 'Repurchased'],
-        ['exercised', 'Exercised'],
-      ] as const
-    ).filter(([key]) => !dec(security[key]).isZero())
+    const issuance = this.service
+      .snapshot()
+      ?.securities.get(security.id)?.issuance
+    const groups = issuance
+      ? this.issuanceRows(issuance, security)
+      : this.holderRows(security)
+    const identity = (groups.Security ??= [])
+    if (
+      !identity.some(
+        row => row.key === 'issuance_type' || row.key === 'compensation_type',
+      )
+    ) {
+      identity.push({ label: 'Type', value: typeLabel(security) })
+    }
+    identity.push({
+      label: 'Accepted',
+      value: security.accepted ?? 'Not accepted',
+    })
+    if (security.vestsWith) {
+      const vesting = (groups.Vesting ??= [])
+      vesting.push({
+        label: 'Vests with',
+        value: security.vestsWith.customId,
+        link: ['/securities', security.vestsWith.id],
+      })
+    }
     return [
-      { label: 'Quantity', value: amount(security.quantity) },
-      { label: 'Outstanding', value: amount(security.outstanding) },
-      ...counters.map(([key, label]) => ({
-        label,
-        value: amount(security[key]),
-      })),
-      ...(security.kind === 'convertible'
-        ? []
-        : [
-            { label: 'Vested', value: formatQuantity(security.vested) },
-            { label: 'Unvested', value: formatQuantity(security.unvested) },
-          ]),
-      ...(price
-        ? [
-            {
-              label:
-                security.kind === 'stock'
-                  ? 'Share price'
-                  : isSar(security.instrumentType)
-                    ? 'Base price'
-                    : security.kind === 'equity_compensation' && !exerciseTerms
-                      ? 'Grant exercise price'
-                      : 'Exercise price',
-              value: formatMoney(price),
-            },
-          ]
-        : []),
-      ...(stockClassId
-        ? [
-            {
-              label: 'Stock class',
-              value:
-                this.service.classNames().get(stockClassId) ?? stockClassId,
-            },
-          ]
-        : []),
-      ...(stockPlanId
-        ? [
-            {
-              label: 'Plan',
-              value: this.service.planNames().get(stockPlanId) ?? stockPlanId,
-            },
-          ]
-        : []),
-      ...(vestingSchedule
-        ? [{ label: 'Vesting schedule', value: vestingSchedule.name }]
-        : []),
-      ...(security.expires
-        ? [{ label: 'Last day to exercise', value: security.expires }]
-        : []),
-      ...(security.exerciseWindows
-        ? [{ label: 'Exercise windows', value: security.exerciseWindows }]
-        : []),
+      { heading: `As of ${this.service.asOf()}`, rows: figureRows(security) },
+      ...GROUPS.flatMap(heading => {
+        const rows = groups[heading]
+        return rows?.length ? [{ heading, rows }] : []
+      }),
     ]
   })
+
+  private issuanceRows(
+    issuance: SecurityIssuance,
+    security: SecurityView,
+  ): GroupRows {
+    const fields = issuanceFields(issuance)
+    const groups: GroupRows = {}
+    if (
+      security.stockClassId &&
+      !fields.some(field => field.type === 'stockClass')
+    ) {
+      groups.Terms = [
+        referenceRow(
+          'Stock class',
+          security.stockClassId,
+          this.service.classNames(),
+          '/stock-classes',
+        ),
+      ]
+    }
+    for (const field of fields) {
+      const group = GROUP[field.key] ?? 'Terms'
+      const rows = (groups[group] ??= [])
+      if (field.type === 'windows') {
+        rows.push(...windowInfoRows(security.exerciseWindows ?? []))
+      } else {
+        rows.push(this.issuanceRow(field, security))
+      }
+    }
+    return groups
+  }
+
+  private holderRows(security: SecurityView): GroupRows {
+    const {
+      stockClassId,
+      stockPlanId,
+      price,
+      vestingSchedule,
+      exerciseWindows,
+    } = security
+    const terms: InfoRow[] = []
+    if (stockClassId)
+      terms.push(
+        referenceRow('Stock class', stockClassId, this.service.classNames()),
+      )
+    if (stockPlanId)
+      terms.push(referenceRow('Plan', stockPlanId, this.service.planNames()))
+    if (security.kind !== 'convertible') {
+      terms.push({
+        label: 'Quantity',
+        value: formatQuantity(security.quantity),
+      })
+    }
+    if (price)
+      terms.push({ label: priceLabel(security), value: formatMoney(price) })
+    const vesting: InfoRow[] = []
+    if (vestingSchedule)
+      vesting.push({ label: 'Vesting', value: vestingSchedule.name })
+    if (exerciseWindows)
+      vesting.push({
+        label: 'Early exercisable',
+        value: security.earlyExercisable ? 'Yes' : 'No',
+      })
+    return {
+      Security: [
+        { label: 'ID', value: security.customId },
+        { label: 'Issue date', value: security.date },
+        this.holderRow(security.stakeholderId),
+      ],
+      Terms: terms,
+      Vesting: vesting,
+      Exercise: exerciseWindows ? windowInfoRows(exerciseWindows) : [],
+    }
+  }
+
+  private holderRow(id: string): InfoRow {
+    return {
+      label: 'Holder',
+      value: this.service.stakeholders().get(id)?.name.legal_name ?? id,
+      link: ['/stakeholders', id],
+    }
+  }
+
+  private issuanceRow(
+    { key, label, value, type, currency }: Field,
+    security: SecurityView,
+  ): InfoRow {
+    const row = (value: string): InfoRow => ({ key, label, value })
+    switch (type) {
+      case 'stakeholder':
+        return { key, ...this.holderRow(value) }
+      case 'stockClass':
+        return {
+          key,
+          ...referenceRow(
+            label,
+            value,
+            this.service.classNames(),
+            '/stock-classes',
+          ),
+        }
+      case 'stockPlan':
+        return {
+          key,
+          ...referenceRow(label, value, this.service.planNames(), '/plans'),
+        }
+      case 'vestingTerms':
+        return row(security.vestingSchedule?.name ?? '')
+      case 'issuanceType':
+        return row(
+          ISSUANCE_TYPES[value as keyof typeof ISSUANCE_TYPES] ?? value,
+        )
+      case 'compensationType':
+        return row(
+          COMPENSATION_TYPES[value as keyof typeof COMPENSATION_TYPES] ?? value,
+        )
+      case 'yesNo':
+        return row(value === 'yes' ? 'Yes' : 'No')
+      case 'decimal':
+        return {
+          key,
+          label: key === 'exercise_price' ? priceLabel(security) : label,
+          value: value && securityAmount(value, currency),
+        }
+      case 'percent':
+        return {
+          key,
+          label: label.replace(/ \(%\)$/, ''),
+          value: value && `${value}%`,
+        }
+      default:
+        return {
+          key,
+          label: key === 'board_approval_date' ? 'Board' : label,
+          value,
+        }
+    }
+  }
 
   protected readonly history = computed(() => {
     const security = this.security()
@@ -930,12 +1062,49 @@ export default class SecurityDetail {
   }
 }
 
+function figureRows(security: SecurityView): InfoRow[] {
+  const { currency, exerciseTerms, price } = security
+  const counters = [
+    ['outstanding', 'Outstanding'],
+    ['transferred', 'Transferred'],
+    ['cancelled', 'Cancelled'],
+    ['repurchased', 'Repurchased'],
+    ['exercised', 'Exercised'],
+  ] as const
+  const rows: InfoRow[] = counters
+    .filter(([key]) => key === 'outstanding' || !dec(security[key]).isZero())
+    .map(([key, label]) => ({
+      label,
+      value: securityAmount(security[key], currency),
+    }))
+  if (security.kind !== 'convertible') {
+    rows.push(
+      { label: 'Vested', value: formatQuantity(security.vested) },
+      { label: 'Unvested', value: formatQuantity(security.unvested) },
+    )
+  }
+  if (
+    exerciseTerms &&
+    price &&
+    !dec(exerciseTerms.price.amount).eq(price.amount)
+  ) {
+    rows.push({
+      label: priceLabel(security),
+      value: formatMoney(exerciseTerms.price),
+    })
+  }
+  if (security.exerciseWindows) {
+    rows.push({ label: 'Last day to exercise', value: security.expires ?? '' })
+  }
+  return rows
+}
+
 function formatAmount(
   amount: SecurityView['history'][number]['amount'],
 ): string {
   if (!amount) return ''
   if ('money' in amount) return formatMoney(amount.money)
-  return `${formatQuantity(amount.quantity)}${amount.currency ? ` ${amount.currency}` : ''}`
+  return securityAmount(amount.quantity, amount.currency)
 }
 
 function detailsOf(tx: SecurityTransaction): string {

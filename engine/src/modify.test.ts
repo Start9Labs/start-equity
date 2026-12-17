@@ -88,6 +88,22 @@ describe('modifying an issued security', () => {
     )
   })
 
+  test('an issued monetary field retains its own currency', () => {
+    const mixed = JSON.parse(
+      JSON.stringify(issuance('sec-safe-1')),
+    ) as ConvertibleIssuance
+    const mechanism =
+      mixed.conversion_triggers[0]!.conversion_right.conversion_mechanism
+    assert.ok(mechanism.type === 'SAFE_CONVERSION')
+    mechanism.conversion_valuation_cap = { amount: '5000000', currency: 'EUR' }
+    const fields = issuanceFields(mixed)
+    const investment = fields.find(field => field.key === 'investment_amount')
+    const cap = fields.find(field => field.key === 'cap')
+    assert.equal(investment?.currency, 'USD')
+    assert.equal(cap?.currency, 'EUR')
+    assert.equal(cap?.value, '5000000')
+  })
+
   test('changes only the fields named, and says what changed', () => {
     const {
       package: pkg,

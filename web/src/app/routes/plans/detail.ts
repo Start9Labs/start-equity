@@ -1,6 +1,5 @@
 import { Component, computed, inject, input } from '@angular/core'
 import {
-  describeWindow,
   objectFields,
   planStockClassIds,
   TERMINATION_TYPES,
@@ -23,14 +22,13 @@ import {
 } from '@taiga-ui/core'
 import { TuiBlockStatus, TuiHeader } from '@taiga-ui/layout'
 import { Documents } from '../../components/documents'
+import { windowInfoRows } from '../../components/exercise-windows'
 import { InfoCard, type InfoGroup } from '../../components/info-card'
 import { OBJECT_FORM } from '../../components/object-form'
-import { formatQuantity } from '../../pipes/format'
+import { formatQuantity, sentence } from '../../pipes/format'
 import { CapTableService } from '../../services/cap-table.service'
 import { SessionService } from '../../services/session.service'
 import { PlanActions } from './actions'
-
-const sentence = (text: string) => text.replace(/^./, c => c.toUpperCase())
 
 @Component({
   template: `
@@ -187,13 +185,7 @@ export default class PlanDetail {
               ? describePeriod(options.term.period, options.term.period_type)
               : '',
           },
-          ...reasons.map(reason => {
-            const window = options?.windows.find(w => w.reason === reason)
-            return {
-              label: TERMINATION_TYPES[reason],
-              value: window ? sentence(describeWindow(window)) : '',
-            }
-          }),
+          ...windowInfoRows(options?.windows ?? []),
         ],
       },
       {

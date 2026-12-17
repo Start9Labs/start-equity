@@ -49,7 +49,7 @@ import {
   TuiHeader,
 } from '@taiga-ui/layout'
 import { filter, map, startWith } from 'rxjs'
-import { Tiles } from '../../components/tiles'
+import { InfoCard, type InfoGroup } from '../../components/info-card'
 import {
   formatMoney,
   formatOwnership,
@@ -261,7 +261,7 @@ const day = (date: string) => (isIsoDate(date) ? TuiDay.jsonParse(date) : null)
       <div tuiNotification appearance="warning">{{ problem }}</div>
     }
     @if (result) {
-      <section [appTiles]="tiles()"></section>
+      <section [appInfoCard]="results()"></section>
     }
     @if (!historical || convertibles().length) {
       <div tuiCardLarge="compact" appearance="floating">
@@ -325,21 +325,21 @@ const day = (date: string) => (isIsoDate(date) ? TuiDay.jsonParse(date) : null)
               </tbody>
               <tfoot>
                 <tr>
-                  <th tuiTh>Total</th>
-                  <th tuiTh class="g-num">
+                  <td tuiTd>Total</td>
+                  <td tuiTd class="g-num" data-label="Fully diluted now">
                     {{ result.fullyDilutedBefore | quantity }}
-                  </th>
-                  <th tuiTh></th>
-                  <th tuiTh class="g-num">
+                  </td>
+                  <td tuiTd class="_empty"></td>
+                  <td tuiTd class="g-num" data-label="New shares">
                     {{
                       result.postMoneyShares.minus(result.fullyDilutedBefore)
                         | quantity
                     }}
-                  </th>
-                  <th tuiTh class="g-num">
+                  </td>
+                  <td tuiTd class="g-num" data-label="After the round">
                     {{ result.postMoneyShares | quantity }}
-                  </th>
-                  <th tuiTh></th>
+                  </td>
+                  <td tuiTd class="_empty"></td>
                 </tr>
               </tfoot>
             </table>
@@ -459,8 +459,8 @@ const day = (date: string) => (isIsoDate(date) ? TuiDay.jsonParse(date) : null)
     MoneyPipe,
     OwnershipPipe,
     QuantityPipe,
+    InfoCard,
     ReactiveFormsModule,
-    Tiles,
     TuiBadge,
     TuiBlockStatus,
     TuiButton,
@@ -632,31 +632,45 @@ export class RoundForm {
     }
   })
 
-  protected readonly tiles = computed(() => {
+  protected readonly results = computed((): InfoGroup[] => {
     const result = this.outcome()?.result
     if (!result) return []
     const { currency, poolAfter, poolIncrease, poolShare } = result
     const planId = this.value().planId
     const poolName = planId ? this.planName(planId) : 'Option pool'
     return [
-      { label: 'Price per share', value: roundMoney(currency, result.price) },
       {
-        label: 'Pre-money valuation at that price',
-        value: roundMoney(currency, result.impliedPreMoney, 0),
-      },
-      {
-        label: 'Post-money valuation',
-        value: roundMoney(currency, result.postMoneyValuation, 0),
-      },
-      {
-        label: 'Post-money fully diluted shares',
-        value: formatQuantity(result.postMoneyShares),
-      },
-      {
-        label: `${poolName} after the round, ${formatOwnership(poolShare)} available${result.promised.isZero() ? '' : ' beyond promised options'}`,
-        value: poolIncrease.isZero()
-          ? formatQuantity(poolAfter)
-          : `${formatQuantity(poolAfter)}, up ${formatQuantity(poolIncrease)}`,
+        heading: 'Result',
+        rows: [
+          {
+            label: 'Price per share',
+            value: roundMoney(currency, result.price),
+          },
+          {
+            label: 'Pre-money valuation at that price',
+            value: roundMoney(currency, result.impliedPreMoney, 0),
+          },
+          {
+            label: 'Post-money valuation',
+            value: roundMoney(currency, result.postMoneyValuation, 0),
+          },
+          {
+            label: 'Post-money fully diluted shares',
+            value: formatQuantity(result.postMoneyShares),
+          },
+          {
+            label: `${poolName} after the round`,
+            value: poolIncrease.isZero()
+              ? formatQuantity(poolAfter)
+              : `${formatQuantity(poolAfter)}, up ${formatQuantity(poolIncrease)}`,
+          },
+          {
+            label: result.promised.isZero()
+              ? 'Available in the pool'
+              : 'Available beyond promised options',
+            value: formatOwnership(poolShare),
+          },
+        ],
       },
     ]
   })
