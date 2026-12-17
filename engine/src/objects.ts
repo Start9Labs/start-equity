@@ -57,6 +57,7 @@ export interface ObjectField {
   label: string
   type: ObjectFieldType
   optional: boolean
+  hint?: string
   /** For `choice`: each value and its label. */
   choices?: Record<string, string>
 }
@@ -392,12 +393,8 @@ const OBJECTS = {
       },
       field('issuer_assigned_id', 'Your ID for them', 'text', true),
       {
-        ...field(
-          'ten_percent_owner_since',
-          'Owns more than 10% of voting power through family or entities (§424(d)) since',
-          'date',
-          true,
-        ),
+        ...field('ten_percent_owner_since', '10% owner since', 'date', true),
+        hint: 'Owns more than 10% of the voting power through family or entities (§424(d))',
         get: object => attributedTenPercentOwnerSince(object) ?? '',
         set: setAttributedTenPercentOwnerSince,
       },
@@ -539,13 +536,16 @@ const OBJECTS = {
           delete object['stock_class_id']
         },
       },
-      field(
-        'default_cancellation_behavior',
-        'Cancelled or repurchased shares',
-        'choice',
-        true,
-        CANCELLATION_BEHAVIORS,
-      ),
+      {
+        ...field(
+          'default_cancellation_behavior',
+          'Cancelled shares',
+          'choice',
+          true,
+          CANCELLATION_BEHAVIORS,
+        ),
+        hint: 'What happens to shares cancelled or repurchased under the plan, unless a security sets its own',
+      },
       ...dates,
     ],
   },
@@ -619,6 +619,7 @@ export function objectFields(
       label: currency ? `${lens.label} (${currency})` : lens.label,
       type: lens.type,
       optional: lens.optional,
+      ...(lens.hint && { hint: lens.hint }),
       ...(lens.choices && { choices: lens.choices }),
       value: object
         ? lens.get(object)

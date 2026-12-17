@@ -40,6 +40,7 @@ import {
   TuiInputDate,
   TuiSelect,
   TUI_SIZE_ERROR,
+  TuiTooltip,
 } from '@taiga-ui/kit'
 import { TuiForm, TuiHeader } from '@taiga-ui/layout'
 import { injectContext, PolymorpheusComponent } from '@taiga-ui/polymorpheus'
@@ -103,6 +104,9 @@ const NAMES: Record<FormKind, string> = {
               [formControl]="values.controls[field.key]!"
               [tuiValidator]="problems()[field.key] | tuiMapper: validator"
             />
+            @if (field.hint) {
+              <tui-icon [tuiTooltip]="field.hint" />
+            }
             <tui-data-list-wrapper *tuiDropdown [items]="select.items" />
           </tui-textfield>
           <tui-error [formControl]="values.controls[field.key]!" />
@@ -114,6 +118,9 @@ const NAMES: Record<FormKind, string> = {
               [formControl]="days.controls[field.key]!"
               [tuiValidator]="problems()[field.key] | tuiMapper: validator"
             />
+            @if (field.hint) {
+              <tui-icon [tuiTooltip]="field.hint" />
+            }
             <tui-calendar *tuiDropdown />
           </tui-textfield>
           <tui-error [formControl]="days.controls[field.key]!" />
@@ -133,6 +140,9 @@ const NAMES: Record<FormKind, string> = {
               [formControl]="values.controls[field.key]!"
               [tuiValidator]="problems()[field.key] | tuiMapper: validator"
             />
+            @if (field.hint) {
+              <tui-icon [tuiTooltip]="field.hint" />
+            }
           </tui-textfield>
           <tui-error [formControl]="values.controls[field.key]!" />
         }
@@ -210,6 +220,7 @@ const NAMES: Record<FormKind, string> = {
     TuiSelect,
     TuiTextfield,
     TuiTitle,
+    TuiTooltip,
     TuiValidator,
   ],
 })

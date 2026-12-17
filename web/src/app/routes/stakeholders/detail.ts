@@ -239,7 +239,12 @@ export default class StakeholderDetail {
       },
     ]
     if (issuerId) rows.push(issuerId)
-    if (attributed) rows.push(attributed)
+    if (attributed) {
+      rows.push({
+        ...attributed,
+        label: attributed.hint ? `${attributed.hint} since` : attributed.label,
+      })
+    }
     groups.push({ heading: 'Stakeholder', rows })
     if (email) groups.push({ heading: 'Contact', rows: [email] })
     return groups

@@ -9,12 +9,18 @@ import {
   TuiButton,
   TuiCheckbox,
   type TuiDialogContext,
+  TuiIcon,
   TuiInput,
   TuiLabel,
   TuiTextfield,
   TuiTitle,
 } from '@taiga-ui/core'
-import { TuiChevron, TuiDataListWrapper, TuiSelect } from '@taiga-ui/kit'
+import {
+  TuiChevron,
+  TuiDataListWrapper,
+  TuiSelect,
+  TuiTooltip,
+} from '@taiga-ui/kit'
 import { TuiForm, TuiHeader } from '@taiga-ui/layout'
 import { injectContext, PolymorpheusComponent } from '@taiga-ui/polymorpheus'
 import { TERMS } from './labels'
@@ -60,19 +66,24 @@ export interface ConvertibleData {
         <tui-data-list-wrapper *tuiDropdown [items]="terms" />
       </tui-textfield>
       <tui-textfield>
-        <label tuiLabel>
-          Amount converting, interest included{{ blank('amount') }}
-        </label>
+        <label tuiLabel>Amount converting</label>
         <input tuiInput formControlName="amount" />
+        <tui-icon [tuiTooltip]="'Interest included. ' + blank('amount')" />
       </tui-textfield>
       <fieldset>
         <tui-textfield>
-          <label tuiLabel>Valuation cap{{ blank('cap') }}</label>
+          <label tuiLabel>Valuation cap</label>
           <input tuiInput formControlName="cap" />
+          @if (blank('cap'); as hint) {
+            <tui-icon [tuiTooltip]="hint" />
+          }
         </tui-textfield>
         <tui-textfield>
-          <label tuiLabel>Discount (%){{ blank('discount') }}</label>
+          <label tuiLabel>Discount (%)</label>
           <input tuiInput formControlName="discount" />
+          @if (blank('discount'); as hint) {
+            <tui-icon [tuiTooltip]="hint" />
+          }
         </tui-textfield>
       </fieldset>
       <footer>
@@ -106,11 +117,13 @@ export interface ConvertibleData {
     TuiDataListWrapper,
     TuiForm,
     TuiHeader,
+    TuiIcon,
     TuiInput,
     TuiLabel,
     TuiSelect,
     TuiTextfield,
     TuiTitle,
+    TuiTooltip,
   ],
 })
 class ConvertibleTermsDialog {
@@ -136,7 +149,7 @@ class ConvertibleTermsDialog {
 
   protected blank(key: keyof NonNullable<ConvertibleData['recorded']>) {
     const recorded = this.data.recorded?.[key]
-    return recorded === undefined ? '' : `, or blank for ${recorded}`
+    return recorded === undefined ? '' : `Leave blank for ${recorded}.`
   }
 
   protected apply() {

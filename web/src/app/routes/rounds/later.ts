@@ -81,7 +81,7 @@ export interface LaterClosingData {
             </tui-textfield>
             @if (!value().issues[$index]?.stakeholderId) {
               <tui-textfield>
-                <label tuiLabel>New investor's legal name</label>
+                <label tuiLabel>Legal name</label>
                 <input tuiInput formControlName="name" />
               </tui-textfield>
               <tui-textfield
@@ -89,7 +89,7 @@ export interface LaterClosingData {
                 [stringify]="typeName"
                 [tuiTextfieldCleaner]="false"
               >
-                <label tuiLabel>A person or an institution</label>
+                <label tuiLabel>Type</label>
                 <input tuiSelect formControlName="stakeholderType" />
                 <tui-data-list-wrapper *tuiDropdown [items]="types" />
               </tui-textfield>

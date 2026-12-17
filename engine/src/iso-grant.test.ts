@@ -192,7 +192,7 @@ describe('who owns more than 10% of the voting power', () => {
         'June',
         'sh-ira',
       )!,
-      /must be a date/,
+      /^10% owner since must be a date/,
     )
   })
 })

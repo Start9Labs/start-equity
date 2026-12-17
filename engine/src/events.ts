@@ -55,11 +55,11 @@ const authorization = {
 export const EVENT_NUMBERS = {
   split: {
     numerator: numericField('Shares after', positive),
-    denominator: numericField('For every … before', positive),
+    denominator: numericField('Shares before', positive),
   },
   ratio: {
     numerator: numericField('Converts into', positive),
-    denominator: numericField('For every … of the class', positive),
+    denominator: numericField('Shares of the class', positive),
   },
   authorized: authorization,
   issuer: authorization,
