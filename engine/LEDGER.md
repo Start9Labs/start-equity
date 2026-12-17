@@ -645,3 +645,11 @@ right into a class that has conversion rights of its own. (`classRatio`,
 
 **R-REFUSE-6.** A non-positive ratio, and negative authorized shares, reserve
 or votes per share. (`checkedRatio`, `nonNegative`, ledger.ts)
+
+## 16. Stock class terms (CLASS)
+
+**R-CLASS-1.** An absent or zero participation cap denotes non-participation;
+the editor and report show no cap. A positive cap is the participation multiple.
+Edits and closings do not write zero. An imported negative cap remains visible
+as recorded in the report, not as a valid participation term on the class page.
+(`participationCap`, ledger.ts; `saveObject`, objects.ts; `closeRound`, closing.ts)

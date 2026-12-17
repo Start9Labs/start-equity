@@ -196,6 +196,17 @@ export function ratioConversionRight(cls: StockClass) {
   return undefined
 }
 
+/** The recorded cap multiple; absence and legacy zero both mean non-participating. */
+export function participationCap(
+  cap?: Numeric,
+): { value: Numeric; valid: boolean } | undefined {
+  if (cap === undefined) return undefined
+  const multiple = dec(cap)
+  return multiple.isZero()
+    ? undefined
+    : { value: cap, valid: multiple.isPositive() }
+}
+
 const classRatio = (cls: StockClass): Ratio => {
   if ((cls.conversion_rights?.length ?? 0) > 1) {
     throw new EngineError(`${cls.id}: multiple conversion rights are ambiguous`)

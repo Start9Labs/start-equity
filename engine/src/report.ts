@@ -6,6 +6,7 @@ import {
   transactionTypeLabel,
 } from './labels.ts'
 import {
+  participationCap,
   snapshot,
   transactionsThrough,
   type Security,
@@ -488,6 +489,7 @@ function context(
     for (const [classId, latest] of byClass) {
       const cls = classes.get(classId)
       const ratio = state.stockClasses.get(classId)?.conversionRatio
+      const cap = participationCap(cls?.participation_cap_multiple)?.value
       sheet.row(
         financing.name,
         cls?.name ?? classId,
@@ -499,9 +501,7 @@ function context(
         cls?.liquidation_preference_multiple
           ? dec(cls.liquidation_preference_multiple)
           : null,
-        cls?.participation_cap_multiple
-          ? dec(cls.participation_cap_multiple)
-          : null,
+        cap === undefined ? null : dec(cap),
       )
     }
   }

@@ -4,17 +4,23 @@ import {
   NonNullableFormBuilder,
   ReactiveFormsModule,
   Validators,
+  type ValidatorFn,
 } from '@angular/forms'
 import {
   findObject,
   MAX_DOCUMENT_BYTES,
+  objectFieldProblem,
   objectFields,
   objectName,
   type DocumentTarget,
   type ObjectField,
   type ObjectKind,
 } from '@start-equity/engine'
-import { TuiDay, tuiMarkControlAsTouchedAndValidate } from '@taiga-ui/cdk'
+import {
+  TuiDay,
+  tuiMarkControlAsTouchedAndValidate,
+  TuiValidationError,
+} from '@taiga-ui/cdk'
 import {
   TuiButton,
   type TuiDialogContext,
@@ -55,6 +61,10 @@ const ATTACHMENTS: Partial<
   valuation: {
     noun: 'report',
     target: id => ({ kind: 'valuation', valuationId: id }),
+  },
+  stockClass: {
+    noun: 'document',
+    target: id => ({ kind: 'stockClass', stockClassId: id }),
   },
   stockPlan: {
     noun: 'plan document',
@@ -215,10 +225,7 @@ class ObjectForm {
     Object.fromEntries(
       this.fields
         .filter(f => f.type !== 'date')
-        .map(f => [
-          f.key,
-          this.fb.control(f.value, f.optional ? [] : Validators.required),
-        ]),
+        .map(f => [f.key, this.fb.control(f.value, this.engineCheck(f.key))]),
     ),
   )
   protected readonly days = new FormRecord(
@@ -252,6 +259,19 @@ class ObjectForm {
       : undefined
   // Once saved, this dialog can only retry the attachment.
   protected readonly savedId = signal<string | null>(null)
+
+  private engineCheck(key: string): ValidatorFn {
+    return ({ value }) => {
+      const problem = objectFieldProblem(
+        this.pkg,
+        this.kind,
+        key,
+        value,
+        this.id || undefined,
+      )
+      return problem ? { engine: new TuiValidationError(problem) } : null
+    }
+  }
 
   protected removeFile(file: File) {
     this.files.setValue(this.files.value.filter(f => f !== file))

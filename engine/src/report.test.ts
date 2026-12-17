@@ -190,6 +190,47 @@ describe('the cap table report', () => {
     assert.equal(issued[history.column('Currency')], 'USD')
   })
 
+  test('R-CLASS-1 reports no cap for zero or absence and preserves recorded nonzero caps', () => {
+    const caps = { 'cls-seed': '0', 'cls-seed-1': '3' }
+    const pkg = {
+      ...referenceCompany,
+      stockClasses: referenceCompany.stockClasses.map(c =>
+        Object.hasOwn(caps, c.id)
+          ? {
+              ...c,
+              participation_cap_multiple: caps[c.id as keyof typeof caps],
+            }
+          : c,
+      ),
+    }
+    const [context] = capTableReport(pkg, asOf, ['context'], asOf)
+    const { rows, column } = table(context!, 'Round')
+    assert.deepEqual(
+      rows.map(r => [r[column('Class')], r[column('Participation Cap')]]),
+      [
+        ['Series Seed Preferred Stock', null],
+        ['Series Seed-1 Preferred Stock', new Decimal(3)],
+        ['Series Seed-2 Preferred Stock', null],
+      ],
+    )
+    const [imported] = capTableReport(
+      {
+        ...pkg,
+        stockClasses: pkg.stockClasses.map(c =>
+          c.id === 'cls-seed' ? { ...c, participation_cap_multiple: '-1' } : c,
+        ),
+      },
+      asOf,
+      ['context'],
+      asOf,
+    )
+    const round = table(imported!, 'Round')
+    assert.deepEqual(
+      round.rows[0]![round.column('Participation Cap')],
+      new Decimal(-1),
+    )
+  })
+
   test('equal SAFE caps are reported as a shared amount with its currency', () => {
     const safe = referenceCompany.transactions.find(
       tx => tx.object_type === 'TX_CONVERTIBLE_ISSUANCE',

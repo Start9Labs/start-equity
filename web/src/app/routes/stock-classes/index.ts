@@ -1,28 +1,32 @@
 import { TitleCasePipe } from '@angular/common'
-import { Component, computed, inject } from '@angular/core'
-import {
-  dec,
-  ratioConversionRight,
-  type ClassState,
-} from '@start-equity/engine'
+import { Component, computed, inject, input } from '@angular/core'
+import { RouterLink } from '@angular/router'
+import { dec, type ClassState } from '@start-equity/engine'
 import { TuiTable } from '@taiga-ui/addon-table'
 import {
   TuiButton,
-  TuiDataList,
   TuiDialogService,
   TuiDropdown,
   TuiIcon,
+  TuiLink,
   TuiLoader,
   TuiTitle,
 } from '@taiga-ui/core'
 import { TuiFade } from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
-import { AuthorizedPipe, QuantityPipe } from '../../pipes/format'
-import { EVENT, type EventKind } from '../../components/event'
+import {
+  AuthorizedPipe,
+  formatAuthorized,
+  formatQuantity,
+  QuantityPipe,
+} from '../../pipes/format'
+import { EVENT } from '../../components/event'
 import { OBJECT_FORM } from '../../components/object-form'
+import { matches, Search, searchText } from '../../components/search'
 import { SortBy } from '../../components/sort'
 import { CapTableService } from '../../services/cap-table.service'
 import { SessionService } from '../../services/session.service'
+import { ClassActions } from './actions'
 
 type ClassRow = ReturnType<StockClasses['classes']>[number]
 
@@ -33,19 +37,20 @@ type ClassRow = ReturnType<StockClasses['classes']>[number]
         <header tuiHeader="body-l">
           <tui-icon icon="@tui.layers" />
           <h3 tuiTitle>Stock classes</h3>
-          @if (admin()) {
-            <aside tuiAccessories>
+          <aside tuiAccessories>
+            <app-search [q]="q()" />
+            @if (admin()) {
               <button
                 tuiButton
                 appearance="secondary"
                 size="s"
                 iconStart="@tui.plus"
-                (click)="edit('stockClass')"
+                (click)="add()"
               >
                 Add class
               </button>
-            </aside>
-          }
+            }
+          </aside>
         </header>
         <table tuiTable class="g-table">
           <thead>
@@ -68,10 +73,11 @@ type ClassRow = ReturnType<StockClasses['classes']>[number]
           </thead>
           <tbody>
             @for (cls of classes() | tuiTableSort; track cls.key) {
-              @let stockClass = cls.stockClass;
               <tr>
                 <td tuiTd>
-                  <span tuiFade>{{ stockClass.name }}</span>
+                  <a tuiLink tuiFade [routerLink]="['/stock-classes', cls.key]">
+                    {{ cls.stockClass.name }}
+                  </a>
                 </td>
                 <td tuiTd data-label="Type">
                   <span tuiFade>{{ cls.type }}</span>
@@ -97,52 +103,21 @@ type ClassRow = ReturnType<StockClasses['classes']>[number]
                       iconStart="@tui.ellipsis-vertical"
                     >
                       Actions
-                      <tui-data-list
+                      <app-class-actions
                         *tuiDropdown="let close"
-                        size="s"
+                        withEdit
+                        [classId]="cls.key"
                         (click)="close()"
-                      >
-                        <button
-                          tuiOption
-                          (click)="edit('stockClass', stockClass.id)"
-                        >
-                          Edit
-                        </button>
-                        <button
-                          tuiOption
-                          (click)="
-                            record('split', stockClass.id, stockClass.name)
-                          "
-                        >
-                          Split
-                        </button>
-                        <button
-                          tuiOption
-                          (click)="
-                            record(
-                              'authorized',
-                              stockClass.id,
-                              stockClass.name,
-                              cls.value.authorized
-                            )
-                          "
-                        >
-                          Authorized shares
-                        </button>
-                        @if (ratioRight(stockClass)) {
-                          <button
-                            tuiOption
-                            (click)="
-                              record('ratio', stockClass.id, stockClass.name)
-                            "
-                          >
-                            Conversion ratio
-                          </button>
-                        }
-                      </tui-data-list>
+                      />
                     </button>
                   </td>
                 }
+              </tr>
+            } @empty {
+              <tr>
+                <td tuiTd [attr.colspan]="admin() ? 6 : 5">
+                  <tui-block-status>No matches.</tui-block-status>
+                </td>
               </tr>
             }
           </tbody>
@@ -170,8 +145,7 @@ type ClassRow = ReturnType<StockClasses['classes']>[number]
                       appearance="flat-grayscale"
                       iconStart="@tui.pencil"
                       (click)="
-                        record(
-                          'issuer',
+                        issuerAuthorized(
                           company.id,
                           company.legal_name,
                           s.issuerAuthorized
@@ -198,16 +172,19 @@ type ClassRow = ReturnType<StockClasses['classes']>[number]
   `,
   imports: [
     AuthorizedPipe,
+    ClassActions,
     QuantityPipe,
+    RouterLink,
+    Search,
     SortBy,
     TuiBlockStatus,
     TuiButton,
     TuiCardLarge,
-    TuiDataList,
     TuiDropdown,
     TuiFade,
     TuiHeader,
     TuiIcon,
+    TuiLink,
     TuiLoader,
     TuiTable,
     TuiTitle,
@@ -221,15 +198,26 @@ export default class StockClasses {
     () => this.session.user()?.role === 'admin',
   )
   protected readonly classes = computed(() =>
-    [...(this.service.snapshot()?.stockClasses ?? [])].map(([key, value]) => {
-      const stockClass = this.service.stockClasses().get(key)!
-      return {
-        key,
-        value,
-        stockClass,
-        type: new TitleCasePipe().transform(stockClass.class_type),
-      }
-    }),
+    [...(this.service.snapshot()?.stockClasses ?? [])]
+      .map(([key, value]) => {
+        const stockClass = this.service.stockClasses().get(key)!
+        return {
+          key,
+          value,
+          stockClass,
+          type: new TitleCasePipe().transform(stockClass.class_type),
+        }
+      })
+      .filter(row =>
+        matches(
+          this.q(),
+          row.stockClass.name,
+          row.type,
+          formatAuthorized(row.value.authorized),
+          formatQuantity(row.value.outstanding),
+          formatQuantity(row.value.asConverted),
+        ),
+      ),
   )
   protected readonly byClass = (r: ClassRow) => r.stockClass.name
   protected readonly byType = (r: ClassRow) => r.type
@@ -242,22 +230,23 @@ export default class StockClasses {
   protected readonly byOutstanding = (r: ClassRow) => r.value.outstanding
   protected readonly byAsConverted = (r: ClassRow) => r.value.asConverted
 
-  protected edit(kind: 'stockClass', id?: string) {
-    this.dialogs.open(OBJECT_FORM, { data: { kind, id } }).subscribe()
+  protected add() {
+    this.dialogs.open(OBJECT_FORM, { data: { kind: 'stockClass' } }).subscribe()
   }
 
-  protected readonly ratioRight = ratioConversionRight
-
-  protected record(
-    kind: EventKind,
+  protected issuerAuthorized(
     id: string,
     name: string,
-    authorized?: ClassState['authorized'],
+    authorized: ClassState['authorized'] | undefined,
   ) {
     const current =
       authorized === undefined || typeof authorized === 'string'
         ? undefined
         : authorized.toFixed()
-    this.dialogs.open(EVENT, { data: { kind, id, name, current } }).subscribe()
+    this.dialogs
+      .open(EVENT, { data: { kind: 'issuer', id, name, current } })
+      .subscribe()
   }
+
+  public readonly q = input('', { transform: searchText })
 }

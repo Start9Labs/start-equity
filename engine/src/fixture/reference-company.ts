@@ -226,7 +226,6 @@ const preferred = (
   price_per_share: usd(price),
   seniority: '2',
   liquidation_preference_multiple: '1',
-  participation_cap_multiple: '0',
   conversion_rights: [
     {
       type: 'STOCK_CLASS_CONVERSION_RIGHT' as const,

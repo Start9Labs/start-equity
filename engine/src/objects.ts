@@ -10,6 +10,7 @@ import {
   type Loose,
 } from './edit-fields.ts'
 import {
+  participationCap,
   planIncludesClassOn,
   planStockClassIds,
   ratioConversionRight,
@@ -61,6 +62,8 @@ interface Lens extends ObjectField {
   currency?(object: Loose | undefined, pkg: Package): string
   get(object: Loose): string
   set(object: Loose, value: string, pkg: Package): void
+  /** Why a well-formed value is refused. */
+  problem?(value: string, pkg: Package, id?: string): string | undefined
 }
 
 interface ObjectDefinition {
@@ -398,16 +401,12 @@ const OBJECTS = {
       }),
       {
         ...field('default_id_prefix', 'Certificate prefix', 'text'),
-        set: (object, value, pkg) => {
-          if (
-            pkg.stockClasses.some(
-              c => c.id !== object['id'] && c.default_id_prefix === value,
-            )
-          ) {
-            throw new EngineError(`Another class uses the prefix ${value}`)
-          }
-          object['default_id_prefix'] = value
-        },
+        problem: (value, pkg, id) =>
+          pkg.stockClasses.some(
+            c => c.id !== id && c.default_id_prefix === value,
+          )
+            ? `Another class uses the prefix ${value}`
+            : undefined,
       },
       {
         ...field(
@@ -429,12 +428,21 @@ const OBJECTS = {
         'decimal',
         true,
       ),
-      field(
-        'participation_cap_multiple',
-        'Participation cap (×)',
-        'decimal',
-        true,
-      ),
+      {
+        ...field(
+          'participation_cap_multiple',
+          'Participation cap (×)',
+          'decimal',
+          true,
+        ),
+        get: object =>
+          participationCap(asClass(object).participation_cap_multiple)?.value ??
+          '',
+        problem: value =>
+          participationCap(value)?.valid
+            ? undefined
+            : 'Participation cap (×) must be more than 0. Leave it blank for a non-participating class.',
+      },
       {
         ...field('converts_to', 'Converts into', 'stockClass', true),
         // Ratio adjustments belong to the conversion target they were recorded for.
@@ -454,14 +462,13 @@ const OBJECTS = {
           text(
             ratioConversionRight(asClass(object))?.converts_to_stock_class_id,
           ),
+        problem: (value, _pkg, id) =>
+          value === id ? 'A class cannot convert into itself' : undefined,
         set: (object, value, pkg) => {
           const right = ratioConversionRight(asClass(object))
           if (!value) {
             delete object['conversion_rights']
             return
-          }
-          if (value === object['id']) {
-            throw new EngineError('A class cannot convert into itself')
           }
           object['conversion_rights'] = [
             right
@@ -605,14 +612,51 @@ export function objectFields(
   })
 }
 
-function check(lens: Lens, value: string, pkg: Package): void {
+function check(lens: Lens, value: string, pkg: Package, id?: string): void {
   checkField(lens, value)
   if (!value) return
+  const problem = lens.problem?.(value, pkg, id)
+  if (problem) throw new EngineError(problem)
   if (lens.choices && !Object.hasOwn(lens.choices, value)) {
     throw new EngineError(`Choose a ${lens.label.toLowerCase()}`)
   }
   if (lens.type === 'stockClass' && !findObject(pkg, 'stockClass', value)) {
     throw new EngineError(`No stock class ${value}`)
+  }
+}
+
+function checkedFieldValue(
+  lens: Lens,
+  value: string,
+  pkg: Package,
+  id: string | undefined,
+  before: Loose | undefined,
+): string | undefined {
+  const normalized = value.trim()
+  if (before && normalized === lens.get(before)) return undefined
+  check(lens, normalized, pkg, id)
+  return normalized
+}
+
+/** A changed field's validation error, excluding whole-object checks. */
+export function objectFieldProblem(
+  pkg: Package,
+  kind: ObjectKind,
+  key: string,
+  value: string,
+  id?: string,
+): string | undefined {
+  const lens = definition(kind).fields.find(lens => lens.key === key)
+  if (!lens) return undefined
+  const before =
+    id === undefined
+      ? undefined
+      : (findObject(pkg, kind, id) as Loose | undefined)
+  try {
+    checkedFieldValue(lens, value, pkg, id, before)
+  } catch (error) {
+    if (error instanceof EngineError) return error.message
+    throw error
   }
 }
 
@@ -694,10 +738,14 @@ export function saveObject(
     : { id, object_type: definition(kind).objectType }
   for (const lens of lenses) {
     if (before && !Object.hasOwn(values, lens.key)) continue
-    const value = values[lens.key]?.trim() ?? ''
-    if (before && value === lens.get(before)) continue
-    check(lens, value, pkg)
-    lens.set(draft, value, pkg)
+    const value = checkedFieldValue(
+      lens,
+      values[lens.key] ?? '',
+      pkg,
+      id,
+      before,
+    )
+    if (value !== undefined) lens.set(draft, value, pkg)
   }
   const changes = changedFields(lenses, before, draft)
   if (before && !changes.length) throw new EngineError('Nothing changed')

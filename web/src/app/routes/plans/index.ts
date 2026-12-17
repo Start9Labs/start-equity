@@ -12,7 +12,6 @@ import {
 } from '@taiga-ui/core'
 import { TuiFade } from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
-import { DocumentLinks } from '../../components/document-links'
 import { OBJECT_FORM } from '../../components/object-form'
 import { matches, Search, searchText } from '../../components/search'
 import { SortBy } from '../../components/sort'
@@ -63,7 +62,6 @@ type PlanRow = ReturnType<Plans['plans']>[number]
                 <th tuiTh class="g-num" [sorter]="byAvailable | sortBy">
                   Available
                 </th>
-                <th tuiTh [sorter]="byDocuments | sortBy">Documents</th>
                 @if (admin()) {
                   <th tuiTh></th>
                 }
@@ -92,12 +90,6 @@ type PlanRow = ReturnType<Plans['plans']>[number]
                   <td tuiTd class="g-num" data-label="Available">
                     {{ plan.value.available | quantity }}
                   </td>
-                  <td tuiTd data-label="Documents">
-                    <span
-                      [appDocumentLinks]="plan.documents"
-                      noun="Document"
-                    ></span>
-                  </td>
                   @if (admin()) {
                     <td tuiTd class="g-num">
                       <button
@@ -122,7 +114,7 @@ type PlanRow = ReturnType<Plans['plans']>[number]
                 </tr>
               } @empty {
                 <tr>
-                  <td tuiTd [attr.colspan]="admin() ? 8 : 7">
+                  <td tuiTd [attr.colspan]="admin() ? 7 : 6">
                     <tui-block-status>No matches.</tui-block-status>
                   </td>
                 </tr>
@@ -156,7 +148,6 @@ type PlanRow = ReturnType<Plans['plans']>[number]
     }
   `,
   imports: [
-    DocumentLinks,
     PlanActions,
     QuantityPipe,
     RouterLink,
@@ -188,7 +179,6 @@ export default class Plans {
         key,
         value,
         name: this.service.stockPlans().get(key)?.plan_name ?? key,
-        documents: this.service.documents({ kind: 'plan', planId: key }),
       }))
       .filter(row =>
         matches(
@@ -199,7 +189,6 @@ export default class Plans {
           formatQuantity(row.value.issued),
           formatQuantity(row.value.retired),
           formatQuantity(row.value.available),
-          ...row.documents.map(doc => doc.name),
         ),
       ),
   )
@@ -210,8 +199,6 @@ export default class Plans {
   protected readonly byIssued = (r: PlanRow) => r.value.issued
   protected readonly byRetired = (r: PlanRow) => r.value.retired
   protected readonly byAvailable = (r: PlanRow) => r.value.available
-  protected readonly byDocuments = (r: PlanRow) =>
-    r.documents.map(doc => doc.name).join(', ')
 
   protected add() {
     this.dialogs.open(OBJECT_FORM, { data: { kind: 'stockPlan' } }).subscribe()
