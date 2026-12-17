@@ -1,9 +1,11 @@
 import { Pipe, type PipeTransform } from '@angular/core'
 import {
+  AWARD_TYPE_LABELS,
   relationshipLabel,
   transactionTypeLabel,
   type SecurityKind,
   type SecurityStatus,
+  type SecurityView,
 } from '@start-equity/engine'
 
 const KINDS: Record<SecurityKind, string> = {
@@ -14,6 +16,22 @@ const KINDS: Record<SecurityKind, string> = {
 }
 
 export const kindLabel = (kind: SecurityKind): string => KINDS[kind]
+
+type InstrumentType = NonNullable<SecurityView['instrumentType']>
+
+const INSTRUMENT_TYPES: Partial<Record<InstrumentType, string>> = {
+  ...AWARD_TYPE_LABELS,
+  ISO: AWARD_TYPE_LABELS.OPTION_ISO,
+  NSO: AWARD_TYPE_LABELS.OPTION_NSO,
+  INTL: 'International option',
+  SAFE: 'SAFE',
+  NOTE: 'Convertible note',
+  CONVERTIBLE_SECURITY: 'Convertible security',
+}
+
+export const instrumentLabel = (
+  type: InstrumentType | undefined,
+): string | undefined => type && (INSTRUMENT_TYPES[type] ?? type)
 
 @Pipe({ name: 'kind' })
 export class KindPipe implements PipeTransform {

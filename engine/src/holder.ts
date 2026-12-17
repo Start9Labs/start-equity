@@ -26,7 +26,7 @@ import {
 } from './ocf/index.ts'
 import type { Package } from './package.ts'
 import { describeVestingTerms } from './terms.ts'
-import { describeWindows, knownLastDay } from './windows.ts'
+import { knownLastDay } from './windows.ts'
 
 const money = ({ amount, currency }: Monetary): Monetary => ({
   amount,
@@ -128,7 +128,7 @@ function securityView(
       ? (knownLastDay(issuance, security.terminations) ?? null)
       : null,
     exerciseWindows: isOption(issuance)
-      ? describeWindows(issuance.termination_exercise_windows)
+      ? issuance.termination_exercise_windows
       : null,
     quantity: security.quantity.toFixed(),
     outstanding: security.outstanding.toFixed(),

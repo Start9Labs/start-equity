@@ -1,5 +1,5 @@
 import type { FieldChange } from '@start-equity/engine'
-import { formatQuantity } from '../pipes/format'
+import { formatQuantity, sentence } from '../pipes/format'
 import { COMPENSATION_TYPES, ISSUANCE_TYPES } from '../routes/drafts/labels'
 import type { ChangeEntry } from '../services/api.service'
 import type { CapTableService } from '../services/cap-table.service'
@@ -100,10 +100,7 @@ export function changeValue(
     case 'stakeholder_type':
     case 'current_relationship':
     case 'default_cancellation_behavior':
-      return value
-        .toLowerCase()
-        .replaceAll('_', ' ')
-        .replace(/^./, c => c.toUpperCase())
+      return sentence(value.toLowerCase().replaceAll('_', ' '))
     case 'discount':
       return `${value}%`
     default:

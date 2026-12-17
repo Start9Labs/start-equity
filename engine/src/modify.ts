@@ -33,6 +33,7 @@ import {
   terminationReason,
   type EquityCompensationIssuance,
   type IsoDate,
+  type Monetary,
   type SecurityIssuance,
   type TerminationWindow,
 } from './ocf/index.ts'
@@ -122,6 +123,7 @@ interface Lens extends IssuanceField {
   kinds: SecurityKind[]
   supports?(tx: Loose): boolean
   get(tx: Loose): string
+  getMoney?(tx: Loose): Monetary | undefined
   describe?(tx: Loose): string
   set(tx: Loose, value: string): void
   /** Why a well-formed value is refused. */
@@ -172,13 +174,15 @@ const money = (
   label: string,
   kinds: SecurityKind[],
   optional = false,
+  getMoney = (tx: Loose) => monetary(tx, key),
 ): Lens => ({
   key,
   label,
   type: 'decimal',
   kinds,
   optional,
-  get: tx => monetary(tx, key)?.amount ?? '',
+  get: tx => getMoney(tx)?.amount ?? '',
+  getMoney,
   set: (tx, value) => setAmount(tx, key, value),
 })
 
@@ -299,23 +303,18 @@ const LENSES: Lens[] = [
       'Exercise price',
       ['equity_compensation', 'warrant'],
       true,
+      tx => monetary(tx, exercisePriceKey(tx['compensation_type'])),
     ),
-    get: tx =>
-      monetary(tx, exercisePriceKey(tx['compensation_type']))?.amount ?? '',
     set: (tx, value) =>
       setAmount(tx, exercisePriceKey(tx['compensation_type']), value),
   },
   money('investment_amount', 'Investment', ['convertible']),
   money('purchase_price', 'Purchase price', ['warrant']),
   {
-    key: 'cap',
-    label: 'Valuation cap',
-    type: 'decimal',
-    kinds: ['convertible'],
-    optional: true,
+    ...money('cap', 'Valuation cap', ['convertible'], true, tx =>
+      monetary(safeMechanism(tx)!, 'conversion_valuation_cap'),
+    ),
     supports: hasSafeTerms,
-    get: tx =>
-      monetary(safeMechanism(tx)!, 'conversion_valuation_cap')?.amount ?? '',
     set: (tx, value) =>
       setAmount(safeMechanism(tx)!, 'conversion_valuation_cap', value, tx),
   },
@@ -406,17 +405,24 @@ const lensesFor = (issuance: SecurityIssuance) => {
   )
 }
 
-/** The fields of an issued security that can be modified, with its current values. */
+/** Monetary values carry the currency recorded on that field. */
 export function issuanceFields(
   issuance: SecurityIssuance,
-): (IssuanceField & { value: string })[] {
-  return lensesFor(issuance).map(({ key, label, type, optional, get }) => ({
-    key,
-    label,
-    type,
-    optional,
-    value: get(issuance as unknown as Loose),
-  }))
+): (IssuanceField & { value: string; currency?: string })[] {
+  const tx = issuance as unknown as Loose
+  return lensesFor(issuance).map(
+    ({ key, label, type, optional, get, getMoney }) => {
+      const money = getMoney?.(tx)
+      return {
+        key,
+        label,
+        type,
+        optional,
+        value: money?.amount ?? get(tx),
+        ...(money && { currency: money.currency }),
+      }
+    },
+  )
 }
 
 /** The trimmed value when it changes the field, after checking it alone. */

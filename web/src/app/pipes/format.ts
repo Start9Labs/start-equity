@@ -11,6 +11,7 @@ export {
   formatMoney,
   formatOwnership,
   formatQuantity,
+  sentence,
 } from './format-values'
 
 @Pipe({ name: 'quantity' })

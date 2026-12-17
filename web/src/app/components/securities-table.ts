@@ -1,13 +1,17 @@
 import { TitleCasePipe } from '@angular/common'
 import { Component, computed, inject, input } from '@angular/core'
 import { RouterLink } from '@angular/router'
-import { AWARD_TYPE_LABELS, dec, type SecurityView } from '@start-equity/engine'
+import { dec, type SecurityView } from '@start-equity/engine'
 import { TuiTable, TuiTableDirective } from '@taiga-ui/addon-table'
 import { TuiLink } from '@taiga-ui/core'
 import { TuiBadge, TuiFade } from '@taiga-ui/kit'
 import { TuiBlockStatus } from '@taiga-ui/layout'
 import { formatQuantity } from '../pipes/format'
-import { kindLabel, StatusAppearancePipe } from '../pipes/labels'
+import {
+  instrumentLabel,
+  kindLabel,
+  StatusAppearancePipe,
+} from '../pipes/labels'
 import { CapTableService } from '../services/cap-table.service'
 import { matches } from './search'
 import { SortBy } from './sort'
@@ -24,18 +28,6 @@ interface Row {
 }
 
 const titleCase = new TitleCasePipe()
-
-const TYPES: Partial<
-  Record<NonNullable<SecurityView['instrumentType']>, string>
-> = {
-  ...AWARD_TYPE_LABELS,
-  ISO: AWARD_TYPE_LABELS.OPTION_ISO,
-  NSO: AWARD_TYPE_LABELS.OPTION_NSO,
-  INTL: 'International option',
-  SAFE: 'SAFE',
-  NOTE: 'Convertible note',
-  CONVERTIBLE_SECURITY: 'Convertible security',
-}
 
 @Component({
   selector: 'table[appSecurities]',
@@ -194,9 +186,7 @@ export class SecuritiesTable {
         )
       case 'equity_compensation':
       case 'convertible':
-        return instrumentType
-          ? (TYPES[instrumentType] ?? instrumentType)
-          : kindLabel(kind)
+        return instrumentLabel(instrumentType) ?? kindLabel(kind)
       case 'warrant':
         return kindLabel(kind)
     }
