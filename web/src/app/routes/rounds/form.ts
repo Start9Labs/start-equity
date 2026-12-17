@@ -41,6 +41,7 @@ import {
   TuiInputDate,
   TuiSelect,
   TuiTabs,
+  TuiTooltip,
 } from '@taiga-ui/kit'
 import {
   TuiBlockStatus,
@@ -119,8 +120,11 @@ const day = (date: string) => (isIsoDate(date) ? TuiDay.jsonParse(date) : null)
         [stringify]="convertiblesInLabel"
         [tuiTextfieldCleaner]="false"
       >
-        <label tuiLabel>Shares from SAFEs and notes count in the</label>
+        <label tuiLabel>SAFE and note shares</label>
         <input tuiSelect formControlName="convertiblesIn" />
+        <tui-icon
+          tuiTooltip="Whether shares from converting SAFEs and notes count in the pre-money capitalization that sets the round's price"
+        />
         <tui-data-list-wrapper *tuiDropdown [items]="convertiblesIn" />
       </tui-textfield>
       <tui-textfield
@@ -481,6 +485,7 @@ const day = (date: string) => (isIsoDate(date) ? TuiDay.jsonParse(date) : null)
     TuiTabs,
     TuiTextfield,
     TuiTitle,
+    TuiTooltip,
   ],
 })
 export class RoundForm {

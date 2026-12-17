@@ -32,6 +32,7 @@ import {
   TuiDataListWrapper,
   TuiInputDate,
   TuiSelect,
+  TuiTooltip,
 } from '@taiga-ui/kit'
 import {
   TuiBlockStatus,
@@ -148,7 +149,7 @@ const day = (date: string) => (isIsoDate(date) ? TuiDay.jsonParse(date) : null)
             <legend>{{ issueLabel(row) }}</legend>
             @if (!row.stakeholderId && !row.securityId) {
               <tui-textfield>
-                <label tuiLabel>New investor's legal name</label>
+                <label tuiLabel>Legal name</label>
                 <input tuiInput formControlName="name" />
               </tui-textfield>
               <tui-textfield
@@ -156,7 +157,7 @@ const day = (date: string) => (isIsoDate(date) ? TuiDay.jsonParse(date) : null)
                 [stringify]="typeName"
                 [tuiTextfieldCleaner]="false"
               >
-                <label tuiLabel>A person or an institution</label>
+                <label tuiLabel>Type</label>
                 <input tuiSelect formControlName="stakeholderType" />
                 <tui-data-list-wrapper *tuiDropdown [items]="types" />
               </tui-textfield>
@@ -194,13 +195,16 @@ const day = (date: string) => (isIsoDate(date) ? TuiDay.jsonParse(date) : null)
       }
       @let capacity = authorization();
       <tui-textfield>
-        <label tuiLabel>
-          New authorized shares of {{ className(value().convertsTo) }}
-          @if (capacity) {
-            (blank keeps {{ capacity.authorized | authorized }})
-          }
-        </label>
+        <label tuiLabel>New authorized shares</label>
         <input tuiInput formControlName="convertsToAuthorized" />
+        <tui-icon [tuiTooltip]="authorizedHint" />
+        <ng-template #authorizedHint>
+          Authorized shares of {{ className(value().convertsTo) }} after the
+          closing.
+          @if (capacity) {
+            Leave blank to keep {{ capacity.authorized | authorized }}.
+          }
+        </ng-template>
       </tui-textfield>
       @if (capacity?.needed; as needed) {
         <p>
@@ -253,6 +257,7 @@ const day = (date: string) => (isIsoDate(date) ? TuiDay.jsonParse(date) : null)
     TuiSelect,
     TuiTextfield,
     TuiTitle,
+    TuiTooltip,
   ],
 })
 class ClosingForm {

@@ -55,7 +55,7 @@ test('event fields refuse invalid values by their own labels', () => {
   assert.equal(EVENT_NUMBERS.split.numerator.problem('1.5'), undefined)
   assert.equal(
     EVENT_NUMBERS.split.denominator.problem('0'),
-    'For every … before must be a positive number',
+    'Shares before must be a positive number',
   )
   assert.equal(
     EVENT_NUMBERS.ratio.numerator.problem('many'),
