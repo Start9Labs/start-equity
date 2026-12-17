@@ -119,6 +119,7 @@ describe('closing a priced round', () => {
           .get(cls.id)!
           .outstanding.eq(cls.initial_shares_authorized),
       )
+      assert.ok(!('participation_cap_multiple' in cls))
     }
   })
 

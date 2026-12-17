@@ -1,8 +1,17 @@
 import { Pipe, type PipeTransform } from '@angular/core'
-import type { Decimal } from '@start-equity/engine'
-import { formatMoney, formatOwnership, formatQuantity } from './format-values'
+import {
+  formatAuthorized,
+  formatMoney,
+  formatOwnership,
+  formatQuantity,
+} from './format-values'
 
-export { formatMoney, formatOwnership, formatQuantity } from './format-values'
+export {
+  formatAuthorized,
+  formatMoney,
+  formatOwnership,
+  formatQuantity,
+} from './format-values'
 
 @Pipe({ name: 'quantity' })
 export class QuantityPipe implements PipeTransform {
@@ -21,9 +30,5 @@ export class MoneyPipe implements PipeTransform {
 
 @Pipe({ name: 'authorized' })
 export class AuthorizedPipe implements PipeTransform {
-  transform(value: Decimal | 'UNLIMITED' | 'NOT APPLICABLE'): string {
-    return typeof value === 'string'
-      ? value.toLowerCase().replace(/^./, c => c.toUpperCase())
-      : formatQuantity(value)
-  }
+  transform = formatAuthorized
 }

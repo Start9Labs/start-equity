@@ -12,7 +12,6 @@ import {
 } from '@taiga-ui/core'
 import { TuiFade } from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
-import { DocumentLinks } from '../../components/document-links'
 import { OBJECT_FORM } from '../../components/object-form'
 import { matches, Search, searchText } from '../../components/search'
 import { SortBy } from '../../components/sort'
@@ -55,7 +54,6 @@ type Row = ReturnType<Valuations['rows']>[number]
               <th tuiTh [sorter]="byType | sortBy">Type</th>
               <th tuiTh [sorter]="byProvider | sortBy">Provider</th>
               <th tuiTh [sorter]="byApproval | sortBy">Board approval</th>
-              <th tuiTh [sorter]="byReport | sortBy">Report</th>
             </tr>
           </thead>
           <tbody>
@@ -83,13 +81,10 @@ type Row = ReturnType<Valuations['rows']>[number]
                 <td tuiTd class="g-nowrap" data-label="Board approval">
                   {{ row.approval }}
                 </td>
-                <td tuiTd data-label="Report">
-                  <span [appDocumentLinks]="row.reports" noun="Report"></span>
-                </td>
               </tr>
             } @empty {
               <tr>
-                <td tuiTd colspan="7">
+                <td tuiTd colspan="6">
                   <tui-block-status>
                     {{ q().trim() ? 'No matches.' : 'No valuations yet.' }}
                   </tui-block-status>
@@ -109,7 +104,6 @@ type Row = ReturnType<Valuations['rows']>[number]
     }
   `,
   imports: [
-    DocumentLinks,
     RouterLink,
     Search,
     SortBy,
@@ -146,10 +140,6 @@ export default class Valuations {
         type: v.valuation_type,
         provider: v.provider ?? '',
         approval: v.board_approval_date ?? '',
-        reports: this.service.documents({
-          kind: 'valuation',
-          valuationId: v.id,
-        }),
       }))
       .filter(row =>
         matches(
@@ -160,7 +150,6 @@ export default class Valuations {
           row.type,
           row.provider,
           row.approval,
-          ...row.reports.map(doc => doc.name),
         ),
       ),
   )
@@ -171,8 +160,6 @@ export default class Valuations {
   protected readonly byType = (r: Row) => r.type
   protected readonly byProvider = (r: Row) => r.provider
   protected readonly byApproval = (r: Row) => r.approval
-  protected readonly byReport = (r: Row) =>
-    r.reports.map(doc => doc.name).join(', ')
 
   protected add() {
     this.dialogs.open(OBJECT_FORM, { data: { kind: 'valuation' } }).subscribe()

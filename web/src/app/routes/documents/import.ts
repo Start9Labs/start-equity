@@ -54,6 +54,10 @@ function targets(
       referenceOf(s),
       s.name.legal_name,
     ]),
+    ...pkg.stockClasses.map((c): [ObjectReference, string] => [
+      referenceOf(c),
+      c.name,
+    ]),
     ...pkg.stockPlans.map((p): [ObjectReference, string] => [
       referenceOf(p),
       p.plan_name,
@@ -63,8 +67,18 @@ function targets(
       `${objectName('valuation', v)} · ${classNames.get(v.stock_class_id) ?? v.stock_class_id} · ${v.id}`,
     ]),
   ]
+  const counts = new Map<string, number>()
+  for (const [, label] of options)
+    counts.set(label, (counts.get(label) ?? 0) + 1)
   return new Map(
-    options.map(([ref, label]) => [referenceKey(ref), { ref, label }]),
+    options.map(([ref, label]) => [
+      referenceKey(ref),
+      {
+        ref,
+        label:
+          counts.get(label) === 1 ? label : `${label} · ${referenceKey(ref)}`,
+      },
+    ]),
   )
 }
 
@@ -86,7 +100,7 @@ interface Row {
           <h2>Import a folder of documents</h2>
           <p tuiSubtitle>
             Review the suggested attachments before importing. Choose a target
-            for any file that matches more than one valuation.
+            for any file with more than one match.
           </p>
         </hgroup>
       </header>
@@ -160,7 +174,7 @@ interface Row {
                 <td tuiTd data-label="File">
                   {{ row.path }}
                   @if (row.target === null) {
-                    <div class="note">Matches multiple valuations</div>
+                    <div class="note">Choose an attachment target</div>
                   } @else if (attached(row)) {
                     <div class="note">Already attached here</div>
                   }

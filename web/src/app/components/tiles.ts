@@ -1,10 +1,12 @@
 import { Component, input } from '@angular/core'
-import { TuiTitle } from '@taiga-ui/core'
+import { RouterLink } from '@angular/router'
+import { TuiLink, TuiTitle } from '@taiga-ui/core'
 import { TuiCardLarge } from '@taiga-ui/layout'
 
 export interface Tile {
   label: string
   value: string
+  link?: readonly string[]
 }
 
 @Component({
@@ -13,7 +15,13 @@ export interface Tile {
     @for (tile of tiles(); track tile.label) {
       <div tuiCardLarge="compact" appearance="floating">
         <span tuiTitle>
-          <b>{{ tile.value }}</b>
+          <b>
+            @if (tile.link; as link) {
+              <a tuiLink [routerLink]="link">{{ tile.value }}</a>
+            } @else {
+              {{ tile.value }}
+            }
+          </b>
           <span tuiSubtitle>{{ tile.label }}</span>
         </span>
       </div>
@@ -26,7 +34,7 @@ export interface Tile {
       gap: 1rem;
     }
   `,
-  imports: [TuiCardLarge, TuiTitle],
+  imports: [RouterLink, TuiCardLarge, TuiLink, TuiTitle],
 })
 export class Tiles {
   readonly tiles = input.required<Tile[]>({ alias: 'appTiles' })

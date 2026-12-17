@@ -27,6 +27,14 @@ export const formatQuantity = (
     : formatExact(grouped, exact.toFixed(NUMERIC_DECIMAL_PLACES))
 }
 
+/** A class's or the company's authorized shares, or its OCF status word. */
+export const formatAuthorized = (
+  value: Decimal | Numeric | 'UNLIMITED' | 'NOT APPLICABLE',
+): string =>
+  value === 'UNLIMITED' || value === 'NOT APPLICABLE'
+    ? value.toLowerCase().replace(/^./, c => c.toUpperCase())
+    : formatQuantity(value)
+
 /** A fraction as a percentage with two decimals. */
 export const formatOwnership = (value: Decimal | undefined): string =>
   value ? `${value.mul(100).toFixed(2)}%` : ''

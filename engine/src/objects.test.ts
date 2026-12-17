@@ -5,6 +5,7 @@ import { classConversionRatio, classSplit } from './events.ts'
 import { referenceCompany } from './fixture/reference-company.ts'
 import { snapshot, validateLedger } from './ledger.ts'
 import {
+  objectFieldProblem,
   objectFields,
   packageCurrency,
   removeVestingSchedule,
@@ -195,6 +196,109 @@ describe('classes, plans and valuations', () => {
         }),
       /cannot convert into itself/,
     )
+  })
+
+  test('per-field validation agrees with save on blanks and certificate prefixes', () => {
+    const [first, second] = referenceCompany.stockClasses
+    const prefix = first!.default_id_prefix
+    for (const { key, value, message } of [
+      { key: 'name', value: '  ', message: 'Name is required' },
+      {
+        key: 'default_id_prefix',
+        value: ` ${prefix} `,
+        message: `Another class uses the prefix ${prefix}`,
+      },
+    ]) {
+      assert.equal(
+        objectFieldProblem(
+          referenceCompany,
+          'stockClass',
+          key,
+          value,
+          second!.id,
+        ),
+        message,
+      )
+      assert.throws(
+        () =>
+          saveObject(referenceCompany, 'stockClass', second!.id, {
+            [key]: value,
+          }),
+        { message },
+      )
+    }
+    assert.equal(
+      objectFieldProblem(
+        referenceCompany,
+        'stockClass',
+        'default_id_prefix',
+        prefix,
+        first!.id,
+      ),
+      undefined,
+    )
+  })
+
+  test('R-CLASS-1 a participation cap is positive, and a stored 0 reads as none', () => {
+    const cap = (pkg: Package) =>
+      objectFields(pkg, 'stockClass', 'cls-seed').find(
+        field => field.key === 'participation_cap_multiple',
+      )!.value
+    refuses(
+      () =>
+        saveObject(referenceCompany, 'stockClass', 'cls-a', {
+          ...common,
+          participation_cap_multiple: '0.0',
+        }),
+      /more than 0\. Leave it blank for a non-participating class/,
+    )
+    assert.match(
+      objectFieldProblem(
+        referenceCompany,
+        'stockClass',
+        'participation_cap_multiple',
+        '0',
+      )!,
+      /Leave it blank/,
+    )
+    assert.equal(
+      objectFieldProblem(
+        referenceCompany,
+        'stockClass',
+        'participation_cap_multiple',
+        '3',
+      ),
+      undefined,
+    )
+    assert.equal(
+      objectFieldProblem(
+        referenceCompany,
+        'stockClass',
+        'votes_per_share',
+        'one',
+      ),
+      'Votes per share must be a number',
+    )
+    const stored = {
+      ...referenceCompany,
+      stockClasses: referenceCompany.stockClasses.map(c =>
+        c.id === 'cls-seed' ? { ...c, participation_cap_multiple: '0' } : c,
+      ),
+    }
+    assert.equal(cap(stored), '')
+    const renamed = saveObject(stored, 'stockClass', 'cls-seed', {
+      name: 'Series Seed',
+      participation_cap_multiple: '',
+    }).package
+    assert.equal(
+      renamed.stockClasses.find(c => c.id === 'cls-seed')
+        ?.participation_cap_multiple,
+      '0',
+    )
+    const capped = saveObject(stored, 'stockClass', 'cls-seed', {
+      participation_cap_multiple: '3',
+    }).package
+    assert.equal(cap(valid(capped)), '3')
   })
 
   test('a plan and a valuation are added and edited', () => {

@@ -9,12 +9,13 @@ import {
 import { OCF_COLLECTIONS } from './ocf/files.ts'
 import { EngineError, issuanceOf, type Package } from './package.ts'
 
-/** What a document is attached to: a security's issuance, another transaction, a stakeholder, a plan, a valuation, or the company. */
+/** What a document is attached to: a security's issuance, another transaction, a stakeholder, a stock class, a plan, a valuation, or the company. */
 export type DocumentTarget =
   | { kind: 'issuer' }
   | { kind: 'security'; securityId: string }
   | { kind: 'transaction'; transactionId: string }
   | { kind: 'stakeholder'; stakeholderId: string }
+  | { kind: 'stockClass'; stockClassId: string }
   | { kind: 'plan'; planId: string }
   | { kind: 'valuation'; valuationId: string }
 
@@ -65,6 +66,10 @@ export function targetReference(
     case 'stakeholder':
       return pkg.stakeholders.some(s => s.id === target.stakeholderId)
         ? { object_type: 'STAKEHOLDER', object_id: target.stakeholderId }
+        : undefined
+    case 'stockClass':
+      return pkg.stockClasses.some(c => c.id === target.stockClassId)
+        ? { object_type: 'STOCK_CLASS', object_id: target.stockClassId }
         : undefined
     case 'plan':
       return pkg.stockPlans.some(p => p.id === target.planId)
@@ -235,11 +240,14 @@ export function documentCollectionProblem(
 
 const normalize = (text: string) => text.normalize('NFKC').trim().toLowerCase()
 
+function uniqueTarget<T>(matches: T[], target: (match: T) => DocumentTarget) {
+  return matches.length === 1 ? target(matches[0]!) : undefined
+}
+
 /**
- * What a file in an exported folder most likely belongs to, read from its path: a security whose
- * ID is a folder or the file's name, else a valuation whose type and effective date both appear
- * in the path, else a stakeholder or plan named by a folder, else the company.
- * Undefined when multiple valuations match.
+ * Suggests a document target in priority order: security ID, valuation type and date,
+ * stakeholder name, plan name, stock class name, then the company.
+ * Multiple matches at the highest matching priority require an explicit target.
  */
 export function matchDocument(
   pkg: Package,
@@ -249,27 +257,41 @@ export function matchDocument(
   const stem = (segments.at(-1) ?? '').replace(/\.[^.]+$/, '')
   const folders = segments.slice(0, -1).map(normalize)
   const candidates = [...folders, normalize(stem)]
-  const security = pkg.transactions.find(
+  const securities = pkg.transactions.filter(
     (tx): tx is SecurityIssuance =>
       isIssuance(tx) && candidates.includes(normalize(tx.custom_id)),
   )
-  if (security) return { kind: 'security', securityId: security.security_id }
+  if (securities.length)
+    return uniqueTarget(securities, tx => ({
+      kind: 'security',
+      securityId: tx.security_id,
+    }))
   const text = normalize(segments.join('/'))
   const valuations = pkg.valuations.filter(
     v =>
       text.includes(v.effective_date) &&
       text.includes(normalize(v.valuation_type)),
   )
-  if (valuations.length > 1) return undefined
-  const [valuation] = valuations
-  if (valuation) return { kind: 'valuation', valuationId: valuation.id }
-  const stakeholder = pkg.stakeholders.find(s =>
-    folders.includes(normalize(s.name.legal_name)),
-  )
-  if (stakeholder) return { kind: 'stakeholder', stakeholderId: stakeholder.id }
-  const plan = pkg.stockPlans.find(p =>
-    folders.includes(normalize(p.plan_name)),
-  )
-  if (plan) return { kind: 'plan', planId: plan.id }
+  if (valuations.length)
+    return uniqueTarget(valuations, v => ({
+      kind: 'valuation',
+      valuationId: v.id,
+    }))
+  const named = (name: string) => folders.includes(normalize(name))
+  const stakeholders = pkg.stakeholders.filter(s => named(s.name.legal_name))
+  if (stakeholders.length)
+    return uniqueTarget(stakeholders, s => ({
+      kind: 'stakeholder',
+      stakeholderId: s.id,
+    }))
+  const plans = pkg.stockPlans.filter(p => named(p.plan_name))
+  if (plans.length)
+    return uniqueTarget(plans, p => ({ kind: 'plan', planId: p.id }))
+  const stockClasses = pkg.stockClasses.filter(c => named(c.name))
+  if (stockClasses.length)
+    return uniqueTarget(stockClasses, c => ({
+      kind: 'stockClass',
+      stockClassId: c.id,
+    }))
   return { kind: 'issuer' }
 }

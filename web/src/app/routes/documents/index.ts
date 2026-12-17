@@ -45,6 +45,8 @@ function attachment(
         label: object.name.legal_name,
         link: ['/stakeholders', ref.object_id],
       }
+    case 'STOCK_CLASS':
+      return { label: object.name, link: ['/stock-classes', ref.object_id] }
     case 'STOCK_PLAN':
       return { label: object.plan_name, link: ['/plans', ref.object_id] }
     case 'VALUATION':

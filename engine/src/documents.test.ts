@@ -85,6 +85,20 @@ describe('documents', () => {
         }),
         undefined,
       )
+    assert.deepEqual(
+      targetReference(referenceCompany, {
+        kind: 'stockClass',
+        stockClassId: 'cls-seed',
+      }),
+      { object_type: 'STOCK_CLASS', object_id: 'cls-seed' },
+    )
+    assert.equal(
+      targetReference(referenceCompany, {
+        kind: 'stockClass',
+        stockClassId: 'cls-series-z',
+      }),
+      undefined,
+    )
   })
 
   test('a file is matched by the IDs and names in its path', () => {
@@ -109,6 +123,12 @@ describe('documents', () => {
       { kind: 'plan', planId: 'plan-2023' },
     )
     assert.deepEqual(
+      match(
+        'documents/Stock classes/Series Seed Preferred Stock/certificate of designation.pdf',
+      ),
+      { kind: 'stockClass', stockClassId: 'cls-seed' },
+    )
+    assert.deepEqual(
       match('documents/Board approvals/2024-05-06/consent.pdf'),
       {
         kind: 'issuer',
@@ -122,6 +142,28 @@ describe('documents', () => {
       kind: 'issuer',
     })
     assert.deepEqual(match('documents/CS-300/notes.pdf'), { kind: 'issuer' })
+  })
+
+  test('an ambiguous class name requires an explicit attachment target', () => {
+    const seed = referenceCompany.stockClasses.find(c => c.id === 'cls-seed')!
+    const pkg = {
+      ...referenceCompany,
+      stockClasses: [
+        ...referenceCompany.stockClasses,
+        { ...seed, id: 'another-seed', default_id_prefix: 'OTHER-' },
+      ],
+    }
+    const path =
+      'documents/Stock classes/Series Seed Preferred Stock/charter.pdf'
+    assert.equal(matchDocument(pkg, path), undefined)
+    assert.deepEqual(matchDocument(pkg, `2023 Equity Incentive Plan/${path}`), {
+      kind: 'plan',
+      planId: 'plan-2023',
+    })
+  })
+
+  test('conflicting security IDs in a path require an explicit target', () => {
+    assert.equal(matchDocument(referenceCompany, 'CS-1/CS-3.pdf'), undefined)
   })
 
   test('multiple valuations matching a path require an explicit target', () => {

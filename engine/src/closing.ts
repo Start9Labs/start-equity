@@ -425,7 +425,6 @@ export function closeRound(
       price_per_share: money(price, input.currency),
       seniority: seniority.toFixed(),
       liquidation_preference_multiple: multiple.toFixed(),
-      participation_cap_multiple: '0',
       conversion_rights: [
         {
           type: 'STOCK_CLASS_CONVERSION_RIGHT',
