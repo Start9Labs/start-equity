@@ -4,6 +4,7 @@ import {
   acceptance,
   awaitingAcceptanceIds,
   dec,
+  describeWindows,
   documentCollectionProblem,
   documentName,
   documentsForHolder,
@@ -54,7 +55,6 @@ import {
 import {
   applyPlanWindows,
   describeOptionTerms,
-  describeWindows,
   EMPTY_OPTION_TERMS,
   optionTermsProblem,
   optionWindowsKey,
@@ -109,6 +109,7 @@ import {
   type User,
 } from './auth.ts'
 import { auditLog, userSubject, type AuditRecord } from './audit.ts'
+import { shortenedExpirations } from './db.ts'
 import { draftStore, isDraftRevision } from './drafts.ts'
 import { optionTermsStore } from './option-terms.ts'
 import { repurchaseTermsStore } from './repurchase-terms.ts'
@@ -1547,17 +1548,26 @@ export function createApp(
       res.status(204).end()
     })
     .put('/_api/securities/:id', authenticate, admin, (req, res) => {
-      const { basedOn, changes, reason, note: inputNote = '' } = req.body ?? {}
+      const today = utcToday()
+      const {
+        basedOn,
+        changes,
+        reason,
+        effectiveDate = today,
+        note: inputNote = '',
+      } = req.body ?? {}
       if (
         !changes ||
         typeof changes !== 'object' ||
         Array.isArray(changes) ||
         Object.values(changes).some(v => typeof v !== 'string') ||
         !isModificationReason(reason) ||
+        typeof effectiveDate !== 'string' ||
         typeof inputNote !== 'string'
       ) {
         res.status(400).json({
-          error: 'Expected the changed fields, a reason and an optional note',
+          error:
+            'Expected the changed fields, a reason, an optional effective date and an optional note',
         })
         return
       }
@@ -1566,17 +1576,17 @@ export function createApp(
       const id = String(req.params['id'])
       let modified: ReturnType<typeof modifyIssuance>
       try {
-        modified = modifyIssuance(row.package, id, changes)
+        modified = modifyIssuance(row.package, id, changes, {
+          reason,
+          today,
+          effective: effectiveDate,
+        })
       } catch (error) {
         if (!(error instanceof EngineError)) throw error
         res.status(422).json({ error: error.message })
         return
       }
-      const problem = ledgerChangeProblem(
-        row.package,
-        modified.package,
-        utcToday(),
-      )
+      const problem = ledgerChangeProblem(row.package, modified.package, today)
       if (problem !== undefined) {
         res.status(422).json({ error: problem })
         return
@@ -1597,6 +1607,8 @@ export function createApp(
           subject: id,
           label,
           reason,
+          effectiveDate:
+            reason === 'amendment' ? effectiveDate : modified.after.date,
           note: note || undefined,
           changes: modified.changes,
           before: modified.before,
@@ -1605,7 +1617,7 @@ export function createApp(
         })
         return seq
       })
-      res.json({ seq })
+      res.json({ seq, package: modified.package })
     })
     .post(
       '/_api/securities/:id/acceptance-reminder',
@@ -1836,19 +1848,6 @@ export function createApp(
             ...(done.relationship && { changes: [done.relationship] }),
             packageSeq: saved.seq,
           })
-          for (const window of done.effects) {
-            if (window.kind !== 'window') continue
-            record(user, {
-              action: 'security.modified',
-              subject: window.securityId,
-              label: window.customId,
-              note: `Post-termination exercise window: ${summary}`,
-              changes: [window.change],
-              before: issuanceOf(row.package, window.securityId),
-              after: issuanceOf(done.package, window.securityId),
-              packageSeq: saved.seq,
-            })
-          }
           return saved
         })
         res.json({ seq, package: done.package })
@@ -1887,10 +1886,7 @@ export function createApp(
       try {
         const report = isoLimit(row.package, id, asOf, {
           terminations,
-          preTerminationExpirations: audit.preTerminationExpirations(
-            row.lineage,
-            id,
-          ),
+          shortenedExpirations: shortenedExpirations(db, row.lineage, id),
         })
         res.set('Cache-Control', 'no-store').json(isoView(report))
       } catch (error) {
@@ -2230,6 +2226,7 @@ export function createApp(
               subject: before.security_id,
               label: before.custom_id,
               reason: 'clerical',
+              effectiveDate: before.date,
               note: `From ${plan.plan_name}`,
               changes: [
                 {

@@ -131,6 +131,8 @@ export interface ChangeEntry {
   subject: string | null
   label: string | null
   reason: ModificationReason | null
+  /** When a modification took effect; none on entries saved before it was kept. */
+  effectiveDate: string | null
   note: string | null
   changes: FieldChange[]
   packageSeq: number | null
@@ -218,8 +220,9 @@ export abstract class ApiService {
     basedOn: number,
     changes: Record<string, string>,
     reason: ModificationReason,
+    effectiveDate: string | undefined,
     note: string,
-  ): Promise<{ seq: number }>
+  ): Promise<CapTableVersion>
   /** Modifications in the current lineage, newest first. */
   abstract securityChanges(
     id: string,
@@ -446,12 +449,14 @@ export class LiveApiService implements ApiService {
     basedOn: number,
     changes: Record<string, string>,
     reason: ModificationReason,
+    effectiveDate: string | undefined,
     note: string,
-  ): Promise<{ seq: number }> {
+  ): Promise<CapTableVersion> {
     return this.call('PUT', `/_api/securities/${encodeURIComponent(id)}`, {
       basedOn,
       changes,
       reason,
+      effectiveDate,
       note,
     })
   }

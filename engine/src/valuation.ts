@@ -1,5 +1,11 @@
-import { dec } from './decimal.ts'
-import type { IsoDate, StockClassSplit, Valuation } from './ocf/index.ts'
+import { dec, productOfRatios } from './decimal.ts'
+import { optionStockClass, snapshot } from './ledger.ts'
+import {
+  isOption,
+  type IsoDate,
+  type StockClassSplit,
+  type Valuation,
+} from './ocf/index.ts'
 import type { Package } from './package.ts'
 
 /** The latest class valuation, or why its price cannot be determined. */
@@ -41,4 +47,50 @@ export function splitsSinceValuation(
       tx.date <= through,
   )
   return splits.some(tx => tx.date === effective_date) ? undefined : splits
+}
+
+/**
+ * Whether an option's exercise price is below its class's fair market value on the date, from
+ * the latest valuation on or before it, or why that can't be told.
+ */
+export function inTheMoney(
+  pkg: Package,
+  securityId: string,
+  date: IsoDate,
+): boolean | { problem: string } {
+  const sec = snapshot(pkg, date).securities.get(securityId)
+  if (!sec || !isOption(sec.issuance)) {
+    return { problem: `it is not an option outstanding on ${date}` }
+  }
+  const price = sec.issuance.exercise_price
+  if (!price) return { problem: 'it has no exercise price' }
+  const found = valuationAt(pkg, optionStockClass(pkg.stockPlans, sec), date)
+  if ('problem' in found) {
+    return {
+      problem:
+        found.problem === 'missing'
+          ? `there is no valuation of its stock class on or before ${date}`
+          : `the latest valuations of its stock class on or before ${date} conflict`,
+    }
+  }
+  const { valuation } = found
+  if (valuation.price_per_share.currency !== price.currency) {
+    return {
+      problem: 'its exercise price and the valuation differ in currency',
+    }
+  }
+  const splits = splitsSinceValuation(pkg, valuation, date)
+  if (!splits) {
+    return { problem: 'its valuation shares its date with a split' }
+  }
+  const option = productOfRatios(sec.splits.map(split => split.ratio))
+  const value = productOfRatios(splits.map(split => split.split_ratio))
+  return dec(price.amount)
+    .mul(option.denominator)
+    .mul(value.numerator)
+    .lt(
+      dec(valuation.price_per_share.amount)
+        .mul(value.denominator)
+        .mul(option.numerator),
+    )
 }

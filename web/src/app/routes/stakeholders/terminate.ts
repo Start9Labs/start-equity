@@ -41,8 +41,8 @@ const effectLine = (effect: TerminationEffect) => {
     case 'cancel':
       return `${effect.customId}: ${formatQuantity(effect.quantity)} unvested cancelled.`
     case 'window': {
-      const { before, after } = effect.change
-      return `${effect.customId}: the last day to exercise becomes ${after}${before ? `, from ${before}` : ''}.`
+      const { before, lastDay } = effect
+      return `${effect.customId}: the last day to exercise becomes ${lastDay}${before ? `, from ${before}` : ''}.`
     }
     case 'no-window':
       return `${effect.customId}: the grant sets no exercise window for this type, so its expiration stays.`

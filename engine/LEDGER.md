@@ -290,7 +290,7 @@ modify.ts)
 ## 7. Exercise (EXER)
 
 **R-EXER-1.** An option is exercisable on a date from its grant date through
-its `expiration_date`, the last day to exercise, while something is
+its last day to exercise on that date (R-TERM-4), while something is
 outstanding: its vested options, or every outstanding option of an early
 grant. (`exercisableAt`, `exerciseQuote`, `pastExpiration`, exercise.ts)
 
@@ -358,9 +358,10 @@ exercise windows take whole non-negative periods without the plan's cap.
 (`optionExpiration`, option-terms.ts; `draftFieldProblems`, draft.ts)
 
 **R-PLAN-10.** Applying a plan's windows writes a non-empty set of windows as
-clerical modifications on its outstanding options that record none. The write
-requires the reviewed ledger version, UTC date, and windows. An option with any
-window keeps its own; expiration dates do not change. (`applyPlanWindows`,
+clerical modifications on its outstanding options that record none, of holders
+with no termination since the grant. The write requires the reviewed ledger
+version, UTC date, and windows. An option with any window keeps its own, and no
+last day to exercise changes. (`applyPlanWindows`,
 option-terms.ts; `POST /_api/option-terms/plan/:id/apply`, server/src/app.ts)
 
 ## 9. Authorization and capacity (CAP)
@@ -443,15 +444,21 @@ with a pool return when the award's plan defaults to `RETURN_TO_POOL`. It
 records nothing against unvested stock, which it reports for repurchase.
 (`terminate`, termination.ts)
 
-**R-TERM-4.** An option with vested shares takes the post-termination window
-its grant gives that termination type: its expiration becomes the earlier of
-the current one and the window's end. With no window for the type it keeps its
-expiration. (`applyExerciseWindow`, termination.ts)
+**R-TERM-4.** An option's last day to exercise is the earliest of its
+`expiration_date` and, for each of its holder's terminations from its issue
+date, the end of the window its grant gives that termination's type; a type
+without a window leaves the expiration. A termination writes nothing on the
+grant, so its expiration stays as granted or last modified. A snapshot counts
+the terminations through its date. An upgrade restores a shortened expiration
+only when the recorded windows reproduce the stored deadline. (`lastDayToExercise`,
+`terminationWindowEnd`, windows.ts; `021-unshorten-expirations`, server/src/db.ts)
 
-**R-TERM-5.** A termination is refused when an option has distinct window ends
-for its type, a window that is not a whole non-negative period, or a recorded
-exercise after the deadline it would set. (`applyExerciseWindow`, `windowEnd`,
-termination.ts)
+**R-TERM-5.** Distinct window ends for one termination type, or a window that
+is not a whole non-negative period, leave the last day unknown: a termination
+is refused, and the option is not exercisable or listed as expired. A
+termination is also refused when it puts a recorded exercise after the last day
+(R-APPEND-16). (`windowEffect`, termination.ts; `windowEnd`, `knownLastDay`,
+windows.ts)
 
 **R-TERM-6.** A termination passes the vested-shortfall check (R-APPEND-2), so a
 backdated one cannot make recorded transfers, conversions or exercises exceed
@@ -460,7 +467,8 @@ vested shares. (`terminate`, termination.ts)
 **R-TERM-7.** An expired option is cancelled in full the day after its last day
 to exercise, with a pool return when its plan defaults to `RETURN_TO_POOL`. A
 cancellation that leaves the ledger invalid becomes a problem for that grant
-alone. (`expireOptions`, termination.ts)
+alone. A recorded expiry stands until it is reversed (R-APPEND-9, R-APPEND-16).
+(`expireOptions`, termination.ts)
 
 ## 12. Repurchase rights (REPO)
 
@@ -517,9 +525,9 @@ its schedule, tranches before the grant date counting on it. An acceleration
 not exact in grant units is refused. (`firstExercisableShares`, iso.ts)
 
 **R-ISO-3.** Shares in years after the year vesting stopped do not count, nor
-do shares after expiration. For a stop on the date of an automatic window, the
-expiration is the one before that window. (`firstExercisableShares`,
-`isoLimit`, iso.ts)
+do shares after the grant's expiration. For a legacy termination with no
+status event, the shortening recorded at the vesting stop does not truncate
+that year's allocation. (`firstExercisableShares`, `isoLimit`, iso.ts)
 
 **R-ISO-4.** Shares count at the option class's latest valuation on or before
 the grant, in USD, positive, in grant units. Without one the grant is skipped,
@@ -535,7 +543,17 @@ iso.ts)
 
 **R-ISO-7.** A grant's employment deadline is three months after the first
 termination on or after its grant, twelve after a disability, and none after a
-death. (`isoLimit`, iso.ts)
+death. A change to the grant's exercise windows does not move it; the report
+gives the grant's last day to exercise beside it. (`isoLimit`, iso.ts)
+
+**R-ISO-8.** A grant's ISO disqualification date is the last day it is an ISO:
+its exercises after that date are NSO exercises. Its status ends the day after,
+so shares first exercisable after that day's year fall outside the limit as NSO
+(26 CFR § 1.422-4(b)(5)(i)); earlier years stay counted on the original terms
+(§ 1.422-4(b)(5)(ii)), and a status that ends by the grant date leaves every
+share outside. OCF has no field for it, so the issuance keeps it as the comment
+`ISO disqualification date: YYYY-MM-DD`, which OCF export and import carry.
+(`isoDisqualification`, `firstExercisableShares`, iso.ts)
 
 ## 14. Appends and modifications (APPEND)
 
@@ -596,7 +614,7 @@ terms on every date. (`modifyIssuance`, modify.ts)
 
 **R-APPEND-11.** A modification is saved only when the ledger still satisfies
 R-FOLD-11 and R-CAP-4 to R-CAP-6, along with R-ACCEPT-6 and R-EARLY-8 and
-R-EARLY-9. (`modificationProblem`, `modifyIssuance`, modify.ts)
+R-EARLY-9. (`previewModification`, `modifyIssuance`, modify.ts)
 
 **R-APPEND-12.** A modification of a retracted security whose issue date
 precedes the retraction must leave valid vesting on the day before it.
@@ -620,6 +638,48 @@ the repurchase in ledger order, unless it already differed before the edit.
 Events that follow the repurchase do not change the check, even on the same
 date. A reversal still has to satisfy R-APPEND-9.
 (`validateVestedRepurchases`, ledger.ts)
+
+**R-APPEND-15.** A modification can change an option's exercise windows, each a
+whole non-negative period, one per termination type, and an ISO's
+disqualification date (R-ISO-8). The last day to exercise follows from them
+(R-TERM-4). An amendment takes effect on its effective date, which must be after
+both the current and proposed issue dates and no later than the day it is
+saved (UTC); a clerical correction fixes the record from the issue date and
+takes none. Either way the ledger shows the new terms on every date
+(R-APPEND-10), and the change log keeps the day it was saved beside the day it
+took effect. (`modifyIssuance`,
+`effectiveDateProblem`, `windowProblems`, modify.ts)
+
+**R-APPEND-16.** A modification may not move an option's last day to exercise
+before a recorded exercise that fell within it, or on or after a cancellation
+dated after it. An expired option's window reopens past its expiry only once that
+cancellation is reversed (R-APPEND-9). (`checkLastDay`, modify.ts)
+
+**R-APPEND-17.** An amendment extends an option's exercise period when it makes
+its expiration later or removes it, or lets some termination type's window end
+later from some termination date, a removed window included; a clerical
+correction never does. Extending an ISO's period counts as granting a new option
+on the amendment's effective date (26 CFR § 1.424-1(e)(2), (e)(4)(i)), which is
+not an ISO when the proposed holder's latest status by then is a termination
+since the grant (§ 1.421-1(h)(1)) or the proposed exercise price is below the
+fair market value that day (§ 1.422-2(a)(2)(iv)), from the proposed class's
+latest valuation on or before it, in that day's units. Either way the ISO's
+disqualification date becomes the day before the effective date, unless one
+is already earlier. Otherwise the change is reported as a new ISO grant for
+counsel to review, or as undetermined when the value can't be told. The
+$100,000 split stays on the original terms (§ 1.422-4(b)(5)(ii)).
+(`reviewIsoExtension`, modify.ts; `inTheMoney`, valuation.ts;
+`extendedWindows`, windows.ts)
+
+**R-APPEND-18.** An amendment may not take an option's last day to exercise
+past both its previous one and the earlier of its expiration before the
+amendment and ten years from its grant if the original option is in the money
+on the effective date (26 CFR § 1.409A-1(b)(5)(v)(C)(1)). Without a usable
+valuation of the original option that day the extension is refused too. An
+option at or above the money may go past, and the change is reported as a new
+grant. The refusal names the field: Expires when the expiration moved later,
+else the window of the holder's termination type. (`reviewExtensionLimit`,
+`previewModification`, modify.ts)
 
 ## 15. Unsupported OCF (REFUSE)
 

@@ -15,11 +15,12 @@ import {
 } from './ocf/index.ts'
 import type { Package } from './package.ts'
 import {
+  describeWindows,
   TERMINATION_TYPES,
   windowPeriodProblem,
   windowProblemText,
   windowsProblem,
-} from './termination.ts'
+} from './windows.ts'
 
 /**
  * A plan's terms for the options it grants, which OCF has no field for: the window to
@@ -121,18 +122,6 @@ export function optionTermsFieldProblems(
   return problems
 }
 
-/** The windows in words, in the order termination types are listed. */
-export function describeWindows(windows: readonly TerminationWindow[]): string {
-  const byType = new Map(windows.map(w => [w.reason, w]))
-  const parts = Object.entries(TERMINATION_TYPES).flatMap(([type, label]) => {
-    const window = byType.get(type as TerminationWindow['reason'])
-    return window
-      ? [`${label}: ${describePeriod(window.period, window.period_type)}`]
-      : []
-  })
-  return parts.length ? parts.join('; ') : 'No exercise windows recorded'
-}
-
 /** The terms in one sentence, for the change log. */
 export const describeOptionTerms = ({ windows, term }: OptionTerms) =>
   `${describeWindows(windows)}. ${
@@ -151,16 +140,17 @@ export function optionExpiration(
   return isIsoDate(end) ? addDays(end, -1) : undefined
 }
 
-/** Outstanding options with no exercise windows on the date, by plan. */
+/** Outstanding options of holders not yet terminated with no exercise windows on the date, by plan. */
 export function grantsWithoutWindows(pkg: Package, date: IsoDate) {
   const byPlan = new Map<string, EquityCompensationIssuance[]>()
-  for (const { issuance, stockPlanId, outstanding } of snapshot(
+  for (const { issuance, stockPlanId, outstanding, terminations } of snapshot(
     pkg,
     date,
   ).securities.values()) {
     if (
       !stockPlanId ||
       outstanding.isZero() ||
+      terminations.length ||
       !isOption(issuance) ||
       issuance.termination_exercise_windows.length
     ) {

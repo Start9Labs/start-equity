@@ -2,10 +2,19 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { exercise } from './exercise.ts'
 import { referenceCompany } from './fixture/reference-company.ts'
-import { isoLimit, type IsoTermination } from './iso.ts'
+import {
+  isoDisqualification,
+  isoLimit,
+  setIsoDisqualification,
+  type IsoTermination,
+} from './iso.ts'
+import { modifyIssuance } from './modify.ts'
 import type { EquityCompensationIssuance } from './ocf/index.ts'
-import { withTransactions, type Package } from './package.ts'
+import { readOcf, writeOcf } from './ocf/files.ts'
+import { issuanceOf, withTransactions, type Package } from './package.ts'
 import { cancellation } from './record.ts'
+import { terminate } from './termination.ts'
+import { windowsValue } from './windows.ts'
 
 const asOf = '2026-12-31'
 
@@ -289,6 +298,63 @@ describe('ISO treatment after termination', () => {
     )
   })
 
+  test('R-ISO-7: an extended window moves the last day to exercise, not the employment deadline', () => {
+    const departed = terminate(
+      referenceCompany,
+      'sh-dev',
+      { date: '2025-07-01', type: 'VOLUNTARY_OTHER', relationship: '' },
+      asOf,
+      (
+        n => () =>
+          `termination-${++n}`
+      )(0),
+    ).package
+    const deadlines = (pkg: Package) =>
+      isoLimit(pkg, 'sh-dev', asOf).grants.map(g => [g.isoUntil, g.expires])
+    assert.deepEqual(deadlines(departed), [['2025-10-01', '2025-09-29']])
+    const extended = modifyIssuance(
+      departed,
+      'sec-opt-1',
+      {
+        termination_exercise_windows: windowsValue([
+          { reason: 'VOLUNTARY_OTHER', period: 1, period_type: 'YEARS' },
+        ]),
+      },
+      { reason: 'clerical', today: asOf, effective: '' },
+    ).package
+    assert.deepEqual(deadlines(extended), [['2025-10-01', '2026-07-01']])
+  })
+
+  test('R-ISO-3: a legacy shortened expiration still uses the grant term for the split', () => {
+    const date = '2025-07-01'
+    let id = 0
+    const { package: departed } = terminate(
+      referenceCompany,
+      'sh-dev',
+      { date, type: 'VOLUNTARY_OTHER', relationship: '' },
+      asOf,
+      () => `legacy-termination-${++id}`,
+    )
+    const expires = '2025-09-29'
+    const pkg = {
+      ...departed,
+      transactions: departed.transactions
+        .filter(tx => tx.object_type !== 'CE_STAKEHOLDER_STATUS')
+        .map(tx =>
+          tx.id === 'tx-sec-opt-1' ? { ...tx, expiration_date: expires } : tx,
+        ),
+    }
+    const [grant] = isoLimit(pkg, 'sh-dev', asOf, {
+      terminations: [{ date, type: 'VOLUNTARY_OTHER' }],
+      shortenedExpirations: [
+        { securityId: 'sec-opt-1', date, granted: '2033-07-01' },
+      ],
+    }).grants
+    assert.ok(grant)
+    assert.equal(grant.expires, expires)
+    assert.equal(grant.iso.toFixed(), '72500')
+  })
+
   test('a termination applies to existing grants, not new grants after rehire', () => {
     const pkg = bigGrant({ date: '2025-08-01' })
     const terminations: IsoTermination[] = [
@@ -309,5 +375,51 @@ describe('ISO treatment after termination', () => {
       ['OPT-1', '2025-10-01'],
       ['OPT-9', '2027-06-01'],
     ])
+  })
+})
+
+describe('ISO disqualification', () => {
+  const disqualified = (date: string) =>
+    bigGrant({ comments: [`ISO disqualification date: ${date}`] })
+  const grant = (pkg: Package) =>
+    isoLimit(pkg, 'sh-dev', asOf).grants.find(g => g.customId === 'OPT-9')!
+
+  test('R-ISO-8: later years fall outside the limit, earlier ones stay counted', () => {
+    const {
+      years,
+      iso,
+      nso,
+      outsideLimit,
+      disqualified: date,
+    } = grant(disqualified('2025-06-30'))
+    assert.equal(date, '2025-06-30')
+    assert.deepEqual(
+      years.map(y => y.year),
+      [2025],
+    )
+    const counted = years[0]!.shares
+    assert.equal(outsideLimit.plus(counted).toFixed(), '1000000')
+    assert.equal(iso.plus(nso).toFixed(), '1000000')
+    assert.equal(nso.minus(years[0]!.nso).toFixed(), outsideLimit.toFixed())
+    const never = grant(disqualified('2024-07-31'))
+    assert.deepEqual(never.years, [])
+    assert.equal(never.outsideLimit.toFixed(), '1000000')
+  })
+
+  test('R-ISO-8: the date travels in an issuance comment through OCF', () => {
+    const pkg = disqualified('2025-06-30')
+    const { package: read } = readOcf(
+      writeOcf(pkg, { asOf, generatedAt: `${asOf}T00:00:00Z` }),
+    )
+    assert.equal(
+      isoDisqualification(issuanceOf(read, 'sec-opt-big')!),
+      '2025-06-30',
+    )
+    const issuance = { ...issuanceOf(pkg, 'sec-opt-big')! } as Record<
+      string,
+      unknown
+    >
+    setIsoDisqualification(issuance, '')
+    assert.equal(issuance['comments'], undefined)
   })
 })

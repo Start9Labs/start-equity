@@ -52,7 +52,7 @@ const withGrant = (changes: Partial<EquityCompensationIssuance>): Package => ({
 })
 
 describe('terminating a stakeholder', () => {
-  test('cancels unvested awards and starts the exercise window', () => {
+  test('R-TERM-4: cancels unvested awards and starts the exercise window', () => {
     assert.equal(formerRelationship('EMPLOYEE'), 'EX_EMPLOYEE')
     assert.equal(formerRelationship('INVESTOR'), 'INVESTOR')
     const before = snapshot(referenceCompany, '2025-07-01')
@@ -70,14 +70,15 @@ describe('terminating a stakeholder', () => {
         kind: 'window',
         securityId: 'sec-opt-1',
         customId: 'OPT-1',
-        change: {
-          key: 'expiration_date',
-          label: 'Expires',
-          before: '2033-07-01',
-          after: '2025-09-29',
-        },
+        before: '2033-07-01',
+        lastDay: '2025-09-29',
       },
     ])
+    assert.deepEqual(
+      issuanceOf(done.package, 'sec-opt-1'),
+      issuanceOf(referenceCompany, 'sec-opt-1'),
+      'R-TERM-4: the grant is unchanged',
+    )
     assert.deepEqual(
       done.transactions.map(tx => tx.object_type),
       [
@@ -118,7 +119,7 @@ describe('terminating a stakeholder', () => {
       ids(),
     )
     const window = done.effects.find(effect => effect.kind === 'window')
-    assert.equal(window?.change.after, '2025-07-01')
+    assert.equal(window?.kind === 'window' && window.lastDay, '2025-07-01')
   })
 
   test('a grant without a window for the type keeps its expiration', () => {

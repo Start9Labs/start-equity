@@ -14,6 +14,7 @@ import {
   canOfferRetraction,
   conversionTarget,
   dec,
+  isIsoDisqualificationComment,
   isReversible,
   isSar,
   MODIFICATION_REASONS,
@@ -301,7 +302,8 @@ const MENU: [MenuAction, string][] = [
           <table tuiTable class="g-table">
             <thead>
               <tr>
-                <th tuiTh>When</th>
+                <th tuiTh>Saved</th>
+                <th tuiTh>Effective</th>
                 <th tuiTh>By</th>
                 <th tuiTh>Reason</th>
                 <th tuiTh>What changed</th>
@@ -311,17 +313,24 @@ const MENU: [MenuAction, string][] = [
               @for (change of changes(); track change.id) {
                 <tr>
                   <td tuiTd class="g-nowrap">{{ change.at }}</td>
+                  <td tuiTd class="g-nowrap" data-label="Effective">
+                    {{ change.effective ?? '–' }}
+                  </td>
                   <td tuiTd data-label="By">{{ change.username ?? '–' }}</td>
                   <td tuiTd data-label="Reason">
-                    {{ change.reason }}
-                    @if (change.note) {
-                      <div class="note">{{ change.note }}</div>
-                    }
+                    <div class="g-wrap">
+                      {{ change.reason }}
+                      @if (change.note) {
+                        <div class="note">{{ change.note }}</div>
+                      }
+                    </div>
                   </td>
                   <td tuiTd data-label="What changed">
-                    @for (line of change.lines; track $index) {
-                      <div>{{ line }}</div>
-                    }
+                    <div class="g-wrap">
+                      @for (line of change.lines; track $index) {
+                        <div>{{ line }}</div>
+                      }
+                    </div>
                   </td>
                 </tr>
               }
@@ -608,6 +617,7 @@ export default class SecurityDetail {
     (this.log.hasValue() ? this.log.value() : []).map(entry => ({
       id: entry.id,
       at: entry.at.slice(0, 10),
+      effective: entry.effectiveDate,
       username: entry.username,
       reason:
         entry.action === 'security.reversed'
@@ -698,6 +708,12 @@ export default class SecurityDetail {
         : []),
       ...(vestingSchedule
         ? [{ label: 'Vesting schedule', value: vestingSchedule.name }]
+        : []),
+      ...(security.expires
+        ? [{ label: 'Last day to exercise', value: security.expires }]
+        : []),
+      ...(security.exerciseWindows
+        ? [{ label: 'Exercise windows', value: security.exerciseWindows }]
         : []),
     ]
   })
@@ -929,7 +945,7 @@ function detailsOf(tx: SecurityTransaction): string {
     'vesting_condition_id' in tx
       ? `Condition ${tx.vesting_condition_id}`
       : undefined,
-    ...(tx.comments ?? []),
+    ...(tx.comments ?? []).filter(c => !isIsoDisqualificationComment(c)),
   ]
     .filter(Boolean)
     .join(' · ')

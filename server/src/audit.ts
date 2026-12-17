@@ -1,9 +1,5 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
-import type {
-  FieldChange,
-  IsoHistory,
-  ModificationReason,
-} from '@start-equity/engine'
+import type { FieldChange, ModificationReason } from '@start-equity/engine'
 import { transact } from './db.ts'
 
 interface AuditEntry {
@@ -11,6 +7,7 @@ interface AuditEntry {
   subject?: string
   label?: string
   reason?: ModificationReason
+  effectiveDate?: string
   note?: string
   changes?: FieldChange[]
   before?: unknown
@@ -26,6 +23,7 @@ interface AuditRow {
   subject: string | null
   label: string | null
   reason: ModificationReason | null
+  effectiveDate: string | null
   note: string | null
   changes: string | null
   packageSeq: number | null
@@ -45,8 +43,8 @@ export type AuditRecord = (
 export function auditLog(db: DatabaseSync) {
   const record: AuditRecord = (actor, entry) => {
     db.prepare(
-      `INSERT INTO audit_log (user_id, username, action, subject, label, reason, note, changes, before, after, package_seq)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO audit_log (user_id, username, action, subject, label, reason, effective_date, note, changes, before, after, package_seq)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       actor?.id ?? null,
       actor?.username ?? null,
@@ -54,6 +52,7 @@ export function auditLog(db: DatabaseSync) {
       entry.subject ?? null,
       entry.label ?? null,
       entry.reason ?? null,
+      entry.effectiveDate ?? null,
       entry.note ?? null,
       json(entry.changes),
       json(entry.before),
@@ -65,7 +64,7 @@ export function auditLog(db: DatabaseSync) {
   const list = (where: string, bindings: SQLInputValue[], limit = -1) =>
     db
       .prepare(
-        `SELECT id, at, username, action, subject, label, reason, note, changes, package_seq AS packageSeq
+        `SELECT id, at, username, action, subject, label, reason, effective_date AS effectiveDate, note, changes, package_seq AS packageSeq
          FROM audit_log ${where} ORDER BY id DESC LIMIT ?`,
       )
       .all(...bindings, limit)
@@ -84,18 +83,6 @@ export function auditLog(db: DatabaseSync) {
       return transact(db, () => operation(record))
     },
     activity: () => list('', [], 500),
-    preTerminationExpirations(lineage: number, stakeholderId: string) {
-      return db
-        .prepare(
-          `SELECT a.subject AS securityId, t.date, json_extract(a."before", '$.expiration_date') AS expires
-           FROM termination t JOIN audit_log a ON a.package_seq = t.package_seq
-           WHERE t.lineage = ? AND t.stakeholder_id = ? AND a.action = 'security.modified'
-           ORDER BY a.id`,
-        )
-        .all(lineage, stakeholderId) as unknown as NonNullable<
-        IsoHistory['preTerminationExpirations']
-      >
-    },
     /** Holders see changes within their ownership, without free-text details. */
     securityChanges(id: string, lineage: number, holder?: string) {
       const stakeholder = holder ?? null

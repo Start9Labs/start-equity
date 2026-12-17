@@ -26,10 +26,25 @@ import { CapTableService } from '../services/cap-table.service'
         }
       </hgroup>
     </header>
-    @if (grant()?.isoUntil ?? skipped()?.isoUntil; as until) {
+    @let identity = grant() ?? skipped();
+    @if (identity?.disqualified || identity?.isoUntil) {
       <div tuiNotification appearance="info">
-        Exercises after {{ until }} do not meet the ISO employment rule. The
-        grant's exercise deadline may be earlier.
+        @if (identity?.disqualified; as disqualified) {
+          The grant is an ISO through {{ disqualified }}, so exercises after
+          that date are NSO exercises.
+          @if (grant()?.outsideLimit; as outside) {
+            @if (outside !== '0') {
+              Of its NSO shares, {{ outside | quantity }} first become
+              exercisable after its ISO status ended, outside the limit.
+            }
+          }
+        }
+        @if (identity?.isoUntil; as until) {
+          Exercises after {{ until }} do not meet the ISO employment rule.
+        }
+        @if (identity?.expires; as expires) {
+          The grant's last day to exercise is {{ expires }}.
+        }
       </div>
     }
     @if (report.error()) {
@@ -39,36 +54,38 @@ import { CapTableService } from '../services/cap-table.service'
     } @else if (report.isLoading()) {
       <tui-loader size="s" />
     } @else if (grant(); as grant) {
-      <table tuiTable class="g-table">
-        <thead>
-          <tr>
-            <th tuiTh>Year</th>
-            <th tuiTh class="g-num">Shares counted</th>
-            <th tuiTh class="g-num">Value at grant</th>
-            <th tuiTh class="g-num">ISO</th>
-            <th tuiTh class="g-num">NSO</th>
-          </tr>
-        </thead>
-        <tbody>
-          @for (year of grant.years; track year.year) {
+      @if (grant.years.length) {
+        <table tuiTable class="g-table">
+          <thead>
             <tr>
-              <td tuiTd>{{ year.year }}</td>
-              <td tuiTd class="g-num" data-label="Shares counted">
-                {{ year.shares | quantity }}
-              </td>
-              <td tuiTd class="g-num" data-label="Value at grant">
-                {{ { amount: year.value, currency: 'USD' } | money }}
-              </td>
-              <td tuiTd class="g-num" data-label="ISO">
-                {{ year.iso | quantity }}
-              </td>
-              <td tuiTd class="g-num" data-label="NSO">
-                {{ year.nso | quantity }}
-              </td>
+              <th tuiTh>Year</th>
+              <th tuiTh class="g-num">Shares counted</th>
+              <th tuiTh class="g-num">Value at grant</th>
+              <th tuiTh class="g-num">ISO</th>
+              <th tuiTh class="g-num">NSO</th>
             </tr>
-          }
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            @for (year of grant.years; track year.year) {
+              <tr>
+                <td tuiTd>{{ year.year }}</td>
+                <td tuiTd class="g-num" data-label="Shares counted">
+                  {{ year.shares | quantity }}
+                </td>
+                <td tuiTd class="g-num" data-label="Value at grant">
+                  {{ { amount: year.value, currency: 'USD' } | money }}
+                </td>
+                <td tuiTd class="g-num" data-label="ISO">
+                  {{ year.iso | quantity }}
+                </td>
+                <td tuiTd class="g-num" data-label="NSO">
+                  {{ year.nso | quantity }}
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      }
     } @else if (skipped(); as skipped) {
       <p>The $100,000 limit can't be applied: {{ skipped.reason }}.</p>
     } @else {

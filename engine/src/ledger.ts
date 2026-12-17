@@ -42,6 +42,7 @@ import {
   vestingSchedule,
   type Tranche,
 } from './vesting.ts'
+import type { HolderTermination } from './windows.ts'
 
 export type SecurityKind =
   'stock' | 'equity_compensation' | 'convertible' | 'warrant'
@@ -95,6 +96,8 @@ export interface Security {
   schedule: Tranche[]
   /** Last date on which the security can vest. */
   vestingStopped?: IsoDate
+  /** Its holder's terminations from its issue date through the snapshot. */
+  terminations: HolderTermination[]
   /** Early-exercised stock: the grant whose schedule vests it. */
   vestsWith?: string
   vested: Decimal
@@ -787,9 +790,12 @@ function* replayDays(
     if (tx.new_status === 'LEAVE_OF_ABSENCE') {
       throw new EngineError(`${tx.id}: a leave of absence is not supported`)
     }
-    if (!terminationReason(tx.new_status)) return
+    const type = terminationReason(tx.new_status)
+    if (!type) return
     for (const sec of securities.values()) {
-      if (sec.stakeholderId === tx.stakeholder_id) stopVesting(sec, tx.date)
+      if (sec.stakeholderId !== tx.stakeholder_id) continue
+      stopVesting(sec, tx.date)
+      sec.terminations.push({ date: tx.date, type })
     }
   }
 
@@ -863,6 +869,7 @@ function* replayDays(
       returnable: ZERO,
       splits: [],
       schedule: [],
+      terminations: [],
       vested: ZERO,
       unvested: ZERO,
       transactions: [tx],

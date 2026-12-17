@@ -26,6 +26,7 @@ import {
 } from './ocf/index.ts'
 import type { Package } from './package.ts'
 import { describeVestingTerms } from './terms.ts'
+import { describeWindows, knownLastDay } from './windows.ts'
 
 const money = ({ amount, currency }: Monetary): Monetary => ({
   amount,
@@ -123,6 +124,12 @@ function securityView(
     /** What can be exercised now, including scheduled vesting for an early exercisable option. */
     exercisable: 'quantity' in available ? available.quantity.toFixed() : '0',
     earlyExercisable: !!(isOption(issuance) && issuance.early_exercisable),
+    expires: isOption(issuance)
+      ? (knownLastDay(issuance, security.terminations) ?? null)
+      : null,
+    exerciseWindows: isOption(issuance)
+      ? describeWindows(issuance.termination_exercise_windows)
+      : null,
     quantity: security.quantity.toFixed(),
     outstanding: security.outstanding.toFixed(),
     transferred: security.transferred.toFixed(),

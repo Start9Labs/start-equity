@@ -7,8 +7,14 @@ import { test } from 'node:test'
 import {
   draftFieldProblems,
   emptyDraft,
+  exercisable,
   isDraftValue,
+  isIssuance,
+  isOption,
+  issuanceOf,
+  knownLastDay,
   snapshot,
+  terminate,
   type Package,
 } from '@start-equity/engine'
 import { referenceCompany } from '@start-equity/engine/fixture/reference-company'
@@ -229,5 +235,234 @@ test('upgrading drops an import in progress', () => {
       .get()?.['n'],
     0,
   )
+  db.close()
+})
+
+test('R-TERM-4: upgrading restores only expirations a logged termination shortened, once', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'start-equity-'))
+  const before = migratedThrough(dir, 19)
+  let n = 0
+  const depart = (
+    pkg: Package,
+    date: string,
+    type: 'VOLUNTARY_OTHER' | 'INVOLUNTARY_WITH_CAUSE',
+  ) =>
+    terminate(
+      pkg,
+      'sh-dev',
+      { date, type, relationship: '' },
+      '2026-01-01',
+      () => `t-${++n}`,
+    ).package
+  const withExpiration = (
+    pkg: Package,
+    id: string,
+    expiration_date: string,
+  ) => ({
+    ...pkg,
+    transactions: pkg.transactions.map(tx =>
+      isIssuance(tx) && tx.security_id === id ? { ...tx, expiration_date } : tx,
+    ),
+  })
+  const granted = issuanceOf(referenceCompany, 'sec-opt-1')!
+  const legacy = withExpiration(referenceCompany, 'sec-opt-2', '2025-06-29')
+  const first = withExpiration(
+    depart(legacy, '2025-07-01', 'VOLUNTARY_OTHER'),
+    'sec-opt-1',
+    '2025-09-29',
+  )
+  const second = withExpiration(
+    depart(first, '2025-08-01', 'INVOLUNTARY_WITH_CAUSE'),
+    'sec-opt-1',
+    '2025-08-01',
+  )
+  const version = before.prepare(
+    'INSERT INTO package_version (seq, package, note, replaces) VALUES (?, ?, ?, ?)',
+  )
+  version.run(1, JSON.stringify(referenceCompany), 'imported', 1)
+  version.run(2, JSON.stringify(legacy), 'terminated before status events', 0)
+  version.run(3, JSON.stringify(first), 'terminated', 0)
+  version.run(4, JSON.stringify(second), 'terminated again', 0)
+  before.exec(`
+    INSERT INTO termination (stakeholder_id, lineage, date, type, package_seq) VALUES
+      ('sh-eve', 1, '2025-03-31', 'VOLUNTARY_OTHER', 2),
+      ('sh-dev', 1, '2025-07-01', 'VOLUNTARY_OTHER', 3),
+      ('sh-dev', 1, '2025-08-01', 'INVOLUNTARY_WITH_CAUSE', 4);
+  `)
+  const log = before.prepare(
+    `INSERT INTO audit_log (action, subject, label, changes, before, after, package_seq)
+     VALUES ('security.modified', ?, ?, ?, ?, ?, ?)`,
+  )
+  const window = (
+    id: string,
+    from: string | null,
+    to: string,
+    seq: number,
+    changes?: unknown,
+  ) => {
+    const issuance = issuanceOf(referenceCompany, id)!
+    log.run(
+      id,
+      issuance.custom_id,
+      JSON.stringify(
+        changes ?? [
+          {
+            key: 'expiration_date',
+            label: 'Expires',
+            before: from ?? '',
+            after: to,
+          },
+        ],
+      ),
+      JSON.stringify({ ...issuance, expiration_date: from }),
+      JSON.stringify({ ...issuance, expiration_date: to }),
+      seq,
+    )
+  }
+  window('sec-opt-2', '2033-10-01', '2025-06-29', 2)
+  window('sec-opt-1', granted.expiration_date, '2025-09-29', 3)
+  window('sec-opt-1', '2025-09-29', '2025-08-01', 4)
+  window('sec-opt-3', '2035-03-31', '2025-06-29', 3, [{ key: 'quantity' }])
+  before.close()
+
+  const db = openDatabase(dir)
+  const latest = () =>
+    db
+      .prepare(
+        'SELECT seq, package, replaces FROM package_version ORDER BY seq DESC LIMIT 1',
+      )
+      .get() as { seq: number; package: string; replaces: number }
+  const upgraded = latest()
+  assert.equal(upgraded.seq, 5)
+  assert.equal(upgraded.replaces, 0)
+  const pkg = JSON.parse(upgraded.package) as Package
+  const option = issuanceOf(pkg, 'sec-opt-1')
+  assert.ok(option && isOption(option))
+  assert.equal(option.expiration_date, '2033-07-01')
+  assert.equal(
+    knownLastDay(
+      option,
+      snapshot(pkg, '2026-01-01').securities.get('sec-opt-1')!.terminations,
+    ),
+    '2025-08-01',
+    'the last day to exercise is the one the terminations set',
+  )
+  assert.deepEqual(
+    issuanceOf(pkg, 'sec-opt-2'),
+    issuanceOf(second, 'sec-opt-2'),
+    'a termination without a status event still relies on its stored deadline',
+  )
+  assert.deepEqual(
+    issuanceOf(pkg, 'sec-opt-3'),
+    issuanceOf(second, 'sec-opt-3'),
+  )
+  const entries = () =>
+    db
+      .prepare(
+        "SELECT subject, reason, effective_date, changes FROM audit_log WHERE package_seq >= 5 AND action = 'security.modified'",
+      )
+      .all()
+      .map(row => ({ ...row, changes: JSON.parse(String(row['changes'])) }))
+  assert.deepEqual(entries(), [
+    {
+      subject: 'sec-opt-1',
+      reason: 'clerical',
+      effective_date: '2023-07-01',
+      changes: [
+        {
+          key: 'expiration_date',
+          label: 'Expires',
+          before: '2025-08-01',
+          after: '2033-07-01',
+        },
+      ],
+    },
+  ])
+  db.exec('PRAGMA user_version = 20')
+  db.close()
+
+  const again = openDatabase(dir)
+  assert.equal(
+    (
+      again.prepare('SELECT max(seq) AS seq FROM package_version').get() as {
+        seq: number
+      }
+    ).seq,
+    5,
+    'a second run finds nothing left to restore',
+  )
+  assert.equal(
+    again
+      .prepare('SELECT count(*) AS n FROM audit_log WHERE package_seq >= 5')
+      .get()?.['n'],
+    1,
+  )
+  again.close()
+})
+
+test('R-TERM-4: upgrading leaves a legacy termination without a status event shortened and closed', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'start-equity-'))
+  const before = migratedThrough(dir, 19)
+  let n = 0
+  const departed = terminate(
+    referenceCompany,
+    'sh-dev',
+    { date: '2025-07-01', type: 'VOLUNTARY_OTHER', relationship: '' },
+    '2026-01-01',
+    () => `legacy-${++n}`,
+  ).package
+  const granted = issuanceOf(referenceCompany, 'sec-opt-1')!
+  const shortened = { ...granted, expiration_date: '2025-09-29' }
+  const legacy = {
+    ...departed,
+    transactions: departed.transactions
+      .filter(tx => tx.object_type !== 'CE_STAKEHOLDER_STATUS')
+      .map(tx => (tx.id === granted.id ? shortened : tx)),
+  }
+  const version = before.prepare(
+    'INSERT INTO package_version (seq, package, note, replaces) VALUES (?, ?, ?, ?)',
+  )
+  version.run(1, JSON.stringify(referenceCompany), 'imported', 1)
+  version.run(2, JSON.stringify(legacy), 'terminated before status events', 0)
+  before.exec(`
+    INSERT INTO termination (stakeholder_id, lineage, date, type, package_seq)
+      VALUES ('sh-dev', 1, '2025-07-01', 'VOLUNTARY_OTHER', 2);
+  `)
+  before
+    .prepare(
+      `INSERT INTO audit_log (action, subject, label, changes, before, after, package_seq)
+       VALUES ('security.modified', 'sec-opt-1', 'OPT-1', ?, ?, ?, 2)`,
+    )
+    .run(
+      JSON.stringify([
+        {
+          key: 'expiration_date',
+          label: 'Expires',
+          before: '2033-07-01',
+          after: '2025-09-29',
+        },
+      ]),
+      JSON.stringify(granted),
+      JSON.stringify(shortened),
+    )
+  before.close()
+
+  const db = openDatabase(dir)
+  const latest = db
+    .prepare(
+      'SELECT seq, package FROM package_version ORDER BY seq DESC LIMIT 1',
+    )
+    .get() as { seq: number; package: string }
+  assert.equal(latest.seq, 2, 'nothing is restored')
+  const pkg = JSON.parse(latest.package) as Package
+  const option = issuanceOf(pkg, 'sec-opt-1')
+  assert.ok(option && isOption(option))
+  assert.equal(option.expiration_date, '2025-09-29')
+  const state = snapshot(pkg, '2026-01-01').securities.get('sec-opt-1')!
+  assert.equal(state.outstanding.toFixed(), '60000')
+  assert.equal(state.vested.toFixed(), '60000')
+  assert.deepEqual(exercisable(pkg, 'sec-opt-1', '2026-01-01'), {
+    reason: 'It expired on 2025-09-29',
+  })
   db.close()
 })
