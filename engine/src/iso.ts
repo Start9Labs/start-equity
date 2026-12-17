@@ -1,3 +1,4 @@
+import { commentField } from './comment-field.ts'
 import { addDays, addMonths, isIsoDate } from './dates.ts'
 import {
   dec,
@@ -8,6 +9,11 @@ import {
   ZERO,
   type Decimal,
 } from './decimal.ts'
+import {
+  isoGrantFailures,
+  isoGrantReason,
+  securityIsoTerms,
+} from './iso-grant.ts'
 import { optionStockClass, snapshot, type Security } from './ledger.ts'
 import {
   isEquityCompensationExercise,
@@ -74,45 +80,31 @@ export interface IsoHistory {
     date: IsoDate
     granted: IsoDate | null
   }[]
+  /** Securities whose grant-date eligibility inputs were changed by an amendment (R-ISO-12). */
+  amendedGrantTerms?: ReadonlySet<string>
 }
 
-const DISQUALIFIED = /^ISO disqualification date: (\d{4}-\d{2}-\d{2})$/
-
-const commentsOf = (issuance: object): unknown[] => {
-  const { comments } = issuance as { comments?: unknown }
-  return Array.isArray(comments) ? comments : []
-}
-
-const disqualifiedOn = (comment: unknown): IsoDate | undefined => {
-  const date =
-    typeof comment === 'string' ? DISQUALIFIED.exec(comment)?.[1] : undefined
-  return isIsoDate(date) ? date : undefined
-}
+const disqualification = commentField('ISO disqualification date', date =>
+  isIsoDate(date) ? date : undefined,
+)
 
 /** Whether a comment is the one that keeps an ISO's disqualification date (R-ISO-8). */
-export const isIsoDisqualificationComment = (comment: unknown): boolean =>
-  disqualifiedOn(comment) !== undefined
+export const isIsoDisqualificationComment = disqualification.is
 
 /** The last day the grant is an ISO, kept in an issuance comment since OCF has no field for it (R-ISO-8). */
-export const isoDisqualification = (issuance: object): IsoDate | undefined =>
-  commentsOf(issuance).map(disqualifiedOn).find(Boolean)
+export const isoDisqualification = disqualification.get
 
-export function setIsoDisqualification(
-  issuance: Record<string, unknown>,
-  date: IsoDate | '',
-): void {
-  const comments = [
-    ...commentsOf(issuance).filter(c => !isIsoDisqualificationComment(c)),
-    ...(date ? [`ISO disqualification date: ${date}`] : []),
-  ]
-  if (comments.length) issuance['comments'] = comments
-  else delete issuance['comments']
-}
+export const setIsoDisqualification = disqualification.set
 
 export interface IsoReport {
   grants: IsoGrant[]
   /** Grants without a computable split, and why. */
   skipped: (IsoGrantIdentity & { reason: string })[]
+  /** Grants that failed a condition on their grant date; all their shares are NSO. */
+  ineligible: (Pick<IsoGrantIdentity, 'securityId' | 'customId' | 'date'> & {
+    shares: Decimal
+    reason: string
+  })[]
 }
 
 type Option = Security & { issuance: EquityCompensationIssuance }
@@ -264,16 +256,43 @@ function allocateYear(
   }
 }
 
+type GrantEligibility =
+  { status: 'eligible' } | { status: 'ineligible' | 'unknown'; reason: string }
+
+function grantEligibility(
+  pkg: Package,
+  sec: Option,
+  amendedGrantTerms: ReadonlySet<string>,
+): GrantEligibility {
+  if (amendedGrantTerms.has(sec.id)) {
+    return {
+      status: 'unknown',
+      reason: 'its original terms changed by amendment',
+    }
+  }
+  const failures = isoGrantFailures(pkg, securityIsoTerms(pkg, sec, sec.date))
+  const reason = isoGrantReason(failures)
+  if (reason) return { status: 'ineligible', reason }
+  const problem = failures.find(f => f.problem)?.problem
+  return problem
+    ? { status: 'unknown', reason: problem }
+    : { status: 'eligible' }
+}
+
 /**
  * The §422(d) split of ISO-designated grants in this cap table, projected from the as-of date.
- * Unknown value in an earlier grant precludes a later split in their shared exercisability year.
+ * Unknown eligibility or value leaves available capacity in shared exercisability years undetermined.
  * A grant's employment deadline belongs to the first recorded termination on or after its grant.
  */
 export function isoLimit(
   pkg: Package,
   stakeholderId: string,
   asOf: IsoDate,
-  { terminations = [], shortenedExpirations = [] }: IsoHistory = {},
+  {
+    terminations = [],
+    shortenedExpirations = [],
+    amendedGrantTerms = new Set(),
+  }: IsoHistory = {},
 ): IsoReport {
   const state = snapshot(pkg, asOf)
   const grants: Option[] = [...state.securities.values()].flatMap(sec =>
@@ -307,7 +326,23 @@ export function isoLimit(
   ]
     .filter(t => t.date <= asOf)
     .sort((a, b) => a.date.localeCompare(b.date))
-  const inputs = grants.map(sec => {
+  const inputs: AnnualInput[] = []
+  const ineligible: IsoReport['ineligible'] = []
+  for (const sec of grants) {
+    const identity = {
+      securityId: sec.id,
+      customId: sec.customId,
+      date: sec.date,
+    }
+    const eligibility = grantEligibility(pkg, sec, amendedGrantTerms)
+    if (eligibility.status === 'ineligible') {
+      ineligible.push({
+        ...identity,
+        shares: dec(sec.issuance.quantity),
+        reason: eligibility.reason,
+      })
+      continue
+    }
     const termination = history.find(t => t.date >= sec.date)
     const isoUntil =
       termination && termination.type !== 'INVOLUNTARY_DEATH'
@@ -324,11 +359,23 @@ export function isoLimit(
         window.date === sec.vestingStopped &&
         !recordedDates.has(window.date),
     )
-    return {
+    const value = fairMarketValue(pkg, sec, order)
+    const fmv =
+      'reason' in value
+        ? {
+            ...value,
+            yearProblem: `Grant ${sec.customId} has no usable fair market value`,
+          }
+        : eligibility.status === 'unknown'
+          ? {
+              reason: `Whether it meets the ISO grant conditions can't be determined: ${eligibility.reason}`,
+              yearProblem: `Whether grant ${sec.customId} is an ISO can't be determined`,
+            }
+          : value
+    inputs.push({
+      option: sec,
       grant: {
-        securityId: sec.id,
-        customId: sec.customId,
-        date: sec.date,
+        ...identity,
         ...(isoUntil && { isoUntil }),
         ...(disqualified && { disqualified }),
         ...(expires && { expires }),
@@ -339,30 +386,31 @@ export function isoLimit(
         terms,
         order,
       ),
-      fmv: fairMarketValue(pkg, sec, order),
-    }
-  })
-  return allocateGrants(inputs, exercisesBeforeAcceleration(grants))
+      fmv,
+    })
+  }
+  return { ...allocateGrants(inputs), ineligible }
 }
 
 interface AnnualInput {
+  option: Option
   grant: IsoGrantIdentity
   shares: { counted: ReadonlyMap<number, Decimal>; outside: Decimal }
-  fmv: Monetary | { reason: string }
+  fmv: Monetary | { reason: string; yearProblem: string }
 }
 
-function allocateGrants(
-  inputs: AnnualInput[],
-  priorExercise: ReadonlySet<number>,
-) {
+function allocateGrants(inputs: AnnualInput[]) {
   const budget = new Map<number, Decimal | string>()
-  for (const year of priorExercise) {
+  for (const year of exercisesBeforeAcceleration(inputs.map(i => i.option))) {
     budget.set(
       year,
       'An exercise before an acceleration needs its original ISO allocation',
     )
   }
-  const report: IsoReport = { grants: [], skipped: [] }
+  const report: Pick<IsoReport, 'grants' | 'skipped'> = {
+    grants: [],
+    skipped: [],
+  }
   for (const {
     grant,
     shares: { counted: shares, outside },
@@ -372,10 +420,7 @@ function allocateGrants(
       for (const year of shares.keys()) {
         const remaining = budget.get(year) ?? ISO_ANNUAL_LIMIT
         if (typeof remaining !== 'string' && remaining.gt(0)) {
-          budget.set(
-            year,
-            `Grant ${grant.customId} has no usable fair market value`,
-          )
+          budget.set(year, fmv.yearProblem)
         }
       }
       report.skipped.push({ ...grant, reason: fmv.reason })
@@ -411,7 +456,7 @@ function allocateGrants(
 }
 
 /** The report with its quantities as decimal strings, for the API. */
-export const isoView = ({ grants, skipped }: IsoReport) => ({
+export const isoView = ({ grants, skipped, ineligible }: IsoReport) => ({
   grants: grants.map(grant => ({
     ...grant,
     iso: grant.iso.toFixed(),
@@ -426,6 +471,10 @@ export const isoView = ({ grants, skipped }: IsoReport) => ({
     })),
   })),
   skipped,
+  ineligible: ineligible.map(grant => ({
+    ...grant,
+    shares: grant.shares.toFixed(),
+  })),
 })
 
 export type IsoView = ReturnType<typeof isoView>

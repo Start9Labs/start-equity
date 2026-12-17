@@ -37,7 +37,8 @@ From the repo root: `npm run check`, `npm test`.
   every field of the object's edit form (`objectFields` for its kind, `issuanceFields` for a
   security), an unset one as "—", in groups under subheadings, and first the selected date's
   computed figures as an "As of <date>" group. A holder's card shows only the fields their view
-  carries.
+  carries, so their stakeholder card omits email, issuer-assigned ID and 10% ownership through
+  family or entities.
 - Heavy libraries load on demand: `await import('exceljs')`, `await import('fflate')`.
 - Engine features only lazy pages use are subpath exports, never re-exported from the engine's
   root index: `@start-equity/engine/round`, `/closing`, `/report`, `/repurchase` and

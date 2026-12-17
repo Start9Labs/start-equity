@@ -13,11 +13,17 @@ import { CapTableService } from '../services/cap-table.service'
 @Component({
   selector: 'article[appIso]',
   template: `
+    @let failed = ineligible();
     <header tuiHeader="body-l">
       <tui-icon icon="@tui.landmark" />
       <hgroup tuiTitle>
         <h3>ISO and NSO</h3>
-        @if (grant(); as grant) {
+        @if (failed) {
+          <p tuiSubtitle>
+            All {{ failed.shares | quantity }} originally granted shares are
+            NSO.
+          </p>
+        } @else if (grant(); as grant) {
           <p tuiSubtitle>
             {{ grant.iso | quantity }} ISO, {{ grant.nso | quantity }} NSO under
             the $100,000 annual limit, at {{ grant.fmv | money }} per original
@@ -30,8 +36,7 @@ import { CapTableService } from '../services/cap-table.service'
     @if (identity?.disqualified || identity?.isoUntil) {
       <div tuiNotification appearance="info">
         @if (identity?.disqualified; as disqualified) {
-          The grant is an ISO through {{ disqualified }}, so exercises after
-          that date are NSO exercises.
+          Exercises after {{ disqualified }} are NSO exercises.
           @if (grant()?.outsideLimit; as outside) {
             @if (outside !== '0') {
               Of its NSO shares, {{ outside | quantity }} first become
@@ -53,6 +58,11 @@ import { CapTableService } from '../services/cap-table.service'
       </div>
     } @else if (report.isLoading()) {
       <tui-loader size="s" />
+    } @else if (failed) {
+      <div tuiNotification appearance="negative">
+        This grant doesn't meet the ISO conditions on its grant date, so it is
+        not an ISO: {{ failed.reason }}.
+      </div>
     } @else if (grant(); as grant) {
       @if (grant.years.length) {
         <table tuiTable class="g-table">
@@ -128,6 +138,9 @@ export class Iso {
   )
   protected readonly skipped = computed(() =>
     this.view()?.skipped.find(s => s.securityId === this.securityId()),
+  )
+  protected readonly ineligible = computed(() =>
+    this.view()?.ineligible.find(g => g.securityId === this.securityId()),
   )
 
   public readonly securityId = input.required<string>()

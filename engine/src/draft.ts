@@ -7,7 +7,12 @@ import {
   safeConversionTriggers,
   warrantExerciseTriggers,
 } from './issue.ts'
-import { issuanceKind, type SecurityKind } from './ledger.ts'
+import {
+  isoGrantFailures,
+  isoGrantField,
+  isoGrantFieldProblem,
+} from './iso-grant.ts'
+import { issuanceKind, optionStockClass, type SecurityKind } from './ledger.ts'
 import {
   exercisePriceKey,
   isIssuance,
@@ -158,6 +163,40 @@ const dateProblem = (label: string, value: string, required: boolean) =>
 export type DraftField =
   Exclude<keyof DraftValue, 'kind' | 'windows'> | TerminationWindow['reason']
 
+function checkDraftIso(
+  pkg: Package,
+  v: DraftValue,
+  problems: Partial<Record<DraftField, string>>,
+): void {
+  if (v.compensation_type !== 'OPTION_ISO') return
+  if (
+    (['stakeholder_id', 'date', 'currency', 'price'] as const).some(
+      field => problems[field],
+    )
+  )
+    return
+  const failures = isoGrantFailures(pkg, {
+    stakeholderId: v.stakeholder_id,
+    date: v.date,
+    stockClassId: optionStockClass(pkg.stockPlans, {
+      stockClassId: v.stock_class_id || undefined,
+      stockPlanId: v.stock_plan_id || undefined,
+    }),
+    price: { amount: v.price, currency: v.currency },
+    priceSplits: { numerator: '1', denominator: '1' },
+    expiration: v.expiration_date,
+  })
+  for (const failure of failures) {
+    const field =
+      isoGrantField(failure) === 'price' ? 'price' : 'expiration_date'
+    problems[field] ??= isoGrantFieldProblem(
+      failure,
+      field === 'price' ? draftPriceLabel(v) : 'Expires',
+      'Issue it as an NSO instead.',
+    )
+  }
+}
+
 /** Why each editable field would stop the draft issuing, in form order, before any ledger checks. */
 export function draftFieldProblems(
   pkg: Package,
@@ -206,6 +245,7 @@ export function draftFieldProblems(
     for (const window of draftWindows(v.windows)) {
       check(window.reason, windowPeriodProblem(window) ?? false)
     }
+    checkDraftIso(pkg, v, problems)
   }
   if (v.kind === 'convertible') {
     check(

@@ -10,6 +10,10 @@ import {
   type Loose,
 } from './edit-fields.ts'
 import {
+  attributedTenPercentOwnerSince,
+  setAttributedTenPercentOwnerSince,
+} from './iso-grant.ts'
+import {
   participationCap,
   planIncludesClassOn,
   planStockClassIds,
@@ -387,6 +391,16 @@ const OBJECTS = {
         },
       },
       field('issuer_assigned_id', 'Your ID for them', 'text', true),
+      {
+        ...field(
+          'ten_percent_owner_since',
+          'Owns more than 10% of voting power through family or entities (§424(d)) since',
+          'date',
+          true,
+        ),
+        get: object => attributedTenPercentOwnerSince(object) ?? '',
+        set: setAttributedTenPercentOwnerSince,
+      },
     ],
   },
   stockClass: {

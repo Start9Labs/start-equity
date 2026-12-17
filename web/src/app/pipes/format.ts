@@ -1,14 +1,14 @@
 import { Pipe, type PipeTransform } from '@angular/core'
+import { formatMoney } from '@start-equity/engine'
 import {
   formatAuthorized,
-  formatMoney,
   formatOwnership,
   formatQuantity,
 } from './format-values'
 
+export { formatMoney } from '@start-equity/engine'
 export {
   formatAuthorized,
-  formatMoney,
   formatOwnership,
   formatQuantity,
   sentence,

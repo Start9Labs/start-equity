@@ -224,6 +224,9 @@ export default class StakeholderDetail {
     const fields = pkg && objectFields(pkg, 'stakeholder', stakeholder.id)
     const issuerId = fields?.find(field => field.key === 'issuer_assigned_id')
     const email = fields?.find(field => field.key === 'email')
+    const attributed = fields?.find(
+      field => field.key === 'ten_percent_owner_since',
+    )
     const rows: InfoRow[] = [
       { label: 'Legal name', value: stakeholder.name.legal_name },
       {
@@ -236,6 +239,7 @@ export default class StakeholderDetail {
       },
     ]
     if (issuerId) rows.push(issuerId)
+    if (attributed) rows.push(attributed)
     groups.push({ heading: 'Stakeholder', rows })
     if (email) groups.push({ heading: 'Contact', rows: [email] })
     return groups

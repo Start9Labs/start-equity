@@ -512,7 +512,7 @@ recorded as a repurchase of vested shares alone (R-APPEND-13). The right says
 why Record is unavailable when that balance cannot be built.
 (`repurchaseRights`, repurchase.ts; `vestedRepurchaseBalance`, stock-balance.ts)
 
-## 13. The ISO limit (ISO)
+## 13. ISOs (ISO)
 
 **R-ISO-1.** The $100,000 limit counts a stakeholder's non-retracted ISO
 options in the selected snapshot, in issue order, under their current terms. A
@@ -538,22 +538,69 @@ and each year it would have counted in is indeterminate for later grants.
 year's remaining limit; the rest are NSO. (`allocateYear`, iso.ts)
 
 **R-ISO-6.** A year with an exercise on or before an acceleration or vesting
-event of a non-early grant in that year is indeterminate. (`exercisesBeforeAcceleration`,
-iso.ts)
+event of a non-early grant in that year is indeterminate. Only grants that
+might qualify as ISOs (R-ISO-12) can make a year indeterminate.
+(`exercisesBeforeAcceleration`, iso.ts)
 
 **R-ISO-7.** A grant's employment deadline is three months after the first
 termination on or after its grant, twelve after a disability, and none after a
 death. A change to the grant's exercise windows does not move it; the report
 gives the grant's last day to exercise beside it. (`isoLimit`, iso.ts)
 
-**R-ISO-8.** A grant's ISO disqualification date is the last day it is an ISO:
-its exercises after that date are NSO exercises. Its status ends the day after,
-so shares first exercisable after that day's year fall outside the limit as NSO
-(26 CFR § 1.422-4(b)(5)(i)); earlier years stay counted on the original terms
+**R-ISO-8.** The ISO disqualification date is the last day an otherwise
+qualifying grant is an ISO: its exercises after that date are NSO exercises.
+Its status ends the day after, so shares first exercisable after that day's
+year fall outside the limit as NSO (26 CFR § 1.422-4(b)(5)(i)); earlier years
+stay counted on the original terms
 (§ 1.422-4(b)(5)(ii)), and a status that ends by the grant date leaves every
 share outside. OCF has no field for it, so the issuance keeps it as the comment
 `ISO disqualification date: YYYY-MM-DD`, which OCF export and import carry.
 (`isoDisqualification`, `firstExercisableShares`, iso.ts)
+
+**R-ISO-9.** An option meets the ISO grant conditions on a grant date when its
+exercise price is at least the fair market value that day (IRC § 422(b)(4),
+26 CFR § 1.422-2(a)(2)(iv)) and, if its holder owns more than 10% of the voting
+power (R-ISO-10), at least 110% of it, with an expiration no later than five
+years from that day (IRC § 422(b)(6), (c)(5)). The fair market value is the
+option class's latest valuation on or before the day, in that day's units; a
+valuation that is missing, conflicting, negative, in another currency or on a
+split's date leaves the price conditions untested. Both comparisons are exact. An
+option that fails them is not an ISO (§ 1.422-2(f)(3)).
+(`isoGrantFailures`, iso-grant.ts; `priceAgainstValue`, valuation.ts)
+
+**R-ISO-10.** A holder owns more than 10% of the voting power on a grant date
+when their outstanding stock's votes (R-FOLD-10) are more than a tenth of all
+outstanding stock's votes; options, warrants and convertibles count on neither
+side (§ 1.422-2(f)(2)). The test is immediately before the grant, and a date
+has no time of day, so the grant date's transactions may fall on either side
+of it, in any order. Each stock certificate's votes during that day lie between
+its holdings at the close of the day before and of the grant date, or between
+none and its issued quantity if issued that day. The holder is a 10% owner when
+they hold more than a tenth at every combination of those, and is not when
+they hold no more than a tenth at any; otherwise, or when a voting class splits
+that day, whether they are is uncertain, and the grant must meet the 10% owner
+terms to be an ISO. A stakeholder recorded as owning more than 10%
+through family or entities (IRC § 424(d)) since a date qualifies for every
+grant dated on or after it; OCF has no field for it, so the stakeholder keeps
+it as the comment `Owns more than 10% of voting power through family or
+entities (§424(d)) since: YYYY-MM-DD`, which OCF export and import carry.
+(`tenPercentOwner`, `attributedTenPercentOwnerSince`, iso-grant.ts)
+
+**R-ISO-11.** A draft issues as an ISO only when it meets the grant conditions
+on its issue date; one whose conditions can't be tested is refused too. The
+refusal names the exercise price or Expires. (`draftFieldProblems`, draft.ts)
+
+**R-ISO-12.** An ISO on the ledger that fails a grant condition on its issue
+date, under its current terms, is reported as not an ISO even when another
+condition or its annual limit value can't be computed. All originally granted
+shares are NSO, outside the $100,000 calculation. A grant with no known failure
+whose conditions can't all be tested is skipped, as under R-ISO-4. Neither is
+refused by an import or a save. When an amendment changed the inputs to the
+grant-date test, the grant's eligibility is undetermined rather than tested
+against amended terms. An amendment that leaves those inputs unchanged does
+not change the result. The server identifies changed terms from the current
+cap table's change log. (`isoLimit`, `allocateGrants`, iso.ts;
+`amendedIsoGrantTerms`, server/src/db.ts)
 
 ## 14. Appends and modifications (APPEND)
 
@@ -661,14 +708,14 @@ later from some termination date, a removed window included; a clerical
 correction never does. Extending an ISO's period counts as granting a new option
 on the amendment's effective date (26 CFR § 1.424-1(e)(2), (e)(4)(i)), which is
 not an ISO when the proposed holder's latest status by then is a termination
-since the grant (§ 1.421-1(h)(1)) or the proposed exercise price is below the
-fair market value that day (§ 1.422-2(a)(2)(iv)), from the proposed class's
-latest valuation on or before it, in that day's units. Either way the ISO's
+since the grant (§ 1.421-1(h)(1)) or its proposed terms fail the grant
+conditions that day (R-ISO-9), with 110% of the fair market value and five
+years counted from it for a 10% owner then. Either way the ISO's
 disqualification date becomes the day before the effective date, unless one
 is already earlier. Otherwise the change is reported as a new ISO grant for
-counsel to review, or as undetermined when the value can't be told. The
+counsel to review, or as undetermined when the conditions can't be tested. The
 $100,000 split stays on the original terms (§ 1.422-4(b)(5)(ii)).
-(`reviewIsoExtension`, modify.ts; `inTheMoney`, valuation.ts;
+(`reviewIsoExtension`, modify.ts; `isoGrantFailures`, iso-grant.ts;
 `extendedWindows`, windows.ts)
 
 **R-APPEND-18.** An amendment may not take an option's last day to exercise
@@ -680,6 +727,18 @@ option at or above the money may go past, and the change is reported as a new
 grant. The refusal names the field: Expires when the expiration moved later,
 else the window of the holder's termination type. (`reviewExtensionLimit`,
 `previewModification`, modify.ts)
+
+**R-APPEND-19.** A modification that leaves an option an ISO and changes its
+type, exercise price, issue date, expiration, holder, class or plan may not
+make it fail a grant condition (R-ISO-9) it met, or leave untested one it met.
+The fair market value floor and the 110% floor are separate conditions.
+A clerical correction, including one of the type, tests the corrected grant on
+its issue date. An amendment may not make an option an ISO: the option is
+cancelled and a new ISO granted instead. An amendment that lowers an ISO's
+exercise price is a new grant on its effective date (IRC § 424(h)) and must
+meet all grant conditions that day. Any other amendment is tested on the issue
+date. An amendment that extends an ISO's exercise period is tested by
+R-APPEND-17 instead. The refusal names the type, exercise price or Expires. (`checkIsoGrant`, modify.ts)
 
 ## 15. Unsupported OCF (REFUSE)
 
