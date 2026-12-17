@@ -82,6 +82,7 @@ describe('stakeholders', () => {
         ['current_relationship', ''],
         ['email', ''],
         ['issuer_assigned_id', ''],
+        ['ten_percent_owner_since', ''],
       ],
     )
     const {

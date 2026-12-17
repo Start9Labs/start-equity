@@ -388,4 +388,46 @@ describe('security lifecycle', () => {
     assert.equal(issued.status, 422)
     assert.equal(await latestSeq(admin), basedOn)
   })
+
+  test('R-ISO-11: an ISO draft below fair market value is refused on issue', async () => {
+    const admin = await signIn('admin')
+    const imported = await call(
+      'PUT',
+      '/package',
+      { package: referenceCompany, note: 'Imported' },
+      admin,
+    )
+    assert.equal(imported.status, 200)
+    const basedOn = await latestSeq(admin)
+    const draft: DraftValue = {
+      ...emptyDraft('equity_compensation', 'USD'),
+      date: '2025-07-01',
+      stakeholder_id: 'sh-dev',
+      stock_plan_id: 'plan-2023',
+      compensation_type: 'OPTION_ISO',
+      quantity: '1000',
+      price: '0.30',
+      expiration_date: '2035-06-30',
+    }
+    const edited = await call(
+      'PUT',
+      '/drafts/iso-below',
+      { fields: draft, basedOn, revision: null },
+      admin,
+    )
+    assert.equal(edited.status, 204)
+    const pending = (await listDrafts(admin)).find(d => d.id === 'iso-below')!
+    assert.match(
+      pending.problem ?? '',
+      /Exercise price must be at least \$0\.35, the fair market value on 2025-07-01/,
+    )
+    const issued = await call(
+      'POST',
+      '/drafts/iso-below/issue',
+      { basedOn, fields: draft, revision: pending.revision },
+      admin,
+    )
+    assert.equal(issued.status, 422)
+    assert.equal(await latestSeq(admin), basedOn)
+  })
 })

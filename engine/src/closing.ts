@@ -2,6 +2,7 @@ import { isIsoDate } from './dates.ts'
 import { dec, Decimal, isUnsignedDecimal, sum, ZERO } from './decimal.ts'
 import { classAuthorization, poolAdjustment } from './events.ts'
 import { nextCustomId } from './issue.ts'
+import { formatMoney } from './money.ts'
 import {
   planIncludesClassOn,
   ratioConversionRight,
@@ -326,7 +327,7 @@ function closingStock(
       stock_class_id: stockClassId,
       quantity: shares.toFixed(),
       share_price: money(price, currency),
-      consideration_text: `${price.mul(shares).toFixed()} ${currency} in the ${financing}`,
+      consideration_text: `${formatMoney(money(price.mul(shares), currency))} in the ${financing}`,
       security_law_exemptions: [],
       stock_legend_ids: [],
     }

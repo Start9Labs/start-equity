@@ -7,12 +7,14 @@ import {
   holderTerminations,
   isIsoDate,
   isIssuance,
+  isoGrantTermsChanged,
   isOption,
   isTerminationType,
   knownLastDay,
   returnToPool,
   type EquityCompensationIssuance,
   type Package,
+  type SecurityIssuance,
 } from '@start-equity/engine'
 
 const migrations = fileURLToPath(new URL('../migrations/', import.meta.url))
@@ -46,6 +48,31 @@ export function shortenedExpirations(
         ? [{ securityId, date, type, granted, windowed }]
         : [],
     )
+}
+
+/** Securities whose ISO grant terms were amended in this lineage (R-ISO-12). */
+export function amendedIsoGrantTerms(db: DatabaseSync, lineage: number) {
+  const rows = db
+    .prepare(
+      `SELECT subject, "before", "after" FROM audit_log
+       WHERE action = 'security.modified' AND reason = 'amendment' AND package_seq >= ?`,
+    )
+    .all(lineage)
+  const amended = new Set<string>()
+  for (const { subject, before, after } of rows) {
+    if (typeof subject !== 'string' || amended.has(subject)) continue
+    if (
+      typeof before !== 'string' ||
+      typeof after !== 'string' ||
+      isoGrantTermsChanged(
+        JSON.parse(before) as SecurityIssuance,
+        JSON.parse(after) as SecurityIssuance,
+      )
+    ) {
+      amended.add(subject)
+    }
+  }
+  return amended
 }
 
 /** Migrations that need the engine, numbered in the same sequence as the `.sql` files. */

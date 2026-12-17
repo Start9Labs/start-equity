@@ -109,7 +109,7 @@ import {
   type User,
 } from './auth.ts'
 import { auditLog, userSubject, type AuditRecord } from './audit.ts'
-import { shortenedExpirations } from './db.ts'
+import { amendedIsoGrantTerms, shortenedExpirations } from './db.ts'
 import { draftStore, isDraftRevision } from './drafts.ts'
 import { optionTermsStore } from './option-terms.ts'
 import { repurchaseTermsStore } from './repurchase-terms.ts'
@@ -1887,6 +1887,7 @@ export function createApp(
         const report = isoLimit(row.package, id, asOf, {
           terminations,
           shortenedExpirations: shortenedExpirations(db, row.lineage, id),
+          amendedGrantTerms: amendedIsoGrantTerms(db, row.lineage),
         })
         res.set('Cache-Control', 'no-store').json(isoView(report))
       } catch (error) {

@@ -237,8 +237,7 @@ describe('the $100,000 ISO limit', () => {
     assert.equal(big.iso.plus(big.nso).toFixed(), '1000000')
   })
 
-  test('a later acceleration cannot rewrite an earlier exercise as NSO', () => {
-    const pkg = bigGrant()
+  const exerciseThenAccelerate = (pkg: Package) => {
     let id = 0
     const done = exercise(
       pkg,
@@ -251,7 +250,7 @@ describe('the $100,000 ISO limit', () => {
       },
       () => `tx-iso-exercise-${id++}`,
     )
-    const accelerated = withTransactions(pkg, [
+    return withTransactions(pkg, [
       ...done.transactions,
       {
         id: 'tx-iso-acceleration',
@@ -262,12 +261,32 @@ describe('the $100,000 ISO limit', () => {
         reason_text: 'Acceleration after exercise',
       },
     ])
-    const report = isoLimit(accelerated, 'sh-dev', asOf)
+  }
+
+  test('a later acceleration cannot rewrite an earlier exercise as NSO', () => {
+    const report = isoLimit(exerciseThenAccelerate(bigGrant()), 'sh-dev', asOf)
     assert.equal(report.grants.length, 0)
     assert.match(
       report.skipped.find(g => g.customId === 'OPT-9')!.reason,
       /2025.*original ISO allocation/,
     )
+  })
+
+  test('R-ISO-12: accelerating a non-qualifying grant cannot block another grant’s split', () => {
+    const pkg = bigGrant()
+    const below = {
+      ...pkg,
+      transactions: pkg.transactions.map(tx =>
+        tx.object_type === 'TX_EQUITY_COMPENSATION_ISSUANCE' &&
+        tx.security_id === 'sec-opt-1'
+          ? { ...tx, exercise_price: { amount: '0.05', currency: 'USD' } }
+          : tx,
+      ),
+    }
+    const report = isoLimit(exerciseThenAccelerate(below), 'sh-dev', asOf)
+    assert.deepEqual(report.skipped, [])
+    assert.equal(report.ineligible[0]!.securityId, 'sec-opt-1')
+    assert.equal(year(report, 'sec-opt-big', 2025)[0], '285714')
   })
 })
 

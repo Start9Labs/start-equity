@@ -1,6 +1,8 @@
 import {
   dec,
   exerciseCost,
+  formatExact,
+  formatMoney,
   NUMERIC_DECIMAL_PLACES,
   type Decimal,
   type Monetary,
@@ -10,10 +12,6 @@ import {
 const grouped = new Intl.NumberFormat('en-US', {
   maximumFractionDigits: NUMERIC_DECIMAL_PLACES,
 })
-
-// TypeScript's signature omits ECMA-402's exact decimal-string overload.
-const formatExact = (formatter: Intl.NumberFormat, value: string): string =>
-  (formatter.format as unknown as (exact: string) => string)(value)
 
 /** A share count or amount with thousands separators, up to ten decimals. */
 export const formatQuantity = (
@@ -41,21 +39,6 @@ export const formatAuthorized = (
 /** A fraction as a percentage with two decimals. */
 export const formatOwnership = (value: Decimal | undefined): string =>
   value ? `${value.mul(100).toFixed(2)}%` : ''
-
-export const formatMoney = (
-  value: Monetary | undefined,
-  maximumFractionDigits = NUMERIC_DECIMAL_PLACES,
-): string =>
-  value
-    ? formatExact(
-        new Intl.NumberFormat('en-US', {
-          style: 'currency',
-          currency: value.currency,
-          maximumFractionDigits,
-        }),
-        value.amount,
-      )
-    : ''
 
 /** The product can have twice the precision of either OCF field. */
 export const formatExerciseCost = (

@@ -24,6 +24,13 @@ import {
 } from './ledger.ts'
 import { isoDisqualification, setIsoDisqualification } from './iso.ts'
 import {
+  isoGrantFailures,
+  isoGrantField,
+  isoGrantFieldProblem,
+  isoGrantReason,
+  securityIsoTerms,
+} from './iso-grant.ts'
+import {
   exercisePriceKey,
   isEquityCompensationExercise,
   isIsoOption,
@@ -533,6 +540,9 @@ export function modifyIssuance(
     isOption(before) && isOption(modified)
       ? reviewTerms(pkg, next, before, modified, context)
       : undefined
+  if (isIsoOption(modified) && !(review?.extends && isIsoOption(before))) {
+    checkIsoGrant(pkg, next, before, modified, context)
+  }
   if (review?.disqualified) setIsoDisqualification(after, review.disqualified)
   const changed = changedFields(lenses, before as unknown as Loose, after)
   if (!changed.length) throw new EngineError('Nothing changed')
@@ -631,13 +641,92 @@ function terminatedOn(
 const NEW_GRANT = '26 CFR § 1.424-1(e)'
 const EXTENSION_LIMIT = '26 CFR § 1.409A-1(b)(5)(v)(C)(1)'
 
+const ISO_TERMS = [
+  'compensation_type',
+  'option_grant_type',
+  'exercise_price',
+  'date',
+  'expiration_date',
+  'stakeholder_id',
+  'stock_class_id',
+  'stock_plan_id',
+] as const
+
+/** Whether a change alters the terms used to test ISO grant conditions. */
+export function isoGrantTermsChanged(
+  before: SecurityIssuance,
+  after: SecurityIssuance,
+): boolean {
+  const original = before as unknown as Loose
+  const changed = after as unknown as Loose
+  return ISO_TERMS.some(
+    key => JSON.stringify(original[key]) !== JSON.stringify(changed[key]),
+  )
+}
+
+/** The ISO grant conditions an issued option fails, tested as granted on the date. */
+function grantFailures(pkg: Package, securityId: string, date: IsoDate) {
+  const sec = snapshot(pkg, date).securities.get(securityId)
+  if (!sec || !isOption(sec.issuance)) {
+    throw new EngineError(`no option ${securityId} on ${date}`)
+  }
+  return isoGrantFailures(
+    pkg,
+    securityIsoTerms(pkg, { ...sec, issuance: sec.issuance }, date),
+  )
+}
+
+/** Refuses a modification that makes an ISO fail a grant condition it met (R-APPEND-19). */
+function checkIsoGrant(
+  pkg: Package,
+  proposed: Package,
+  before: SecurityIssuance,
+  after: EquityCompensationIssuance,
+  { reason, effective }: ModificationContext,
+): void {
+  if (isIsoOption(before) && !isoGrantTermsChanged(before, after)) return
+  if (reason === 'amendment' && !isIsoOption(before)) {
+    throw new ModificationFieldError(
+      'compensation_type',
+      "Type can't become ISO by amendment. Cancel this option and issue a new ISO grant.",
+    )
+  }
+  const price = isOption(before) ? before.exercise_price : undefined
+  const newGrant =
+    reason === 'amendment' &&
+    !!price &&
+    !!after.exercise_price &&
+    dec(after.exercise_price.amount).lt(price.amount)
+  const previousFailures = new Set(
+    !newGrant && isIsoOption(before)
+      ? grantFailures(pkg, before.security_id, before.date).map(f => f.rule)
+      : [],
+  )
+  const failure = grantFailures(
+    proposed,
+    after.security_id,
+    newGrant ? effective : after.date,
+  ).find(f => !previousFailures.has(f.rule))
+  if (!failure) return
+  const key =
+    isoGrantField(failure) === 'price' ? 'exercise_price' : 'expiration_date'
+  throw new ModificationFieldError(
+    key,
+    isoGrantFieldProblem(
+      failure,
+      key === 'exercise_price' ? 'Exercise price' : 'Expires',
+      isIsoOption(before) ? 'Make it an NSO instead.' : 'Keep it an NSO.',
+    ),
+  )
+}
+
 function reviewTerms(
   pkg: Package,
   proposed: Package,
   before: EquityCompensationIssuance,
   after: EquityCompensationIssuance,
   { reason, effective: date }: ModificationContext,
-): { notices: string[]; disqualified?: IsoDate } {
+): { notices: string[]; disqualified?: IsoDate; extends?: true } {
   const notices: string[] = []
   const terminations = holderTerminations(
     pkg.transactions,
@@ -675,10 +764,11 @@ function reviewTerms(
     proposed: lastAfter,
   })
   if (limit) notices.push(limit)
-  if (!isIsoOption(before) || !isIsoOption(after)) return { notices }
+  if (!isIsoOption(before) || !isIsoOption(after))
+    return { notices, extends: true }
   const iso = reviewIsoExtension(proposed, after, date)
   if (iso) notices.push(iso.notice)
-  return { notices, disqualified: iso?.disqualified }
+  return { notices, disqualified: iso?.disqualified, extends: true }
 }
 
 function reviewExtensionLimit(
@@ -723,23 +813,21 @@ function reviewIsoExtension(
     const last = addDays(date, -1)
     return {
       disqualified: last,
-      notice: `Extending an ISO's exercise period makes it a new grant on ${date} (${NEW_GRANT}). ${cause}, so it is an ISO through ${last}, and exercises after that are NSO exercises.`,
+      notice: `Extending an ISO's exercise period makes it a new grant on ${date} (${NEW_GRANT}). ${cause}, so exercises after ${last} are NSO exercises.`,
     }
   }
   if (terminated)
     return disqualify(
       `Its holder was terminated on ${terminated} and is not an employee on ${date}`,
     )
-  const money = inTheMoney(proposed, grant.security_id, date)
-  if (money === true)
-    return disqualify(
-      `Its exercise price is below the fair market value on ${date}`,
-    )
+  const failures = grantFailures(proposed, grant.security_id, date)
+  const cause = isoGrantReason(failures)
+  if (cause) return disqualify(cause[0]!.toUpperCase() + cause.slice(1))
+  const unknown = failures.find(f => 'problem' in f)
   return {
-    notice:
-      money === false
-        ? `Extending an ISO's exercise period makes it a new ISO grant on ${date} (${NEW_GRANT}), and it stays an ISO only if it qualifies that day. Counsel should review it.`
-        : `Extending an ISO's exercise period makes it a new grant on ${date} (${NEW_GRANT}), and ${money.problem}, so whether it stays an ISO can't be determined. Counsel should review it.`,
+    notice: unknown
+      ? `Extending an ISO's exercise period makes it a new grant on ${date} (${NEW_GRANT}), and ${unknown.problem}, so whether it stays an ISO can't be determined. Counsel should review it.`
+      : `Extending an ISO's exercise period makes it a new ISO grant on ${date} (${NEW_GRANT}), and it stays an ISO only if it qualifies that day. Counsel should review it.`,
   }
 }
 

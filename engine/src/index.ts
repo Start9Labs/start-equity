@@ -51,6 +51,7 @@ export {
 } from './documents.ts'
 export {
   isModificationReason,
+  isoGrantTermsChanged,
   issuanceFields,
   MODIFICATION_REASONS,
   modifyIssuance,
@@ -103,6 +104,7 @@ export {
   type IsoView,
   type IsoYear,
 } from './iso.ts'
+export { formatExact, formatMoney } from './money.ts'
 export {
   expiredOptions,
   expireOptions,

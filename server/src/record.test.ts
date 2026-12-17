@@ -530,6 +530,109 @@ describe('recording against a security', () => {
     assert.equal((await latest(admin)).seq, basedOn)
   })
 
+  test('R-ISO-12: the report does not assume eligibility after grant terms change', async () => {
+    const admin = await signIn('admin')
+    const granted = {
+      ...referenceCompany,
+      transactions: referenceCompany.transactions.map(tx =>
+        tx.id === 'tx-sec-opt-1'
+          ? {
+              ...tx,
+              stakeholder_id: 'sh-ada',
+              exercise_price: { amount: '0.40', currency: 'USD' },
+              expiration_date: '2028-07-01',
+            }
+          : tx,
+      ),
+    }
+    await call('PUT', '/package', { package: granted, note: 'Imported' }, admin)
+    const report = async () => {
+      const res = await call(
+        'GET',
+        '/stakeholders/sh-ada/iso?asOf=2026-06-30',
+        undefined,
+        admin,
+      )
+      assert.equal(res.status, 200)
+      return res.json()
+    }
+    assert.deepEqual((await report()).ineligible, [])
+    const amended = await call(
+      'PUT',
+      '/securities/sec-opt-1',
+      {
+        changes: { expiration_date: '2031-01-01' },
+        basedOn: (await latest(admin)).seq,
+        reason: 'amendment',
+        effectiveDate: '2026-01-01',
+      },
+      admin,
+    )
+    assert.equal(amended.status, 200)
+    const extended = await report()
+    assert.deepEqual(extended.ineligible, [])
+    assert.deepEqual(extended.grants, [])
+    assert.match(
+      extended.skipped[0].reason,
+      /original terms changed by amendment/,
+    )
+
+    const { package: exported } = await latest(admin)
+    await call(
+      'PUT',
+      '/package',
+      { package: exported, note: 'Re-imported' },
+      admin,
+    )
+    assert.match(
+      (await report()).ineligible[0].reason,
+      /exercisable after 2028-07-01, five years from 2023-07-01/,
+      'a new cap table starts with no recorded amendments',
+    )
+  })
+
+  test('R-ISO-12: editing consideration does not turn a below-market grant into an ISO', async () => {
+    const admin = await signIn('admin')
+    const pkg = {
+      ...referenceCompany,
+      transactions: referenceCompany.transactions.map(tx =>
+        tx.id === 'tx-sec-opt-1'
+          ? { ...tx, exercise_price: { amount: '0.05', currency: 'USD' } }
+          : tx,
+      ),
+    }
+    assert.equal(
+      (await call('PUT', '/package', { package: pkg, note: 'Imported' }, admin))
+        .status,
+      200,
+    )
+    const report = async () => {
+      const res = await call(
+        'GET',
+        '/stakeholders/sh-dev/iso?asOf=2026-06-30',
+        undefined,
+        admin,
+      )
+      assert.equal(res.status, 200)
+      return res.json()
+    }
+    const before = await report()
+    assert.match(before.ineligible[0].reason, /below the fair market value/)
+    const amended = await call(
+      'PUT',
+      '/securities/sec-opt-1',
+      {
+        changes: { consideration_text: 'Services' },
+        basedOn: (await latest(admin)).seq,
+        reason: 'amendment',
+        effectiveDate: '2026-01-01',
+      },
+      admin,
+    )
+    assert.equal(amended.status, 200)
+    assert.deepEqual(await report(), before)
+  })
+
   test('a termination cancels unvested awards and starts the window in one version', async () => {
     const admin = await signIn('admin')
     await call(

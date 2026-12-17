@@ -590,7 +590,7 @@ describe('amending an option’s exercise period', () => {
     )
     assert.match(
       amended.notices.join(' '),
-      /new grant on 2026-01-01 \(26 CFR § 1\.424-1\(e\)\)\. Its holder was terminated on 2025-07-01 and is not an employee on 2026-01-01, so it is an ISO through 2025-12-31/,
+      /new grant on 2026-01-01 \(26 CFR § 1\.424-1\(e\)\)\. Its holder was terminated on 2025-07-01 and is not an employee on 2026-01-01, so exercises after 2025-12-31 are NSO exercises/,
     )
     assertValidOcf(amended.package)
     assert.equal(

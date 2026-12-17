@@ -314,12 +314,15 @@ describe('exercise requests', () => {
     const made = await call('POST', '/my-equity/exercises', ask, holder)
     assert.equal(made.status, 200)
     const { id } = await made.json()
-    const amend = async (changes: Record<string, string>) => {
+    const amend = async (
+      changes: Record<string, string>,
+      reason = 'amendment',
+    ) => {
       const { seq: basedOn } = await latest(admin)
       const res = await call(
         'PUT',
         `/securities/${ask.securityId}`,
-        { changes, basedOn, reason: 'amendment' },
+        { changes, basedOn, reason },
         admin,
       )
       assert.equal(res.status, 200)
@@ -329,10 +332,11 @@ describe('exercise requests', () => {
     const repriced = await amend({ exercise_price: '0.20' })
     assert.equal((await approve(admin, id, repriced)).status, 409)
     assert.equal((await latest(admin)).seq, repriced)
-    const reassigned = await amend({
-      exercise_price: '0.10',
-      stakeholder_id: 'sh-eve',
-    })
+    // Lowering an ISO's price by amendment is a new grant below today's value (R-APPEND-19).
+    const reassigned = await amend(
+      { exercise_price: '0.10', stakeholder_id: 'sh-eve' },
+      'clerical',
+    )
     assert.equal((await approve(admin, id, reassigned)).status, 409)
     assert.equal((await latest(admin)).seq, reassigned)
     const queue = await (
