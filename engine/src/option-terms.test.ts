@@ -9,6 +9,7 @@ import {
   describeWindows,
   grantsWithoutWindows,
   optionExpiration,
+  optionTermsFieldProblems,
   optionTermsProblem,
 } from './option-terms.ts'
 import type { Package } from './package.ts'
@@ -46,14 +47,14 @@ test('R-PLAN-8: option terms take one whole window per termination type and a po
       windows: [{ ...windows[0], period: 1.5 }],
       term: null,
     })!,
-    /Voluntary window/,
+    /Voluntary: Exercise within must be a whole number/,
   )
   assert.match(
     optionTermsProblem({
       windows: [],
       term: { period: 0, period_type: 'YEARS' },
     })!,
-    /option term/,
+    /Expires after must be a whole number more than 0/,
   )
   assert.match(
     optionTermsProblem({ windows: [], term: null, extra: 1 })!,
@@ -76,15 +77,35 @@ test('R-PLAN-8: the window and term of a plan default cannot exceed 100 years', 
       ],
       term: null,
     })!,
-    /Voluntary window must be at most 100 years/,
+    /Voluntary: Exercise within must be at most 100 years/,
   )
   assert.match(
     optionTermsProblem({
       windows,
       term: { period: 101, period_type: 'YEARS' },
     })!,
-    /option term/,
+    /Expires after must be a whole number more than 0, at most 100 years/,
   )
+})
+
+test('R-PLAN-8: each window and the term say why they are refused, leaving unchanged values alone', () => {
+  const terms = {
+    windows: [
+      { reason: 'VOLUNTARY_OTHER', period: NaN, period_type: 'MONTHS' },
+      { reason: 'INVOLUNTARY_DEATH', period: 1201, period_type: 'MONTHS' },
+      windows[3]!,
+    ] satisfies TerminationWindow[],
+    term: { period: 0, period_type: 'YEARS' },
+  } as const
+  assert.deepEqual(optionTermsFieldProblems(terms), {
+    VOLUNTARY_OTHER: 'Exercise within must be a whole number',
+    INVOLUNTARY_DEATH: 'Exercise within must be at most 100 years',
+    term: 'Expires after must be a whole number more than 0, at most 100 years',
+  })
+  assert.deepEqual(optionTermsFieldProblems(terms, terms), {
+    VOLUNTARY_OTHER: 'Exercise within must be a whole number',
+  })
+  assert.deepEqual(optionTermsFieldProblems({ windows, term: null }, null), {})
 })
 
 test('R-PLAN-9: a grant under the option term lasts until the day before the anniversary', () => {

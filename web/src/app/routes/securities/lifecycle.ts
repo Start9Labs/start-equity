@@ -1,9 +1,5 @@
 import { Component, inject, signal } from '@angular/core'
-import {
-  NonNullableFormBuilder,
-  ReactiveFormsModule,
-  Validators,
-} from '@angular/forms'
+import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
 import { acceptance, retraction, type SecurityView } from '@start-equity/engine'
 import { TuiDay, tuiMarkControlAsTouchedAndValidate } from '@taiga-ui/cdk'
 import {
@@ -14,13 +10,13 @@ import {
   TuiNotification,
   TuiTextfield,
   TuiTitle,
-  tuiValidationErrorsProvider,
 } from '@taiga-ui/core'
 import { TuiButtonLoading, TuiInputDate } from '@taiga-ui/kit'
 import { TuiForm, TuiHeader } from '@taiga-ui/layout'
 import { injectContext, PolymorpheusComponent } from '@taiga-ui/polymorpheus'
 import { CapTableService, ledgerToday } from '../../services/cap-table.service'
 import { newEntityId } from '../../services/entity-id'
+import { required } from '../../components/validators'
 
 type Action = 'accept' | 'retract'
 
@@ -80,7 +76,6 @@ type Action = 'accept' | 'retract'
       </footer>
     </form>
   `,
-  providers: [tuiValidationErrorsProvider({ required: 'Required' })],
   imports: [
     ReactiveFormsModule,
     TuiButton,
@@ -111,9 +106,9 @@ class Lifecycle {
       this.retracting
         ? TuiDay.jsonParse(ledgerToday())
         : TuiDay.jsonParse(this.context.data.security.date),
-      Validators.required,
+      required(this.retracting ? 'Retracted on' : 'Accepted on'),
     ],
-    reason: ['', this.retracting ? Validators.required : []],
+    reason: ['', this.retracting ? required('Reason') : []],
   })
 
   protected async submit() {

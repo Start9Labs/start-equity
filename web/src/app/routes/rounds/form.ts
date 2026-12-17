@@ -1,10 +1,6 @@
 import { Component, computed, inject, signal } from '@angular/core'
 import { toSignal } from '@angular/core/rxjs-interop'
-import {
-  NonNullableFormBuilder,
-  ReactiveFormsModule,
-  Validators,
-} from '@angular/forms'
+import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
 import { ActivatedRoute, Router } from '@angular/router'
 import {
   dec,
@@ -35,7 +31,6 @@ import {
   TuiNotification,
   TuiTextfield,
   TuiTitle,
-  tuiValidationErrorsProvider,
 } from '@taiga-ui/core'
 import {
   TUI_CONFIRM,
@@ -69,6 +64,7 @@ import { CONVERTIBLE_TERMS_DIALOG, type ConvertibleData } from './convertible'
 import { BASIS, CONVERTIBLES_IN, roundMoney, TERMS } from './labels'
 import { LATER_CLOSING, type LaterClosingData } from './later'
 import { purchaserRows } from './purchasers'
+import { required } from '../../components/validators'
 
 const day = (date: string) => (isIsoDate(date) ? TuiDay.jsonParse(date) : null)
 
@@ -459,7 +455,6 @@ const day = (date: string) => (isIsoDate(date) ? TuiDay.jsonParse(date) : null)
       max-inline-size: 44rem;
     }
   `,
-  providers: [tuiValidationErrorsProvider({ required: 'Required' })],
   imports: [
     MoneyPipe,
     OwnershipPipe,
@@ -563,7 +558,7 @@ export class RoundForm {
         : (this.capTable.planNames().get(id) ?? id)
 
   protected readonly form = this.fb.group({
-    name: [this.saved?.name ?? '', Validators.required],
+    name: [this.saved?.name ?? '', required('Name')],
     date: [day(this.initial.date)],
     currency: [this.initial.currency],
     preMoneyValuation: [this.initial.preMoneyValuation],

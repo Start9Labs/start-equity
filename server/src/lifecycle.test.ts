@@ -93,7 +93,7 @@ describe('security lifecycle', () => {
     assert.equal((await save(unfinished, null)).status, 204)
     const [incomplete] = await listDrafts(admin)
     assert.deepEqual(incomplete.fields, unfinished)
-    assert.match(incomplete.problem ?? '', /quantity/)
+    assert.match(incomplete.problem ?? '', /Quantity must be a number/)
     assert.equal(incomplete.updatedBy, 'admin')
     assert.equal((await issue(unfinished, incomplete.revision)).status, 422)
 

@@ -5,18 +5,23 @@ import {
   FormRecord,
   NonNullableFormBuilder,
   ReactiveFormsModule,
-  Validators,
 } from '@angular/forms'
 import { ActivatedRoute, Router, RouterLink } from '@angular/router'
 import {
   isIssuance,
+  issuanceFieldProblems,
   issuanceFields,
   MODIFICATION_REASONS,
   modificationProblem,
   type ModificationReason,
   type SecurityIssuance,
 } from '@start-equity/engine'
-import { TuiDay, tuiMarkControlAsTouchedAndValidate } from '@taiga-ui/cdk'
+import {
+  TuiDay,
+  TuiMapperPipe,
+  tuiMarkControlAsTouchedAndValidate,
+  TuiValidator,
+} from '@taiga-ui/cdk'
 import {
   TuiButton,
   TuiError,
@@ -27,7 +32,6 @@ import {
   TuiNotification,
   TuiTextfield,
   TuiTitle,
-  tuiValidationErrorsProvider,
 } from '@taiga-ui/core'
 import {
   TuiButtonLoading,
@@ -45,6 +49,7 @@ import {
   TuiHeader,
 } from '@taiga-ui/layout'
 import { map, startWith } from 'rxjs'
+import { engineValidator, required } from '../../components/validators'
 import { CapTableService, ledgerToday } from '../../services/cap-table.service'
 import { COMPENSATION_TYPES, ISSUANCE_TYPES } from '../drafts/labels'
 
@@ -76,27 +81,42 @@ const day = (date: string) => (date ? TuiDay.jsonParse(date) : null)
           @case ('date') {
             <tui-textfield>
               <label tuiLabel>{{ field.label }}</label>
-              <input tuiInputDate [formControl]="days.controls[field.key]!" />
+              <input
+                tuiInputDate
+                [formControl]="days.controls[field.key]!"
+                [tuiValidator]="problems()[field.key] | tuiMapper: validator"
+              />
               <tui-calendar *tuiDropdown />
             </tui-textfield>
+            <tui-error [formControl]="days.controls[field.key]!" />
           }
           @case ('stakeholder') {
             <tui-textfield tuiChevron [stringify]="stakeholderName">
               <label tuiLabel>{{ field.label }}</label>
-              <input tuiComboBox [formControl]="values.controls[field.key]!" />
+              <input
+                tuiComboBox
+                [formControl]="values.controls[field.key]!"
+                [tuiValidator]="problems()[field.key] | tuiMapper: validator"
+              />
               <tui-data-list-wrapper
                 *tuiDropdown
                 [items]="stakeholderIds() | tuiFilterByInput"
               />
             </tui-textfield>
+            <tui-error [formControl]="values.controls[field.key]!" />
           }
           @case ('text')
           @case ('decimal')
           @case ('percent') {
             <tui-textfield>
               <label tuiLabel>{{ field.label }}</label>
-              <input tuiInput [formControl]="values.controls[field.key]!" />
+              <input
+                tuiInput
+                [formControl]="values.controls[field.key]!"
+                [tuiValidator]="problems()[field.key] | tuiMapper: validator"
+              />
             </tui-textfield>
+            <tui-error [formControl]="values.controls[field.key]!" />
           }
           @default {
             <tui-textfield
@@ -105,12 +125,17 @@ const day = (date: string) => (date ? TuiDay.jsonParse(date) : null)
               [tuiTextfieldCleaner]="false"
             >
               <label tuiLabel>{{ field.label }}</label>
-              <input tuiSelect [formControl]="values.controls[field.key]!" />
+              <input
+                tuiSelect
+                [formControl]="values.controls[field.key]!"
+                [tuiValidator]="problems()[field.key] | tuiMapper: validator"
+              />
               <tui-data-list-wrapper
                 *tuiDropdown
                 [items]="options(field.type, field.optional)"
               />
             </tui-textfield>
+            <tui-error [formControl]="values.controls[field.key]!" />
           }
         }
       }
@@ -152,7 +177,6 @@ const day = (date: string) => (date ? TuiDay.jsonParse(date) : null)
       max-inline-size: 44rem;
     }
   `,
-  providers: [tuiValidationErrorsProvider({ required: 'Required' })],
   imports: [
     ReactiveFormsModule,
     RouterLink,
@@ -169,11 +193,13 @@ const day = (date: string) => (date ? TuiDay.jsonParse(date) : null)
     TuiIcon,
     TuiInput,
     TuiInputDate,
+    TuiMapperPipe,
     TuiNotification,
     TuiSelect,
     TuiTextarea,
     TuiTextfield,
     TuiTitle,
+    TuiValidator,
   ],
 })
 class ModifyForm {
@@ -206,7 +232,7 @@ class ModifyForm {
   protected readonly form = this.fb.group({
     values: this.values,
     days: this.days,
-    reason: [null as ModificationReason | null, Validators.required],
+    reason: [null as ModificationReason | null, required('Reason')],
     note: [''],
   })
   protected readonly reasons = Object.keys(
@@ -229,23 +255,31 @@ class ModifyForm {
     ),
     { requireSync: true },
   )
-  private readonly changes = computed(() => {
+  private readonly current = computed((): Record<string, string> => {
     const { values, days } = this.value()
-    const current: Record<string, string> = {
+    return {
       ...values,
       ...Object.fromEntries(
         Object.entries(days).map(([key, d]) => [key, d?.toJSON() ?? '']),
       ),
     }
+  })
+  private readonly changes = computed(() => {
+    const current = this.current()
     return Object.fromEntries(
       this.fields
         .filter(f => (current[f.key] ?? '').trim() !== f.value)
         .map(f => [f.key, current[f.key] ?? '']),
     )
   })
+  protected readonly problems = computed(() =>
+    issuanceFieldProblems(this.package, this.issuance, this.current()),
+  )
+  protected readonly validator = engineValidator
   protected readonly problem = computed(() => {
     const changes = this.changes()
     if (!Object.keys(changes).length) return 'Nothing has changed yet'
+    if (Object.keys(this.problems()).length) return undefined
     return modificationProblem(
       this.package,
       this.issuance.security_id,
@@ -303,7 +337,13 @@ class ModifyForm {
   protected async save() {
     tuiMarkControlAsTouchedAndValidate(this.form)
     const { reason, note } = this.form.getRawValue()
-    if (this.form.invalid || !reason || this.problem()) return
+    if (
+      this.form.invalid ||
+      !reason ||
+      this.problem() ||
+      Object.keys(this.problems()).length
+    )
+      return
     this.saving.set(true)
     this.error.set('')
     try {

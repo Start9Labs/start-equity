@@ -5,7 +5,6 @@ import {
   type NgModel,
   NonNullableFormBuilder,
   ReactiveFormsModule,
-  Validators,
 } from '@angular/forms'
 import { tuiMarkControlAsTouchedAndValidate, TuiValidator } from '@taiga-ui/cdk'
 import {
@@ -30,6 +29,7 @@ import {
   ApiService,
 } from '../../services/api.service'
 import { SessionService } from '../../services/session.service'
+import { email, minLength, required } from '../../components/validators'
 
 class Step {
   readonly pending = signal(false)
@@ -269,10 +269,7 @@ class Step {
   `,
   providers: [
     tuiValidationErrorsProvider({
-      required: 'Required',
-      email: 'Enter an email address',
-      minlength: 'At least 12 characters',
-      match: 'The passwords differ',
+      match: 'New password again must match the new password',
     }),
   ],
   imports: [
@@ -313,13 +310,13 @@ export default class Account {
   protected readonly preferences = new Step()
 
   protected readonly emailForm = this.fb.group({
-    email: ['', [Validators.required, Validators.email]],
-    password: ['', Validators.required],
+    email: ['', [required('New email'), email('New email')]],
+    password: ['', required('Current password')],
   })
   protected readonly passwordForm = this.fb.group({
-    current: ['', Validators.required],
-    password: ['', [Validators.required, Validators.minLength(12)]],
-    confirm: ['', Validators.required],
+    current: ['', required('Current password')],
+    password: ['', [required('New password'), minLength('New password', 12)]],
+    confirm: ['', required('New password again')],
   })
   protected readonly matches = ({ value }: AbstractControl<string>) =>
     value && value !== this.passwordForm.controls.password.value

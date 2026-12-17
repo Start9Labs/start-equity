@@ -1,9 +1,5 @@
 import { Component, inject, input, resource, signal } from '@angular/core'
-import {
-  NonNullableFormBuilder,
-  ReactiveFormsModule,
-  Validators,
-} from '@angular/forms'
+import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
 import { RouterLink } from '@angular/router'
 import { WA_IS_MOBILE } from '@ng-web-apis/platform'
 import {
@@ -28,6 +24,7 @@ import type { AbstractControl } from '@angular/forms'
 import { ApiService } from '../../services/api.service'
 import { SessionService } from '../../services/session.service'
 import { Logo } from '../../components/logo'
+import { minLength, required } from '../../components/validators'
 
 @Component({
   template: `
@@ -107,9 +104,7 @@ import { Logo } from '../../components/logo'
   `,
   providers: [
     tuiValidationErrorsProvider({
-      required: 'Required',
-      minlength: 'At least 12 characters',
-      match: 'The passwords differ',
+      match: 'Password again must match the password',
     }),
   ],
   imports: [
@@ -141,8 +136,8 @@ export default class Invite {
   protected readonly loading = signal(false)
   protected readonly error = signal('')
   protected readonly form = inject(NonNullableFormBuilder).group({
-    password: ['', [Validators.required, Validators.minLength(12)]],
-    confirm: ['', Validators.required],
+    password: ['', [required('Password'), minLength('Password', 12)]],
+    confirm: ['', required('Password again')],
   })
   protected readonly matches = ({ value }: AbstractControl<string>) =>
     value && value !== this.form.controls.password.value

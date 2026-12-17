@@ -19,7 +19,12 @@ import {
   type TerminationWindow,
 } from './ocf/index.ts'
 import { EngineError, type Package } from './package.ts'
-import { isTerminationType, windowsProblem } from './termination.ts'
+import {
+  isTerminationType,
+  windowPeriodProblem,
+  windowProblemText,
+  windowsProblem,
+} from './termination.ts'
 
 const PREFIXES: Record<SecurityKind, string> = {
   stock: 'CS-',
@@ -131,41 +136,101 @@ export const draftPeriod = (value: string): number =>
 export const draftWindows = (windows: readonly DraftWindow[]) =>
   windows.map(w => ({ ...w, period: draftPeriod(w.period) }))
 
-/** The first incomplete or invalid editable field, before any ledger checks. */
-export function draftInputProblem(v: DraftValue): string | undefined {
-  if (!v.stakeholder_id) return 'Choose a holder'
-  if (!isIsoDate(v.date)) return 'Enter an issue date'
-  if (!/^[A-Z]{3}$/.test(v.currency))
-    return 'Enter a three-letter currency code'
-  if (v.kind !== 'convertible' && !isUnsignedDecimal(v.quantity))
-    return 'Enter a decimal quantity'
+/** The label of a draft's price, which its kind and award type name. */
+export const draftPriceLabel = ({
+  kind,
+  compensation_type,
+}: Pick<DraftValue, 'kind' | 'compensation_type'>) =>
+  kind === 'stock'
+    ? 'Price per share'
+    : kind === 'convertible'
+      ? 'Investment'
+      : kind === 'equity_compensation' && isSar(compensation_type)
+        ? 'Base price'
+        : 'Exercise price'
+
+const dateProblem = (label: string, value: string, required: boolean) =>
+  !value
+    ? required && `${label} is required`
+    : !isIsoDate(value) && `${label} must be a date`
+
+/** An editable field, or the exercise window of a termination type. */
+export type DraftField =
+  Exclude<keyof DraftValue, 'kind' | 'windows'> | TerminationWindow['reason']
+
+/** Why each editable field would stop the draft issuing, in form order, before any ledger checks. */
+export function draftFieldProblems(
+  pkg: Package,
+  v: DraftValue,
+): Partial<Record<DraftField, string>> {
+  const problems: Partial<Record<DraftField, string>> = {}
+  const check = (field: DraftField, problem: string | false) => {
+    if (problem) problems[field] = problem
+  }
+  check('stakeholder_id', !v.stakeholder_id && 'Holder is required')
+  check('date', dateProblem('Issue date', v.date, true))
+  check(
+    'custom_id',
+    !!v.custom_id &&
+      customIdTaken(pkg, v.custom_id) &&
+      `ID must be unique. ${v.custom_id} is already in use.`,
+  )
+  check(
+    'currency',
+    !/^[A-Z]{3}$/.test(v.currency) && 'Currency must be a three-letter code',
+  )
+  check(
+    'quantity',
+    v.kind !== 'convertible' &&
+      !isUnsignedDecimal(v.quantity) &&
+      'Quantity must be a number',
+  )
   const needsPrice =
     v.kind === 'stock' ||
     v.kind === 'convertible' ||
     (v.kind === 'equity_compensation' && v.compensation_type !== 'RSU')
-  if ((needsPrice || v.price) && !isUnsignedDecimal(v.price))
-    return 'Enter a decimal price or investment amount'
-  if ((v.kind === 'stock' || v.kind === 'warrant') && !v.stock_class_id)
-    return 'Choose a stock class'
+  check(
+    'price',
+    (needsPrice || !!v.price) &&
+      !isUnsignedDecimal(v.price) &&
+      `${draftPriceLabel(v)} must be a number`,
+  )
+  check(
+    'stock_class_id',
+    (v.kind === 'stock' || v.kind === 'warrant') &&
+      !v.stock_class_id &&
+      `${v.kind === 'warrant' ? 'Exercisable for' : 'Stock class'} is required`,
+  )
   if (v.kind === 'equity_compensation') {
-    if (!isIsoDate(v.expiration_date)) return 'Enter an expiration date'
-    const problem = windowsProblem(draftWindows(v.windows))
-    if (problem !== undefined) return problem
+    check('expiration_date', dateProblem('Expires', v.expiration_date, true))
+    for (const window of draftWindows(v.windows)) {
+      check(window.reason, windowPeriodProblem(window) ?? false)
+    }
   }
   if (v.kind === 'convertible') {
-    if (!whole(v.seniority)) return 'Enter whole-number seniority'
-    if (v.cap && !isUnsignedDecimal(v.cap))
-      return 'Enter a decimal valuation cap'
-    if (v.discount && !isUnsignedDecimal(v.discount))
-      return 'Enter a decimal discount percentage'
+    check(
+      'seniority',
+      !whole(v.seniority) && 'Seniority must be a whole number',
+    )
+    check(
+      'cap',
+      !!v.cap && !isUnsignedDecimal(v.cap) && 'Valuation cap must be a number',
+    )
+    check(
+      'discount',
+      !!v.discount &&
+        !isUnsignedDecimal(v.discount) &&
+        'Discount (%) must be a number',
+    )
   }
   if (v.kind === 'warrant') {
-    if (!isUnsignedDecimal(v.purchase_price))
-      return 'Enter a decimal purchase price'
-    if (v.expiration_date && !isIsoDate(v.expiration_date))
-      return 'Enter a valid expiration date'
+    check(
+      'purchase_price',
+      !isUnsignedDecimal(v.purchase_price) && 'Purchase price must be a number',
+    )
+    check('expiration_date', dateProblem('Expires', v.expiration_date, false))
   }
-  return undefined
+  return problems
 }
 
 /** The current ID suggestion for a draft with no explicit custom ID. */
@@ -191,13 +256,17 @@ export function draftIssuance(
   securityId: string,
   v: DraftValue,
 ): SecurityIssuance {
-  const problem = draftInputProblem(v)
+  const [field, first] = Object.entries(draftFieldProblems(pkg, v))[0] ?? []
+  const problem =
+    (first && isTerminationType(field)
+      ? windowProblemText(field, first)
+      : first) ??
+    (v.kind === 'equity_compensation'
+      ? windowsProblem(draftWindows(v.windows))
+      : undefined)
   if (problem !== undefined) throw new EngineError(problem)
   const custom_id =
     v.custom_id || suggestedCustomId(pkg, v.kind, v.stock_class_id)
-  if (customIdTaken(pkg, custom_id)) {
-    throw new EngineError(`${custom_id} is already in use`)
-  }
   const money = (amount: string) => ({ amount, currency: v.currency })
   const base = {
     id: `tx-${securityId}`,

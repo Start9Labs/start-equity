@@ -15,6 +15,7 @@ import { repurchase } from './record.ts'
 import {
   describeRepurchaseTerms,
   repurchaseRights,
+  repurchaseTermsFieldProblems,
   repurchaseTermsProblem,
   type RepurchaseTerms,
   type RepurchaseTermsBook,
@@ -652,7 +653,43 @@ describe('repurchase rights', () => {
         unvested: { price: 'COST', period: 101, period_type: 'YEARS' },
         vested: null,
       }),
-      'The unvested right needs a whole number of periods, at most 100 years',
+      'Unvested shares: Within must be a whole number, at most 100 years',
+    )
+  })
+
+  test('each right says why its period is refused, leaving unchanged rights alone', () => {
+    const long = { price: 'COST', period: 101, period_type: 'YEARS' } as const
+    const terms: RepurchaseTerms = {
+      unvested: long,
+      vested: planTerms.vested,
+      overrides: [
+        {
+          reason: 'INVOLUNTARY_WITH_CAUSE',
+          unvested: null,
+          vested: { price: 'FMV', period: NaN, period_type: 'MONTHS' },
+        },
+      ],
+    }
+    assert.deepEqual(repurchaseTermsFieldProblems(terms), {
+      general: {
+        unvested: 'Within must be a whole number, at most 100 years',
+      },
+      overrides: [
+        {
+          vested: 'Within must be a whole number, at most 100 years',
+        },
+      ],
+    })
+    assert.deepEqual(
+      repurchaseTermsFieldProblems(terms, { ...planTerms, unvested: long }),
+      {
+        general: {},
+        overrides: [
+          {
+            vested: 'Within must be a whole number, at most 100 years',
+          },
+        ],
+      },
     )
   })
 

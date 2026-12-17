@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  draftInputProblem,
+  draftFieldProblems,
   draftIssuance,
   emptyDraft,
   isDraftValue,
@@ -81,12 +81,34 @@ test('each kind of draft becomes an OCF issuance the ledger takes', () => {
 test('incomplete input is a valid draft but cannot become an issuance', () => {
   const unfinished = { ...drafts[2]!, discount: 'twenty' }
   assert.ok(isDraftValue(unfinished))
-  assert.match(draftInputProblem(unfinished)!, /discount/)
+  assert.deepEqual(draftFieldProblems(referenceCompany, unfinished), {
+    discount: 'Discount (%) must be a number',
+  })
   assert.throws(
     () => draftIssuance(referenceCompany, 'safe', unfinished),
     EngineError,
   )
   assert.equal(isDraftValue({ ...unfinished, kind: 'unknown' }), false)
+})
+
+test('each field of a draft says why it stops the draft issuing', () => {
+  const stock = drafts[0]!
+  assert.deepEqual(draftFieldProblems(referenceCompany, stock), {})
+  assert.deepEqual(
+    draftFieldProblems(referenceCompany, {
+      ...emptyDraft('stock', 'usd'),
+      custom_id: 'CS-1',
+    }),
+    {
+      stakeholder_id: 'Holder is required',
+      date: 'Issue date is required',
+      custom_id: 'ID must be unique. CS-1 is already in use.',
+      currency: 'Currency must be a three-letter code',
+      quantity: 'Quantity must be a number',
+      price: 'Price per share must be a number',
+      stock_class_id: 'Stock class is required',
+    },
+  )
 })
 
 test('a blank custom ID is assigned at issuance; an explicit duplicate is refused', () => {
@@ -174,14 +196,34 @@ test('an option draft records its windows per termination type', () => {
       { reason: 'INVOLUNTARY_DEATH', period: 12, period_type: 'MONTHS' },
     ],
   )
-  assert.match(
-    draftInputProblem({
-      ...option,
-      windows: [
-        { reason: 'VOLUNTARY_OTHER', period: '1.5', period_type: 'DAYS' },
-      ],
-    })!,
-    /Voluntary window/,
+  const fractional = {
+    ...option,
+    windows: [
+      { reason: 'VOLUNTARY_OTHER', period: '1.5', period_type: 'DAYS' },
+    ],
+  } as const
+  assert.equal(
+    draftFieldProblems(referenceCompany, {
+      ...fractional,
+      windows: fractional.windows.map(w => ({ ...w })),
+    }).VOLUNTARY_OTHER,
+    'Exercise within must be a whole number',
+  )
+  assert.throws(
+    () =>
+      draftIssuance(referenceCompany, 'fractional', {
+        ...fractional,
+        windows: fractional.windows.map(w => ({ ...w })),
+      }),
+    /Voluntary: Exercise within must be a whole number/,
+  )
+  assert.throws(
+    () =>
+      draftIssuance(referenceCompany, 'twice', {
+        ...option,
+        windows: [windows[0], windows[0]].map(w => ({ ...w })),
+      }),
+    /Two windows for Voluntary/,
   )
   assert.equal(isDraftValue({ ...option, windows: [{ reason: 'X' }] }), false)
   const { windows: _, ...noWindows } = option

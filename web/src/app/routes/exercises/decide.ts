@@ -1,9 +1,5 @@
 import { Component, inject, signal } from '@angular/core'
-import {
-  NonNullableFormBuilder,
-  ReactiveFormsModule,
-  Validators,
-} from '@angular/forms'
+import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
 import { suggestedCustomId, type ExerciseRequest } from '@start-equity/engine'
 import { TuiDay, tuiMarkControlAsTouchedAndValidate } from '@taiga-ui/cdk'
 import {
@@ -14,13 +10,13 @@ import {
   TuiNotification,
   TuiTextfield,
   TuiTitle,
-  tuiValidationErrorsProvider,
 } from '@taiga-ui/core'
 import { TuiButtonLoading, TuiInputDate } from '@taiga-ui/kit'
 import { TuiForm, TuiHeader } from '@taiga-ui/layout'
 import { injectContext, PolymorpheusComponent } from '@taiga-ui/polymorpheus'
 import { CapTableService, ledgerToday } from '../../services/cap-table.service'
 import { ExercisesService } from '../../services/exercises.service'
+import { required } from '../../components/validators'
 
 export interface DecideData {
   request: ExerciseRequest
@@ -89,7 +85,6 @@ export interface DecideData {
       </footer>
     </form>
   `,
-  providers: [tuiValidationErrorsProvider({ required: 'Required' })],
   imports: [
     ReactiveFormsModule,
     TuiButton,
@@ -117,11 +112,14 @@ class Decide {
   protected readonly form = inject(NonNullableFormBuilder).group({
     date: [
       TuiDay.jsonParse(ledgerToday()) as TuiDay | null,
-      this.approving ? Validators.required : [],
+      this.approving ? required('Exercised on') : [],
     ],
-    customId: [this.suggestedId(), this.approving ? Validators.required : []],
+    customId: [
+      this.suggestedId(),
+      this.approving ? required('New certificate ID') : [],
+    ],
     consideration: [this.data.request.payment],
-    reason: ['', this.approving ? [] : Validators.required],
+    reason: ['', this.approving ? [] : required('Reason')],
   })
 
   private suggestedId() {

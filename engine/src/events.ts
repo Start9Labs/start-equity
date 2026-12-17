@@ -1,3 +1,4 @@
+import type { Decimal } from './decimal.ts'
 import {
   ledgerEnd,
   poolReturnTransaction,
@@ -14,7 +15,12 @@ import type {
   StockPlanPoolAdjustment,
   Transaction,
 } from './ocf/index.ts'
-import { EngineError, withTransactions, type Package } from './package.ts'
+import {
+  EngineError,
+  engineProblem,
+  withTransactions,
+  type Package,
+} from './package.ts'
 import { dateOf, positive, wholeShares, type NewId } from './record.ts'
 
 const approvals = (input: {
@@ -29,9 +35,47 @@ const approvals = (input: {
   }),
 })
 
-const ratio = (numerator: string, denominator: string) => ({
-  numerator: positive(numerator, 'Each side of the ratio').toFixed(),
-  denominator: positive(denominator, 'Each side of the ratio').toFixed(),
+function numericField(label: string, check: typeof positive) {
+  const parse = (value: string): Decimal => {
+    if (!value) throw new EngineError(`${label} is required`)
+    return check(value, label)
+  }
+  return {
+    label,
+    parse,
+    problem: (value: string) => engineProblem(() => parse(value)),
+  } as const
+}
+
+const authorization = {
+  shares: numericField('Authorized shares', wholeShares),
+} as const
+
+/** The labels and value checks for the numeric fields of each event. */
+export const EVENT_NUMBERS = {
+  split: {
+    numerator: numericField('Shares after', positive),
+    denominator: numericField('For every … before', positive),
+  },
+  ratio: {
+    numerator: numericField('Converts into', positive),
+    denominator: numericField('For every … of the class', positive),
+  },
+  authorized: authorization,
+  issuer: authorization,
+  reserved: { shares: numericField('Reserved shares', wholeShares) },
+  return: { shares: numericField('Shares', positive) },
+} as const
+
+/** A class, issuer or stock plan event that can be recorded. */
+export type EventKind = keyof typeof EVENT_NUMBERS
+
+const ratio = (
+  fields: (typeof EVENT_NUMBERS)['split' | 'ratio'],
+  input: SplitInput,
+) => ({
+  numerator: fields.numerator.parse(input.numerator).toFixed(),
+  denominator: fields.denominator.parse(input.denominator).toFixed(),
 })
 
 function classOn(pkg: Package, stockClassId: string, before: Snapshot) {
@@ -77,7 +121,7 @@ export function classSplit(
   const date = dateOf(input.date)
   const before = snapshot(pkg, date)
   classOn(pkg, stockClassId, before)
-  const split_ratio = ratio(input.numerator, input.denominator)
+  const split_ratio = ratio(EVENT_NUMBERS.split, input)
   if (split_ratio.numerator === split_ratio.denominator) {
     throw new EngineError('A split changes the number of shares')
   }
@@ -139,10 +183,7 @@ export function classAuthorization(
     object_type: 'TX_STOCK_CLASS_AUTHORIZED_SHARES_ADJUSTMENT',
     date,
     stock_class_id: stockClassId,
-    new_shares_authorized: wholeShares(
-      input.shares,
-      'Authorized shares',
-    ).toFixed(),
+    new_shares_authorized: authorization.shares.parse(input.shares).toFixed(),
     ...approvals(input),
   }
   validateShareChange(pkg, withTransactions(pkg, [tx]))
@@ -160,10 +201,7 @@ export function issuerAuthorization(
     object_type: 'TX_ISSUER_AUTHORIZED_SHARES_ADJUSTMENT',
     date: dateOf(input.date),
     issuer_id: pkg.issuer.id,
-    new_shares_authorized: wholeShares(
-      input.shares,
-      'Authorized shares',
-    ).toFixed(),
+    new_shares_authorized: authorization.shares.parse(input.shares).toFixed(),
     ...approvals(input),
   }
   validateShareChange(pkg, withTransactions(pkg, [tx]))
@@ -191,7 +229,7 @@ export function classConversionRatio(
     stock_class_id: stockClassId,
     new_ratio_conversion_mechanism: {
       ...right.conversion_mechanism,
-      ratio: ratio(input.numerator, input.denominator),
+      ratio: ratio(EVENT_NUMBERS.ratio, input),
     },
   }
 }
@@ -210,7 +248,9 @@ export function poolAdjustment(
     object_type: 'TX_STOCK_PLAN_POOL_ADJUSTMENT',
     date,
     stock_plan_id: stockPlanId,
-    shares_reserved: wholeShares(input.shares, 'Reserved shares').toFixed(),
+    shares_reserved: EVENT_NUMBERS.reserved.shares
+      .parse(input.shares)
+      .toFixed(),
     ...approvals(input),
   }
   validateShareChange(pkg, withTransactions(pkg, [tx]))
@@ -242,7 +282,7 @@ export function poolReturn(
     r => r.securityId === input.securityId,
   )
   if (!retired) throw new EngineError('Choose a security with retired shares')
-  const quantity = positive(input.quantity, 'Shares')
+  const quantity = EVENT_NUMBERS.return.shares.parse(input.quantity)
   if (quantity.gt(retired.shares)) {
     throw new EngineError(
       `Only ${retired.shares} of ${retired.customId} are retired`,

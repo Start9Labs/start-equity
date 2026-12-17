@@ -1,9 +1,5 @@
 import { Component, inject, signal } from '@angular/core'
-import {
-  NonNullableFormBuilder,
-  ReactiveFormsModule,
-  Validators,
-} from '@angular/forms'
+import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
 import { RouterLink } from '@angular/router'
 import { tuiMarkControlAsTouchedAndValidate } from '@taiga-ui/cdk'
 import {
@@ -14,11 +10,11 @@ import {
   TuiNotification,
   TuiTextfield,
   TuiTitle,
-  tuiValidationErrorsProvider,
 } from '@taiga-ui/core'
 import { TuiButtonLoading } from '@taiga-ui/kit'
 import { TuiCardLarge, TuiForm, TuiHeader } from '@taiga-ui/layout'
 import { ApiService } from '../services/api.service'
+import { email, required } from '../components/validators'
 
 /** Emails a link to choose a new password. */
 @Component({
@@ -77,12 +73,6 @@ import { ApiService } from '../services/api.service'
       inline-size: min(24rem, 100% - 2rem);
     }
   `,
-  providers: [
-    tuiValidationErrorsProvider({
-      required: 'Required',
-      email: 'Enter an email address',
-    }),
-  ],
   imports: [
     ReactiveFormsModule,
     RouterLink,
@@ -106,7 +96,7 @@ export default class ForgotPassword {
   protected readonly error = signal('')
   protected readonly sent = signal('')
   protected readonly form = inject(NonNullableFormBuilder).group({
-    email: ['', [Validators.required, Validators.email]],
+    email: ['', [required('Email'), email('Email')]],
   })
 
   protected async send() {

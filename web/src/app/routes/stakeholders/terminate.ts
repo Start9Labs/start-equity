@@ -1,10 +1,6 @@
 import { Component, computed, inject, signal } from '@angular/core'
 import { toSignal } from '@angular/core/rxjs-interop'
-import {
-  NonNullableFormBuilder,
-  ReactiveFormsModule,
-  Validators,
-} from '@angular/forms'
+import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
 import {
   EngineError,
   formerRelationship,
@@ -23,7 +19,6 @@ import {
   TuiNotification,
   TuiTextfield,
   TuiTitle,
-  tuiValidationErrorsProvider,
 } from '@taiga-ui/core'
 import {
   TuiButtonLoading,
@@ -39,6 +34,7 @@ import { rightText } from '../../components/repurchase-right'
 import { formatQuantity } from '../../pipes/format'
 import { CapTableService, ledgerToday } from '../../services/cap-table.service'
 import { newEntityId } from '../../services/entity-id'
+import { required } from '../../components/validators'
 
 const effectLine = (effect: TerminationEffect) => {
   switch (effect.kind) {
@@ -128,7 +124,6 @@ const effectLine = (effect: TerminationEffect) => {
       padding-inline-start: 1.25rem;
     }
   `,
-  providers: [tuiValidationErrorsProvider({ required: 'Required' })],
   imports: [
     ReactiveFormsModule,
     TuiButton,
@@ -170,7 +165,7 @@ class Terminate {
   protected readonly form = inject(NonNullableFormBuilder).group({
     date: [
       TuiDay.jsonParse(ledgerToday()) as TuiDay | null,
-      Validators.required,
+      required('Termination date'),
     ],
     type: ['VOLUNTARY_OTHER' as keyof typeof TERMINATION_TYPES],
     relationship: [

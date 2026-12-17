@@ -9,8 +9,11 @@ import {
   type PeriodType,
   type TerminationWindow,
 } from '@start-equity/engine'
-import { TuiInput, TuiLabel, TuiTextfield } from '@taiga-ui/core'
+import { TuiMapperPipe, TuiValidator } from '@taiga-ui/cdk'
+import { TuiError, TuiInput, TuiLabel, TuiTextfield } from '@taiga-ui/core'
 import { TuiChevron, TuiDataListWrapper, TuiSelect } from '@taiga-ui/kit'
+import { TuiForm } from '@taiga-ui/layout'
+import { engineValidator } from './validators'
 
 export const UNITS: Record<PeriodType, string> = {
   DAYS: 'Days',
@@ -61,28 +64,42 @@ export const filledWindows = (rows: readonly DraftWindow[]): DraftWindow[] =>
   template: `
     @let controls = row().controls;
     <legend>{{ typeName[controls.reason.value] }}</legend>
-    <tui-textfield>
-      <label tuiLabel>Exercise within</label>
-      <input tuiInput inputmode="numeric" [formControl]="controls.period" />
-    </tui-textfield>
-    <tui-textfield
-      tuiChevron
-      [stringify]="unitName"
-      [tuiTextfieldCleaner]="false"
-    >
-      <label tuiLabel>Unit</label>
-      <input tuiSelect [formControl]="controls.period_type" />
-      <tui-data-list-wrapper *tuiDropdown [items]="units" />
-    </tui-textfield>
+    <div tuiForm="m">
+      <tui-textfield>
+        <label tuiLabel>Exercise within</label>
+        <input
+          tuiInput
+          inputmode="numeric"
+          [formControl]="controls.period"
+          [tuiValidator]="problem() | tuiMapper: validator"
+        />
+      </tui-textfield>
+      <tui-error [formControl]="controls.period" />
+    </div>
+    <div tuiForm="m">
+      <tui-textfield
+        tuiChevron
+        [stringify]="unitName"
+        [tuiTextfieldCleaner]="false"
+      >
+        <label tuiLabel>Unit</label>
+        <input tuiSelect [formControl]="controls.period_type" />
+        <tui-data-list-wrapper *tuiDropdown [items]="units" />
+      </tui-textfield>
+    </div>
   `,
   imports: [
     ReactiveFormsModule,
     TuiChevron,
     TuiDataListWrapper,
+    TuiError,
+    TuiForm,
     TuiInput,
     TuiLabel,
+    TuiMapperPipe,
     TuiSelect,
     TuiTextfield,
+    TuiValidator,
   ],
 })
 export class ExerciseWindow {
@@ -93,4 +110,8 @@ export class ExerciseWindow {
   public readonly row = input.required<
     ReturnType<typeof windowsForm>['controls'][number]
   >({ alias: 'appExerciseWindow' })
+
+  public readonly problem = input<string>()
+
+  protected readonly validator = engineValidator
 }

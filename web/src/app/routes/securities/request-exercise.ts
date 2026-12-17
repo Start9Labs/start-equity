@@ -1,10 +1,6 @@
 import { Component, computed, inject, signal } from '@angular/core'
 import { toSignal } from '@angular/core/rxjs-interop'
-import {
-  NonNullableFormBuilder,
-  ReactiveFormsModule,
-  Validators,
-} from '@angular/forms'
+import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
 import {
   dec,
   exerciseRequestTerms,
@@ -21,7 +17,6 @@ import {
   TuiNotification,
   TuiTextfield,
   TuiTitle,
-  tuiValidationErrorsProvider,
 } from '@taiga-ui/core'
 import { TuiButtonLoading } from '@taiga-ui/kit'
 import { TuiForm, TuiHeader } from '@taiga-ui/layout'
@@ -29,6 +24,7 @@ import { injectContext, PolymorpheusComponent } from '@taiga-ui/polymorpheus'
 import { formatMoney, formatQuantity } from '../../pipes/format'
 import { formatExerciseCost } from '../../pipes/format-values'
 import { ExercisesService } from '../../services/exercises.service'
+import { required } from '../../components/validators'
 
 interface RequestExerciseData {
   security: SecurityView
@@ -81,7 +77,6 @@ interface RequestExerciseData {
       </footer>
     </form>
   `,
-  providers: [tuiValidationErrorsProvider({ required: 'Required' })],
   imports: [
     ReactiveFormsModule,
     TuiButton,
@@ -114,9 +109,9 @@ class RequestExercise {
       dec(this.security.vested).isZero()
         ? this.security.exercisable
         : this.security.vested,
-      Validators.required,
+      required('Options to exercise'),
     ],
-    payment: ['', Validators.required],
+    payment: ['', required('How you will pay')],
   })
   private readonly quantity = toSignal(
     this.form.controls.quantity.valueChanges,
