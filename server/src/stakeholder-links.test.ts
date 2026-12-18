@@ -75,7 +75,6 @@ describe('linking any account to a stakeholder', () => {
         role: 'admin',
         stakeholderId: 'sh-eve',
         stakeholderLineage: seq,
-        sso: false,
       },
     )
     const view = (await (
@@ -288,7 +287,6 @@ describe('linking any account to a stakeholder', () => {
         role: 'admin',
         stakeholderId: null,
         stakeholderLineage: null,
-        sso: false,
       },
     )
     const mine = await listed(admin, 'admin')

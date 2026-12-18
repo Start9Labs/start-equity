@@ -19,7 +19,7 @@ import {
 } from '@start-equity/engine'
 import { referenceCompany } from '@start-equity/engine/fixture/reference-company'
 import { signIn, userForToken } from './auth.ts'
-import { openDatabase } from './db.ts'
+import { openDatabase, steps } from './db.ts'
 
 /** An empty database with the schema at the given version. */
 const migratedThrough = (dir: string, version: number) => {
@@ -378,13 +378,10 @@ test('R-TERM-4: upgrading restores only expirations a logged termination shorten
       ],
     },
   ])
-  db.exec('PRAGMA user_version = 20')
-  db.close()
-
-  const again = openDatabase(dir)
+  steps['021-unshorten-expirations']!(db)
   assert.equal(
     (
-      again.prepare('SELECT max(seq) AS seq FROM package_version').get() as {
+      db.prepare('SELECT max(seq) AS seq FROM package_version').get() as {
         seq: number
       }
     ).seq,
@@ -392,12 +389,12 @@ test('R-TERM-4: upgrading restores only expirations a logged termination shorten
     'a second run finds nothing left to restore',
   )
   assert.equal(
-    again
+    db
       .prepare('SELECT count(*) AS n FROM audit_log WHERE package_seq >= 5')
       .get()?.['n'],
     1,
   )
-  again.close()
+  db.close()
 })
 
 test('R-TERM-4: upgrading leaves a legacy termination without a status event shortened and closed', () => {

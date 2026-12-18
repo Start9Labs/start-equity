@@ -3,7 +3,6 @@ import { fileURLToPath } from 'node:url'
 import { createApp } from './app.ts'
 import { openDatabase } from './db.ts'
 import { smtpMailer } from './mail.ts'
-import { ssoClient, ssoSettings } from './sso.ts'
 
 const port = Number(process.env['PORT'] ?? 3000)
 const web = fileURLToPath(
@@ -17,9 +16,6 @@ createApp(openDatabase(data), {
   mailer: smtpMailer(process.env),
   publicOrigin: process.env['PUBLIC_ORIGIN'],
   files: join(data, 'documents'),
-  sso: (settings => settings && { settings, client: ssoClient(settings) })(
-    ssoSettings(process.env),
-  ),
 }).listen(port, () => {
   console.log(`start-equity listening on ${port}`)
 })

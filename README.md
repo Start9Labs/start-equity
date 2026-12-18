@@ -15,10 +15,6 @@ The second command creates the admin account (`admin [admin|viewer]` sets that u
 
 To email password-reset links, configure SMTP and set `PUBLIC_ORIGIN` to the browser origin recipients use, such as `https://equity.example.com`. If either setting is missing, admins can still copy a reset link from Users and give it to the account owner.
 
-For single sign-on through an OpenID Connect provider, set `OIDC_*` from [`.env.sample`](.env.sample) and have the provider return the groups claim and a verified email. Register `/_api/auth/sso/callback` on `PUBLIC_ORIGIN` if set, or on the origin people use to sign in otherwise. A reverse proxy must preserve the public `Host` and forward the scheme in `X-Forwarded-Proto`.
-
-Members of the admin and viewer groups sign in with that role; the provider then manages their role, email and password, and password sign-in stays for everyone else, such as outside investors. To move someone back to a password, turn off single sign-on from Users; if the provider is gone, `admin.js` with their sign-in name resets an admin or viewer.
-
 ## Develop
 
 See [AGENTS.md](AGENTS.md).

@@ -76,7 +76,7 @@ export function amendedIsoGrantTerms(db: DatabaseSync, lineage: number) {
 }
 
 /** Migrations that need the engine, numbered in the same sequence as the `.sql` files. */
-const steps: Record<string, (db: DatabaseSync) => void> = {
+export const steps: Record<string, (db: DatabaseSync) => void> = {
   '003-pool-returns': db => {
     const row = db
       .prepare('SELECT package FROM package_version ORDER BY seq DESC LIMIT 1')

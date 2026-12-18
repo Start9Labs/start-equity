@@ -38,15 +38,10 @@ export interface SessionUser {
   stakeholderId: string | null
   /** Replacement version that owns the stakeholder ID. */
   stakeholderLineage: number | null
-  /** An identity provider signs this account in and sets its role, email and password. */
-  sso: boolean
 }
 
-/** What the sign-in page can offer. */
-export interface SignInOptions {
+interface SignInOptions {
   passwordReset: boolean
-  /** The identity provider, by the name its button shows. */
-  sso: { name: string } | null
 }
 
 /** The signed-in user's own settings. */
@@ -63,7 +58,7 @@ export interface EmailPreferences {
   exerciseRequests: boolean
 }
 
-export interface User extends Pick<SessionUser, 'username' | 'role' | 'sso'> {
+export interface User extends Pick<SessionUser, 'username' | 'role'> {
   id: number
   /** The recorded stakeholder ID, including an earlier cap table's link. */
   stakeholderId: string | null
@@ -355,8 +350,6 @@ export abstract class ApiService {
   abstract requestPasswordReset(email: string): Promise<void>
   /** A link that sets a new password for an active user. */
   abstract resetPassword(id: number): Promise<Invitation>
-  /** Turns off single sign-on for an account and makes a link to set its password. */
-  abstract unlinkSso(id: number): Promise<Invitation>
   /** Reminds the holder of a pending security on the observed version. */
   abstract remindToAccept(securityId: string, basedOn: number): Promise<void>
   abstract account(): Promise<Account>
@@ -751,10 +744,6 @@ export class LiveApiService implements ApiService {
 
   resetPassword(id: number): Promise<Invitation> {
     return this.call('POST', `/_api/users/${id}/password-reset`)
-  }
-
-  unlinkSso(id: number): Promise<Invitation> {
-    return this.call('DELETE', `/_api/users/${id}/sso`)
   }
 
   remindToAccept(securityId: string, basedOn: number): Promise<void> {

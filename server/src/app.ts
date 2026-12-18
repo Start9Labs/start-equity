@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import {
   acceptance,
@@ -99,10 +99,7 @@ import {
   signIn,
   signOut,
   signOutOthers,
-  SSO_SESSION_MS,
   takeEmailChange,
-  tokenHash,
-  UNEXPIRED_SESSION,
   USER_COLUMNS,
   userForToken,
   type EmailPreference,
@@ -117,12 +114,6 @@ import { exerciseStore } from './exercises.ts'
 import { roundStore } from './rounds.ts'
 import { fileStore } from './files.ts'
 import type { Mailer } from './mail.ts'
-import type { Sso, SsoPending, SsoSettings } from './sso.ts'
-import {
-  SSO_PENDING_MS,
-  ssoAccounts,
-  type PendingSignIn,
-} from './sso-accounts.ts'
 import {
   ledgerChangeProblem,
   packageProblem,
@@ -137,28 +128,12 @@ const WINDOW_MS = 15 * 60_000
 
 type Authed = Request & { user: User; token: string }
 
-const cookieToken = (req: Request, name = COOKIE) =>
+const cookieToken = (req: Request) =>
   req.headers.cookie
     ?.split(';')
     .map(c => c.trim())
-    .find(c => c.startsWith(`${name}=`))
-    ?.slice(name.length + 1)
-
-const SSO_COOKIE = 'start_equity_sso'
-
-/** A path on this origin to return to after signing in, as a browser would resolve it. */
-const localReturnPath = (value: unknown) => {
-  if (typeof value !== 'string' || !value.startsWith('/')) return '/'
-  const origin = 'https://start-equity.invalid'
-  const next = URL.parse(value, origin)
-  if (next?.origin !== origin || next.pathname.startsWith('//')) return '/'
-  return `${next.pathname}${next.search}${next.hash}`
-}
-
-const providerManages = (res: Response, what: string) =>
-  res
-    .status(409)
-    .json({ error: `The identity provider manages this account’s ${what}` })
+    .find(c => c.startsWith(`${COOKIE}=`))
+    ?.slice(COOKIE.length + 1)
 
 const isPackage = (value: unknown): value is Package => {
   if (!value || typeof value !== 'object') return false
@@ -362,13 +337,11 @@ export function createApp(
     mailer,
     publicOrigin,
     files: documentsDir,
-    sso,
   }: {
     web?: string
     mailer?: Mailer
     publicOrigin?: string
     files?: string
-    sso?: { settings: SsoSettings; client: Sso }
   } = {},
 ) {
   const files = documentsDir === undefined ? undefined : fileStore(documentsDir)
@@ -463,8 +436,6 @@ export function createApp(
   const ownStakeholder = (user: User, lineage = lineageStart()) =>
     user.stakeholderLineage === lineage ? user.stakeholderId : null
 
-  const accounts = ssoAccounts(db, sso?.settings, ownStakeholder)
-
   /** Holders retain their original route even after their link expires. */
   const sessionUser = (user: User) => {
     const stakeholderId =
@@ -475,7 +446,6 @@ export function createApp(
       stakeholderId,
       stakeholderLineage:
         stakeholderId === null ? null : user.stakeholderLineage,
-      sso: user.ssoSub !== null,
     }
   }
 
@@ -577,21 +547,22 @@ export function createApp(
         `SELECT user.id, user.username, user.role, user.stakeholder_id AS stakeholderId,
            COALESCE(user.stakeholder_lineage = ?, 1) AS current,
            user.created_at AS createdAt,
-           user.password_hash IS NULL AND user.sso_sub IS NULL AS invited,
-           user.sso_sub IS NOT NULL AS sso,
+           user.password_hash IS NULL AS invited,
            invitation.expires_at AS invitationExpiresAt
          FROM user LEFT JOIN invitation ON invitation.user_id = user.id
          ORDER BY user.username`,
       )
       .all(lineageStart())
-      .map(({ invited, current, sso, ...user }) => ({
+      .map(({ invited, current, ...user }) => ({
         ...user,
         invited: !!invited,
         current: !!current,
-        sso: !!sso,
       }))
 
-  /** An undeliverable notification does not undo a recorded request. */
+  /**
+   * Each send uses current recipient access and address.
+   * Delivery failure does not undo a recorded request.
+   */
   const notifyAdmins = async (
     preference: EmailPreference,
     subject: string,
@@ -601,18 +572,10 @@ export function createApp(
     const admins = db
       .prepare("SELECT id FROM user WHERE role = 'admin'")
       .all() as { id: number }[]
-    // A saved SSO role grants no mail access without a live session.
-    const recipient = db.prepare(
-      `SELECT username FROM user WHERE id = ? AND role = 'admin' AND (
-         password_hash IS NOT NULL OR (sso_sub IS NOT NULL AND EXISTS (
-           SELECT 1 FROM session WHERE user_id = user.id AND ${UNEXPIRED_SESSION}
-         ))
-       )`,
-    )
     for (const { id } of admins) {
-      const email = emailAddress(
-        recipient.get(id, new Date().toISOString())?.['username'],
-      )
+      const recipient = passwordUser(db, id)
+      if (recipient?.role !== 'admin') continue
+      const email = emailAddress(recipient.username)
       if (!email || !emailPreferences(db, id)[preference]) continue
       try {
         await mailer(email, subject, text)
@@ -787,17 +750,12 @@ export function createApp(
     ).seq
   }
 
-  const setSession = (
-    req: Request,
-    res: Response,
-    token: string,
-    maxAge = SESSION_MAX_AGE_MS,
-  ) =>
+  const setSession = (req: Request, res: Response, token: string) =>
     res.cookie(COOKIE, token, {
       httpOnly: true,
       sameSite: 'strict',
       secure: req.secure,
-      maxAge,
+      maxAge: SESSION_MAX_AGE_MS,
       path: '/',
     })
 
@@ -871,125 +829,8 @@ export function createApp(
       res.json(sessionUser(result.user))
     })
     .get('/_api/sign-in-options', (_req, res) => {
-      res.json({
-        passwordReset: !!sendResetLink,
-        sso: sso ? { name: sso.settings.name } : null,
-      })
+      res.json({ passwordReset: !!sendResetLink })
     })
-    .get('/_api/auth/sso/start', async (req, res) => {
-      if (!sso) {
-        res.redirect('/sign-in?sso=unavailable')
-        return
-      }
-      const origin = requestOrigin(req)
-      const next = localReturnPath(req.query['next'])
-      // The browser binding must be set on the callback origin.
-      if (canonicalOrigin && URL.parse(origin)?.origin !== canonicalOrigin) {
-        res.redirect(
-          `${canonicalOrigin}${req.path}?${new URLSearchParams({ next })}`,
-        )
-        return
-      }
-      let started: Awaited<ReturnType<Sso['start']>>
-      try {
-        started = await sso.client.start(
-          `${canonicalOrigin ?? origin}/_api/auth/sso/callback`,
-        )
-      } catch {
-        res.redirect('/sign-in?sso=unreachable')
-        return
-      }
-      const browser = randomBytes(32).toString('base64url')
-      const now = Date.now()
-      db.prepare('DELETE FROM sso_pending WHERE expires_at < ?').run(
-        new Date(now).toISOString(),
-      )
-      db.prepare(
-        `INSERT INTO sso_pending (state, verifier, nonce, browser_hash, next, logout_cursor, expires_at)
-         VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(id), 0) FROM sso_logout), ?)`,
-      ).run(
-        started.state,
-        started.verifier,
-        started.nonce,
-        tokenHash(browser),
-        next,
-        new Date(now + SSO_PENDING_MS).toISOString(),
-      )
-      // The provider returns on a cross-site navigation.
-      res.cookie(SSO_COOKIE, browser, {
-        httpOnly: true,
-        sameSite: 'lax',
-        secure: req.secure,
-        maxAge: SSO_PENDING_MS,
-        path: '/_api/auth/sso',
-      })
-      res.redirect(started.url)
-    })
-    .get('/_api/auth/sso/callback', async (req, res) => {
-      const refuse = (reason: string) => res.redirect(`/sign-in?sso=${reason}`)
-      if (!sso) {
-        refuse('unavailable')
-        return
-      }
-      const browser = cookieToken(req, SSO_COOKIE)
-      const state = req.query['state']
-      const pending =
-        typeof state === 'string' && browser
-          ? (db
-              .prepare(
-                `DELETE FROM sso_pending WHERE state = ? AND browser_hash = ? AND expires_at > ?
-                 RETURNING state, verifier, nonce, next, logout_cursor AS logoutCursor,
-                   expires_at AS expiresAt`,
-              )
-              .get(state, tokenHash(browser), new Date().toISOString()) as
-              (SsoPending & PendingSignIn & { next: string }) | undefined)
-          : undefined
-      if (!pending) {
-        refuse('expired')
-        return
-      }
-      let identity: Awaited<ReturnType<Sso['complete']>>
-      try {
-        identity = await sso.client.complete(
-          new URL(req.originalUrl, requestOrigin(req)),
-          pending,
-        )
-      } catch {
-        refuse('refused')
-        return
-      }
-      const signedIn = accounts.signIn(identity, pending)
-      if (typeof signedIn === 'string') {
-        refuse(signedIn)
-        return
-      }
-      setSession(req, res, signedIn.token, SSO_SESSION_MS)
-      res.redirect(pending.next)
-    })
-    .post(
-      '/_api/auth/sso/backchannel',
-      express.urlencoded({ extended: false }),
-      async (req, res) => {
-        const token = req.body?.logout_token
-        if (!sso || typeof token !== 'string') {
-          res.sendStatus(400)
-          return
-        }
-        let logout: Awaited<ReturnType<Sso['loggedOut']>>
-        try {
-          logout = await sso.client.loggedOut(token)
-        } catch {
-          res.sendStatus(503)
-          return
-        }
-        if (!logout) {
-          res.sendStatus(400)
-          return
-        }
-        accounts.loggedOut(logout)
-        res.set('Cache-Control', 'no-store').sendStatus(200)
-      },
-    )
     .post('/_api/password-resets', async (req, res) => {
       const email = emailAddress(req.body?.email)
       if (!email) {
@@ -1043,10 +884,6 @@ export function createApp(
       })
     })
     .post('/_api/account/password', authenticate, (req, res) => {
-      if ((req as Authed).user.ssoSub !== null) {
-        providerManages(res, 'password')
-        return
-      }
       const { current, password } = req.body ?? {}
       if (typeof current !== 'string' || typeof password !== 'string') {
         res
@@ -1074,10 +911,6 @@ export function createApp(
       res.sendStatus(204)
     })
     .post('/_api/account/email', authenticate, async (req, res) => {
-      if ((req as Authed).user.ssoSub !== null) {
-        providerManages(res, 'email')
-        return
-      }
       const { password, email: requested } = req.body ?? {}
       const email = emailAddress(requested)
       const { user, token: session } = req as Authed
@@ -2620,7 +2453,7 @@ export function createApp(
         const issued = audit.write(record => {
           const target = db
             .prepare(
-              'SELECT username, role FROM user WHERE id = ? AND password_hash IS NULL AND sso_sub IS NULL',
+              'SELECT username, role FROM user WHERE id = ? AND password_hash IS NULL',
             )
             .get(id) as Pick<User, 'username' | 'role'> | undefined
           if (!target) return undefined
@@ -2695,7 +2528,6 @@ export function createApp(
           .prepare(`SELECT ${USER_COLUMNS} FROM user WHERE id = ?`)
           .get(id) as User | undefined
         if (!target) return 'missing'
-        if (target.ssoSub !== null) return 'provider'
         if (role === 'holder' && ownStakeholder(target) === null)
           return 'unlinked'
         db.prepare('UPDATE user SET role = ? WHERE id = ?').run(role, id)
@@ -2716,10 +2548,6 @@ export function createApp(
         res.status(404).json({ error: 'No such user' })
         return
       }
-      if (updated === 'provider') {
-        providerManages(res, 'role, from its groups')
-        return
-      }
       if (updated === 'unlinked') {
         res.status(409).json({
           error: 'Link the account to a stakeholder before making it a holder',
@@ -2727,45 +2555,6 @@ export function createApp(
         return
       }
       res.json(users())
-    })
-    .delete('/_api/users/:id/sso', authenticate, admin, async (req, res) => {
-      const { user: actor } = req as Authed
-      const id = Number(req.params['id'])
-      if (id === actor.id) {
-        res
-          .status(409)
-          .json({ error: 'You cannot turn off your own single sign-on' })
-        return
-      }
-      const unlinked = audit.write(record => {
-        const target = db
-          .prepare('SELECT username FROM user WHERE id = ?')
-          .get(id) as { username: string } | undefined
-        if (!target || !accounts.unlink(id)) return undefined
-        record(actor, {
-          action: 'user.sso_unlinked',
-          subject: userSubject(id),
-          label: target.username,
-        })
-        return { ...target, invitation: invite(db, id, actor.id) }
-      })
-      if (!unlinked) {
-        res.status(404).json({ error: 'No single-sign-on account there' })
-        return
-      }
-      const link = copyableLink(requestOrigin(req), unlinked.invitation)
-      const email = emailAddress(unlinked.username)
-      res.json(
-        mailer && email
-          ? await deliverLink(
-              mailer,
-              link,
-              email,
-              'Set your StartEquity password',
-              `${actor.username} turned off single sign-on for your StartEquity account. Choose a password for ${email} here before ${link.expiresAt.slice(0, 10)}:\n\n${link.inviteUrl}\n`,
-            )
-          : link,
-      )
     })
     .put('/_api/users/:id/stakeholder', authenticate, admin, (req, res) => {
       const id = Number(req.params['id'])

@@ -8,12 +8,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { auditLog, userSubject, type AuditRecord } from './audit.ts'
 import { transact } from './db.ts'
 
-export type User = {
-  id: number
-  username: string
-  /** The identity provider's subject that signs this account in; it then has no password. */
-  ssoSub: string | null
-} & (
+export type User = { id: number; username: string } & (
   | {
       role: 'admin' | 'viewer' | 'holder'
       stakeholderId: string
@@ -24,10 +19,6 @@ export type User = {
 
 const SESSION_DAYS = 7
 export const SESSION_MAX_AGE_MS = SESSION_DAYS * 86_400_000
-/** Groups grant access for at most this long without another sign-in. */
-export const SSO_SESSION_MS = 86_400_000
-/** The name of an account the provider gave no verified email. */
-export const SSO_USERNAME_PREFIX = 'sso:'
 const INVITATION_DAYS = 14
 export const RESET_DAYS = 1
 const N = 16384
@@ -60,7 +51,7 @@ export const verifyPassword = (
   return timingSafeEqual(actual, expected)
 }
 
-export const tokenHash = (token: string) =>
+const tokenHash = (token: string) =>
   createHash('sha256').update(token).digest('hex')
 
 export class PasswordError extends Error {}
@@ -75,10 +66,7 @@ export const endSessions = (db: DatabaseSync, userId: number): void => {
   db.prepare('DELETE FROM session WHERE user_id = ?').run(userId)
 }
 
-/**
- * Sets a password and role, revoking all sessions. An email or single-sign-on name must
- * name an active admin or viewer, whose single sign-on it turns off.
- */
+/** Sets a password and role, revoking all sessions. An email must name an active admin or viewer. */
 export function setUser(
   db: DatabaseSync,
   username: string,
@@ -86,9 +74,7 @@ export function setUser(
   role: 'admin' | 'viewer',
 ): void {
   const email = emailAddress(username)
-  const existing =
-    email ?? (username.startsWith(SSO_USERNAME_PREFIX) ? username : undefined)
-  if (!existing && !/^[a-z0-9._-]{1,64}$/.test(username)) {
+  if (!email && !/^[a-z0-9._-]{1,64}$/.test(username)) {
     throw new Error(
       'Expected an email or a username of 1–64 letters a–z, digits, dots, underscores or hyphens',
     )
@@ -98,42 +84,33 @@ export function setUser(
   transact(db, () => {
     const user = db
       .prepare(
-        existing
-          ? `UPDATE user SET password_hash = ?, role = ?, sso_issuer = NULL, sso_sub = NULL
-             WHERE username = ? AND (password_hash IS NOT NULL OR sso_sub IS NOT NULL)
-               AND role IN ('admin', 'viewer')
+        email
+          ? `UPDATE user SET password_hash = ?, role = ?
+             WHERE username = ? AND password_hash IS NOT NULL AND role IN ('admin', 'viewer')
              RETURNING id`
           : `INSERT INTO user (password_hash, role, username) VALUES (?, ?, ?)
              ON CONFLICT (username) DO UPDATE SET password_hash = excluded.password_hash, role = excluded.role
              RETURNING id`,
       )
-      .get(hash, role, existing ?? username) as { id: number } | undefined
-    if (!user) throw new Error('No active admin or viewer uses that sign-in')
+      .get(hash, role, email ?? username) as { id: number } | undefined
+    if (!user) throw new Error('No active admin or viewer uses that email')
     endSessions(db, user.id)
   })
 }
 
 export const USER_COLUMNS = `user.id, user.username, user.role, user.stakeholder_id AS stakeholderId,
-  user.stakeholder_lineage AS stakeholderLineage, user.sso_sub AS ssoSub`
+  user.stakeholder_lineage AS stakeholderLineage`
 
-/** Single-sign-on sessions expire sooner, even without a provider session ID. */
-export const startSession = (
-  db: DatabaseSync,
-  userId: number,
-  sso?: { sid: string | null },
-): string => {
+const startSession = (db: DatabaseSync, userId: number): string => {
   const token = randomBytes(32).toString('base64url')
   const now = new Date()
   db.prepare('DELETE FROM session WHERE expires_at < ?').run(now.toISOString())
   db.prepare(
-    'INSERT INTO session (token_hash, user_id, expires_at, sso_sid) VALUES (?, ?, ?, ?)',
+    'INSERT INTO session (token_hash, user_id, expires_at) VALUES (?, ?, ?)',
   ).run(
     tokenHash(token),
     userId,
-    new Date(
-      now.getTime() + (sso ? SSO_SESSION_MS : SESSION_MAX_AGE_MS),
-    ).toISOString(),
-    sso?.sid ?? null,
+    new Date(now.getTime() + SESSION_MAX_AGE_MS).toISOString(),
   )
   return token
 }
@@ -144,20 +121,18 @@ export function signIn(
   username: string,
   password: string,
 ): { token: string; user: User } | undefined {
-  const name = username.trim()
   const row = db
     .prepare(
       `SELECT ${USER_COLUMNS}, password_hash FROM user WHERE username = ?`,
     )
-    .get(name.startsWith(SSO_USERNAME_PREFIX) ? name : name.toLowerCase()) as
+    .get(username.trim().toLowerCase()) as
     (User & { password_hash: string | null }) | undefined
   if (!row || !verifyPassword(password, row.password_hash)) return undefined
   const { password_hash: _, ...user } = row
   return { token: startSession(db, user.id), user }
 }
 
-/** SQL predicate for a session live at the bound time. */
-export const UNEXPIRED_SESSION = 'session.expires_at > ?'
+const UNEXPIRED_SESSION = 'session.expires_at > ?'
 
 export const userForToken = (
   db: DatabaseSync,
@@ -212,11 +187,11 @@ export function invitedUser(db: DatabaseSync, token: string) {
 export const passwordUser = (db: DatabaseSync, idOrName: number | string) =>
   db
     .prepare(
-      `SELECT id, username FROM user
+      `SELECT id, username, role FROM user
        WHERE ${typeof idOrName === 'number' ? 'id' : 'username'} = ?
          AND password_hash IS NOT NULL`,
     )
-    .get(idOrName) as Pick<User, 'id' | 'username'> | undefined
+    .get(idOrName) as Pick<User, 'id' | 'username' | 'role'> | undefined
 
 export const hasPendingInvitation = (db: DatabaseSync, userId: number) =>
   !!db

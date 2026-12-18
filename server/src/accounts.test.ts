@@ -117,7 +117,6 @@ describe('accounts', () => {
       role: 'holder',
       stakeholderId: 'sh-dev',
       stakeholderLineage: packageSeq,
-      sso: false,
     })
     assert.equal(
       (await call('GET', `/invitations/${token(inviteUrl)}`)).status,
@@ -296,7 +295,6 @@ describe('accounts', () => {
       role: 'admin',
       stakeholderId: 'sh-ira',
       stakeholderLineage: packageSeq,
-      sso: false,
     })
   })
 

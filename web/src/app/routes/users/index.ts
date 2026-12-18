@@ -13,7 +13,7 @@ import {
 } from '@taiga-ui/core'
 import { TUI_CONFIRM, TuiBadge, TuiFade, TuiSkeleton } from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
-import { filter, switchMap } from 'rxjs'
+import { filter } from 'rxjs'
 import type { Role, User } from '../../services/api.service'
 import { matches, Search, searchText } from '../../components/search'
 import { SortBy } from '../../components/sort'
@@ -26,10 +26,7 @@ import { LINK } from './link'
 type Row = ReturnType<Users['rows']>[number]
 
 function userBadges(user: User, previous: boolean) {
-  const badges: {
-    label: string
-    appearance: 'warning' | 'positive' | 'info'
-  }[] = []
+  const badges: { label: string; appearance: 'warning' | 'positive' }[] = []
   if (previous)
     badges.push({ label: 'Previous cap table', appearance: 'warning' })
   else if (user.invited) {
@@ -37,8 +34,7 @@ function userBadges(user: User, previous: boolean) {
       label: `Invited until ${user.invitationExpiresAt?.slice(0, 10) ?? '–'}`,
       appearance: 'warning',
     })
-  } else if (!user.sso) badges.push({ label: 'Active', appearance: 'positive' })
-  if (user.sso) badges.push({ label: 'Single sign-on', appearance: 'info' })
+  } else badges.push({ label: 'Active', appearance: 'positive' })
   return badges
 }
 
@@ -118,9 +114,7 @@ function userBadges(user: User, previous: boolean) {
                           New invitation link
                         </button>
                       }
-                      @if (
-                        !self && !user.invited && !user.previous && !user.sso
-                      ) {
+                      @if (!self && !user.invited && !user.previous) {
                         <button
                           tuiOption
                           iconStart="@tui.key-round"
@@ -148,16 +142,7 @@ function userBadges(user: User, previous: boolean) {
                           </button>
                         }
                       }
-                      @if (!self && user.sso) {
-                        <button
-                          tuiOption
-                          iconStart="@tui.log-out"
-                          (click)="turnOffSso(user)"
-                        >
-                          Turn off single sign-on
-                        </button>
-                      }
-                      @if (!self && !user.sso) {
+                      @if (!self) {
                         @if (user.role !== 'admin') {
                           <button
                             tuiOption
@@ -185,8 +170,6 @@ function userBadges(user: User, previous: boolean) {
                             Make holder
                           </button>
                         }
-                      }
-                      @if (!self) {
                         <button
                           tuiOption
                           iconStart="@tui.trash"
@@ -308,36 +291,13 @@ export default class Users {
     this.run(() => this.users.unlink(user))
   }
 
-  protected turnOffSso(user: User) {
-    this.dialogs
-      .open<boolean>(TUI_CONFIRM, {
-        label: 'Turn off single sign-on?',
-        size: 's',
-        data: {
-          content: `They are signed out, keep their role, and get a link to set a password. Signing in through the identity provider with the same verified email turns it back on.`,
-          yes: 'Turn off',
-          no: 'Keep',
-        },
-      })
-      .pipe(
-        filter(Boolean),
-        switchMap(() =>
-          this.dialogs.open(INVITE, {
-            data: { stakeholder: null, unlink: user },
-          }),
-        ),
-      )
-      .subscribe()
-  }
-
   protected remove(user: User) {
     this.dialogs
       .open<boolean>(TUI_CONFIRM, {
         label: 'Remove this user?',
         size: 's',
         data: {
-          content:
-            'They are signed out and this account is removed. If single sign-on grants them a staff role, signing in through it creates a new account.',
+          content: 'They are signed out and can no longer sign in.',
           yes: 'Remove',
           no: 'Keep',
           appearance: ['primary-destructive', 'flat'],

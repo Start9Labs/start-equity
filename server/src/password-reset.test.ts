@@ -63,7 +63,6 @@ describe('password reset', () => {
     for (const { call } of [plain, smtpOnly]) {
       assert.deepEqual(await (await call('GET', '/sign-in-options')).json(), {
         passwordReset: false,
-        sso: null,
       })
       assert.equal(
         (
@@ -76,7 +75,7 @@ describe('password reset', () => {
     }
     assert.deepEqual(
       await (await mailing.call('GET', '/sign-in-options')).json(),
-      { passwordReset: true, sso: null },
+      { passwordReset: true },
     )
   })
 

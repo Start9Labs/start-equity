@@ -58,144 +58,127 @@ class Step {
         {{ account.error()?.message }}
       </div>
     } @else if (account.value(); as state) {
-      @if (state.sso) {
-        <section tuiCardLarge appearance="floating">
-          <header tuiHeader="body-l">
-            <tui-icon icon="@tui.at-sign" />
-            <hgroup tuiTitle>
-              <h2>Sign-in</h2>
-              <p tuiSubtitle>
-                You sign in as {{ state.username }} through single sign-on,
-                which manages your email and password.
-              </p>
-            </hgroup>
-          </header>
-        </section>
-      } @else {
-        <form
-          tuiCardLarge
-          appearance="floating"
-          tuiForm="m"
-          [formGroup]="emailForm"
-          (submit.prevent)="changeEmail()"
-        >
-          <header tuiHeader="body-l">
-            <tui-icon icon="@tui.at-sign" />
-            <hgroup tuiTitle>
-              <h2>Sign-in email</h2>
-              <p tuiSubtitle>You sign in as {{ state.username }}.</p>
-            </hgroup>
-          </header>
-          @if (state.pendingEmail) {
-            <div tuiNotification appearance="info">
-              Waiting for {{ state.pendingEmail }} to confirm. Your email
-              changes when you follow the link sent there.
-            </div>
-          }
-          <tui-textfield>
-            <label tuiLabel>New email</label>
-            <input
-              tuiInput
-              type="email"
-              autocomplete="email"
-              formControlName="email"
-            />
-          </tui-textfield>
-          <tui-error formControlName="email" />
-          <tui-textfield>
-            <label tuiLabel>Current password</label>
-            <input
-              tuiInput
-              type="password"
-              autocomplete="current-password"
-              formControlName="password"
-            />
-            <tui-icon tuiPassword />
-          </tui-textfield>
-          <tui-error formControlName="password" />
-          @if (email.error(); as error) {
-            <div tuiNotification appearance="negative">{{ error }}</div>
-          }
-          @if (email.done(); as done) {
-            <div tuiNotification appearance="positive">{{ done }}</div>
-          }
-          <footer>
-            <button
-              tuiButton
-              [disabled]="password.pending()"
-              [loading]="email.pending()"
-            >
-              Change email
-            </button>
-          </footer>
-        </form>
+      <form
+        tuiCardLarge
+        appearance="floating"
+        tuiForm="m"
+        [formGroup]="emailForm"
+        (submit.prevent)="changeEmail()"
+      >
+        <header tuiHeader="body-l">
+          <tui-icon icon="@tui.at-sign" />
+          <hgroup tuiTitle>
+            <h2>Sign-in email</h2>
+            <p tuiSubtitle>You sign in as {{ state.username }}.</p>
+          </hgroup>
+        </header>
+        @if (state.pendingEmail) {
+          <div tuiNotification appearance="info">
+            Waiting for {{ state.pendingEmail }} to confirm. Your email changes
+            when you follow the link sent there.
+          </div>
+        }
+        <tui-textfield>
+          <label tuiLabel>New email</label>
+          <input
+            tuiInput
+            type="email"
+            autocomplete="email"
+            formControlName="email"
+          />
+        </tui-textfield>
+        <tui-error formControlName="email" />
+        <tui-textfield>
+          <label tuiLabel>Current password</label>
+          <input
+            tuiInput
+            type="password"
+            autocomplete="current-password"
+            formControlName="password"
+          />
+          <tui-icon tuiPassword />
+        </tui-textfield>
+        <tui-error formControlName="password" />
+        @if (email.error(); as error) {
+          <div tuiNotification appearance="negative">{{ error }}</div>
+        }
+        @if (email.done(); as done) {
+          <div tuiNotification appearance="positive">{{ done }}</div>
+        }
+        <footer>
+          <button
+            tuiButton
+            [disabled]="password.pending()"
+            [loading]="email.pending()"
+          >
+            Change email
+          </button>
+        </footer>
+      </form>
 
-        <form
-          tuiCardLarge
-          appearance="floating"
-          tuiForm="m"
-          [formGroup]="passwordForm"
-          (submit.prevent)="changePassword()"
-        >
-          <header tuiHeader="body-l">
-            <tui-icon icon="@tui.key-round" />
-            <hgroup tuiTitle>
-              <h2>Password</h2>
-              <p tuiSubtitle>
-                Changing it signs you out of every other browser.
-              </p>
-            </hgroup>
-          </header>
-          <tui-textfield>
-            <label tuiLabel>Current password</label>
-            <input
-              tuiInput
-              type="password"
-              autocomplete="current-password"
-              formControlName="current"
-            />
-            <tui-icon tuiPassword />
-          </tui-textfield>
-          <tui-error formControlName="current" />
-          <tui-textfield>
-            <label tuiLabel>New password</label>
-            <input
-              tuiInput
-              type="password"
-              autocomplete="new-password"
-              formControlName="password"
-            />
-            <tui-icon tuiPassword />
-          </tui-textfield>
-          <tui-error formControlName="password" />
-          <tui-textfield>
-            <label tuiLabel>New password again</label>
-            <input
-              tuiInput
-              type="password"
-              autocomplete="new-password"
-              formControlName="confirm"
-              [tuiValidator]="matches"
-            />
-          </tui-textfield>
-          <tui-error formControlName="confirm" />
-          @if (password.error(); as error) {
-            <div tuiNotification appearance="negative">{{ error }}</div>
-          }
-          @if (password.done(); as done) {
-            <div tuiNotification appearance="positive">{{ done }}</div>
-          }
-          <footer>
-            <button
-              tuiButton
-              [disabled]="email.pending()"
-              [loading]="password.pending()"
-            >
-              Change password
-            </button>
-          </footer>
-        </form>
-      }
+      <form
+        tuiCardLarge
+        appearance="floating"
+        tuiForm="m"
+        [formGroup]="passwordForm"
+        (submit.prevent)="changePassword()"
+      >
+        <header tuiHeader="body-l">
+          <tui-icon icon="@tui.key-round" />
+          <hgroup tuiTitle>
+            <h2>Password</h2>
+            <p tuiSubtitle>Changing it signs you out of every other browser.</p>
+          </hgroup>
+        </header>
+        <tui-textfield>
+          <label tuiLabel>Current password</label>
+          <input
+            tuiInput
+            type="password"
+            autocomplete="current-password"
+            formControlName="current"
+          />
+          <tui-icon tuiPassword />
+        </tui-textfield>
+        <tui-error formControlName="current" />
+        <tui-textfield>
+          <label tuiLabel>New password</label>
+          <input
+            tuiInput
+            type="password"
+            autocomplete="new-password"
+            formControlName="password"
+          />
+          <tui-icon tuiPassword />
+        </tui-textfield>
+        <tui-error formControlName="password" />
+        <tui-textfield>
+          <label tuiLabel>New password again</label>
+          <input
+            tuiInput
+            type="password"
+            autocomplete="new-password"
+            formControlName="confirm"
+            [tuiValidator]="matches"
+          />
+        </tui-textfield>
+        <tui-error formControlName="confirm" />
+        @if (password.error(); as error) {
+          <div tuiNotification appearance="negative">{{ error }}</div>
+        }
+        @if (password.done(); as done) {
+          <div tuiNotification appearance="positive">{{ done }}</div>
+        }
+        <footer>
+          <button
+            tuiButton
+            [disabled]="email.pending()"
+            [loading]="password.pending()"
+          >
+            Change password
+          </button>
+        </footer>
+      </form>
 
       <section tuiCardLarge appearance="floating" tuiForm="m">
         <header tuiHeader="body-l">

@@ -12,16 +12,18 @@ import {
 } from '@start-equity/engine'
 import { referenceCompany } from '@start-equity/engine/fixture/reference-company'
 import { createApp } from './app.ts'
-import { setUser } from './auth.ts'
+import { hashPassword, setUser } from './auth.ts'
 import { openDatabase } from './db.ts'
 
 const db = openDatabase(':memory:')
 setUser(db, 'admin', 'correct horse battery', 'admin')
 setUser(db, 'viewer', 'correct horse battery', 'viewer')
 const mail: { to: string; subject: string }[] = []
+let onMail: ((to: string) => void) | undefined
 const server = createApp(db, {
   mailer: async (to, subject) => {
     mail.push({ to, subject })
+    onMail?.(to)
   },
 }).listen(0)
 let base = ''
@@ -235,6 +237,45 @@ describe('exercise requests', () => {
         'exercise.approved',
         'exercise.requested',
       ],
+    )
+  })
+
+  test('an exercise notice skips an admin demoted during an earlier send', async t => {
+    const admin = await signIn('admin')
+    const holder = await inviteHolder(
+      admin,
+      'notices@example.com',
+      await replace(admin),
+    )
+    const recipients = ['one@example.com', 'two@example.com']
+    const hash = hashPassword('a long admin password')
+    const insert = db.prepare(
+      "INSERT INTO user (username, role, password_hash) VALUES (?, 'admin', ?)",
+    )
+    for (const email of recipients) insert.run(email, hash)
+    const demote = db.prepare(
+      "UPDATE user SET role = 'viewer' WHERE username = ?",
+    )
+    onMail = to => {
+      if (!recipients.includes(to)) return
+      demote.run(recipients.find(email => email !== to)!)
+    }
+    t.after(() => {
+      onMail = undefined
+      db.prepare('DELETE FROM user WHERE username IN (?, ?)').run(...recipients)
+    })
+
+    const from = mail.length
+    const res = await call(
+      'POST',
+      '/my-equity/exercises',
+      { ...requestData(), basedOn: await viewed(holder) },
+      holder,
+    )
+    assert.equal(res.status, 200)
+    assert.equal(
+      mail.slice(from).filter(({ to }) => recipients.includes(to)).length,
+      1,
     )
   })
 
