@@ -18,7 +18,7 @@ import {
   TuiTitle,
   tuiValidationErrorsProvider,
 } from '@taiga-ui/core'
-import { TuiButtonLoading, TuiPassword } from '@taiga-ui/kit'
+import { TuiButtonLoading, TuiPassword, TuiSkeleton } from '@taiga-ui/kit'
 import { TuiCardLarge, TuiForm, TuiHeader } from '@taiga-ui/layout'
 import type { AbstractControl } from '@angular/forms'
 import { ApiService } from '../../services/api.service'
@@ -37,7 +37,12 @@ import { minLength, required } from '../../components/validators'
     >
       <header tuiHeader="body-l">
         <img appLogo />
-        <h1 tuiTitle>StartEquity</h1>
+        <h1 tuiTitle [tuiSkeleton]="invitation.isLoading()">
+          {{
+            (invitation.hasValue() && invitation.value().company) ||
+              'StartEquity'
+          }}
+        </h1>
       </header>
       @if (invitation.error()) {
         <div tuiNotification appearance="negative">
@@ -123,6 +128,7 @@ import { minLength, required } from '../../components/validators'
     TuiLoader,
     TuiNotification,
     TuiPassword,
+    TuiSkeleton,
     TuiTextfield,
     TuiTitle,
     TuiValidator,

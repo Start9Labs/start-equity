@@ -624,17 +624,25 @@ export function createApp(
   const sendInvitation = async (
     req: Request,
     username: string,
+    role: User['role'],
     invitation: ReturnType<typeof invite>,
   ) => {
     const link = copyableLink(requestOrigin(req), invitation)
     if (!mailer) return link
-    const issuer = latest()?.package.issuer.legal_name
+    const company = latest()?.package.issuer.legal_name
+    const capTable = company ? `${company}'s cap table` : 'the cap table'
     return deliverLink(
       mailer,
       link,
       username,
-      `Your StartEquity invitation${issuer ? ` from ${issuer}` : ''}`,
-      `${(req as Authed).user.username} invited you to see your equity${issuer ? ` in ${issuer}` : ''} on StartEquity.\n\nSet your password here before ${link.expiresAt.slice(0, 10)}:\n\n${link.inviteUrl}\n`,
+      `Your invitation to ${company ?? 'StartEquity'}`,
+      `${(req as Authed).user.username} invited you to ${
+        {
+          holder: company ? `see your equity in ${company}` : 'see your equity',
+          viewer: `view ${capTable}`,
+          admin: `manage ${capTable}`,
+        }[role]
+      } on StartEquity.\n\nSet your password here before ${link.expiresAt.slice(0, 10)}:\n\n${link.inviteUrl}\n`,
     )
   }
 
@@ -2548,20 +2556,19 @@ export function createApp(
         res.status(400).json({ error: 'Expected a role' })
         return
       }
-      const holder = role === 'holder'
       if (
-        holder ? typeof stakeholderId !== 'string' : stakeholderId !== undefined
+        stakeholderId === undefined
+          ? role === 'holder'
+          : typeof stakeholderId !== 'string'
       ) {
-        res
-          .status(400)
-          .json({ error: 'A holder, and only a holder, names a stakeholder' })
+        res.status(400).json({ error: 'Expected a stakeholder' })
         return
       }
       const link =
-        typeof stakeholderId === 'string'
-          ? observedStakeholder(stakeholderId, packageSeq, res)
-          : undefined
-      if (holder && !link) return
+        stakeholderId === undefined
+          ? undefined
+          : observedStakeholder(stakeholderId, packageSeq, res)
+      if (stakeholderId !== undefined && !link) return
       if (db.prepare('SELECT 1 FROM user WHERE username = ?').get(username)) {
         res.status(409).json({ error: 'That email already has an account' })
         return
@@ -2600,7 +2607,7 @@ export function createApp(
       })
       res.status(201).json({
         id,
-        ...(await sendInvitation(req, username, invitation)),
+        ...(await sendInvitation(req, username, role, invitation)),
       })
     })
     .post(
@@ -2613,9 +2620,9 @@ export function createApp(
         const issued = audit.write(record => {
           const target = db
             .prepare(
-              'SELECT username FROM user WHERE id = ? AND password_hash IS NULL AND sso_sub IS NULL',
+              'SELECT username, role FROM user WHERE id = ? AND password_hash IS NULL AND sso_sub IS NULL',
             )
-            .get(id) as { username: string } | undefined
+            .get(id) as Pick<User, 'username' | 'role'> | undefined
           if (!target) return undefined
           const invitation = invite(db, id, actor.id)
           record(actor, {
@@ -2623,7 +2630,7 @@ export function createApp(
             subject: userSubject(id),
             label: target.username,
           })
-          return { username: target.username, invitation }
+          return { ...target, invitation }
         })
         if (!issued) {
           res
@@ -2631,7 +2638,14 @@ export function createApp(
             .json({ error: 'No user is waiting on an invitation there' })
           return
         }
-        res.json(await sendInvitation(req, issued.username, issued.invitation))
+        res.json(
+          await sendInvitation(
+            req,
+            issued.username,
+            issued.role,
+            issued.invitation,
+          ),
+        )
       },
     )
     .post(
@@ -2859,7 +2873,13 @@ export function createApp(
         res.status(404).json({ error: 'This invitation has expired' })
         return
       }
-      res.json({ username: user.username, reset: user.reset })
+      res.json({
+        username: user.username,
+        reset: user.reset,
+        company: user.reset
+          ? null
+          : (latest()?.package.issuer.legal_name ?? null),
+      })
     })
     .post('/_api/invitations/:token', (req, res) => {
       const { password } = req.body ?? {}

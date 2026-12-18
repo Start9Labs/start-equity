@@ -1,13 +1,17 @@
 import { Component, inject, signal } from '@angular/core'
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop'
 import {
-  type AbstractControl,
   NonNullableFormBuilder,
   ReactiveFormsModule,
+  Validators,
 } from '@angular/forms'
 import { WA_IS_MOBILE } from '@ng-web-apis/platform'
 import type { Stakeholder } from '@start-equity/engine'
-import { tuiMarkControlAsTouchedAndValidate } from '@taiga-ui/cdk'
+import {
+  TuiMapperPipe,
+  tuiMarkControlAsTouchedAndValidate,
+  TuiValidator,
+} from '@taiga-ui/cdk'
 import {
   TuiButton,
   type TuiDialogContext,
@@ -19,7 +23,6 @@ import {
   TuiNotification,
   TuiTextfield,
   TuiTitle,
-  tuiValidationErrorsProvider,
 } from '@taiga-ui/core'
 import {
   TuiButtonLoading,
@@ -28,6 +31,7 @@ import {
   TuiCopy,
   TuiDataListWrapper,
   TuiSelect,
+  TuiTooltip,
 } from '@taiga-ui/kit'
 import { TuiForm, TuiHeader } from '@taiga-ui/layout'
 import { injectContext, PolymorpheusComponent } from '@taiga-ui/polymorpheus'
@@ -42,10 +46,10 @@ import { CapTableService } from '../../services/cap-table.service'
 import { UsersService } from '../../services/users.service'
 import { email, required } from '../../components/validators'
 
-const ROLES: Record<Role, string> = {
-  holder: 'Holder: sees their own equity',
-  viewer: 'Viewer: reads the whole cap table',
-  admin: 'Admin: manages the cap table and users',
+export const ROLES: Record<Role, string> = {
+  holder: 'Holder',
+  viewer: 'Viewer',
+  admin: 'Admin',
 }
 
 /** The stakeholder's own email in OCF, if it has one. */
@@ -129,37 +133,50 @@ const emailOf = ({ contact_info, primary_contact }: Stakeholder) =>
       }
     } @else {
       <header tuiHeader>
-        <h2 tuiTitle [id]="context.id">Invite to StartEquity</h2>
+        <h2 tuiTitle [id]="context.id">
+          Invite to
+          {{ capTable.package()?.issuer.legal_name ?? 'StartEquity' }}
+        </h2>
       </header>
       <form tuiForm="m" [formGroup]="form" (submit.prevent)="invite()">
-        @if (!context.data.stakeholder) {
-          <tui-textfield
-            tuiChevron
-            [stringify]="role"
-            [tuiTextfieldCleaner]="false"
-          >
-            <label tuiLabel>Role</label>
-            @if (isMobile) {
-              <select tuiSelect formControlName="role" [items]="roles"></select>
-            } @else {
-              <input tuiSelect formControlName="role" />
-            }
-            @if (!isMobile) {
-              <tui-data-list-wrapper *tuiDropdown [items]="roles" />
-            }
-          </tui-textfield>
-          @if (holder()) {
-            <tui-textfield tuiChevron [stringify]="name">
-              <label tuiLabel>Stakeholder</label>
-              <input tuiComboBox formControlName="stakeholder" />
-              <tui-data-list-wrapper
-                *tuiDropdown
-                [items]="users.unlinkedStakeholders() | tuiFilterByInput"
-              />
-            </tui-textfield>
-            <tui-error formControlName="stakeholder" />
+        <tui-textfield
+          tuiChevron
+          [stringify]="role"
+          [tuiTextfieldCleaner]="false"
+        >
+          <label tuiLabel>Role</label>
+          @if (isMobile) {
+            <select tuiSelect formControlName="role" [items]="roles"></select>
+          } @else {
+            <input tuiSelect formControlName="role" />
           }
-        }
+          <tui-icon [tuiTooltip]="roleHint" />
+          @if (!isMobile) {
+            <tui-data-list-wrapper *tuiDropdown [items]="roles" />
+          }
+        </tui-textfield>
+        <tui-textfield tuiChevron [stringify]="name">
+          <label tuiLabel>
+            {{ holder() ? 'Stakeholder' : 'Stakeholder (optional)' }}
+          </label>
+          <input
+            tuiComboBox
+            formControlName="stakeholder"
+            [tuiValidator]="holder() | tuiMapper: stakeholderValidator"
+          />
+          <tui-icon
+            [tuiTooltip]="
+              holder()
+                ? 'Whose equity they see'
+                : 'Their own equity, if they hold any'
+            "
+          />
+          <tui-data-list-wrapper
+            *tuiDropdown
+            [items]="users.unlinkedStakeholders() | tuiFilterByInput"
+          />
+        </tui-textfield>
+        <tui-error formControlName="stakeholder" />
         <tui-textfield>
           <label tuiLabel>Email</label>
           <input
@@ -187,11 +204,6 @@ const emailOf = ({ contact_info, primary_contact }: Stakeholder) =>
       </form>
     }
   `,
-  providers: [
-    tuiValidationErrorsProvider({
-      required: 'Stakeholder is required',
-    }),
-  ],
   imports: [
     ReactiveFormsModule,
     TuiButton,
@@ -207,17 +219,20 @@ const emailOf = ({ contact_info, primary_contact }: Stakeholder) =>
     TuiIcon,
     TuiInput,
     TuiLoader,
+    TuiMapperPipe,
     TuiNotification,
     TuiSelect,
     TuiTextfield,
     TuiTitle,
+    TuiTooltip,
+    TuiValidator,
   ],
 })
 class Invite {
   private readonly api = inject(ApiService)
-  private readonly capTable = inject(CapTableService)
-  private readonly openingPackageSeq = this.capTable.packageSeq()
+  private readonly openingPackageSeq = inject(CapTableService).packageSeq()
 
+  protected readonly capTable = inject(CapTableService)
   protected readonly users = inject(UsersService)
   protected readonly context = injectContext<
     TuiDialogContext<
@@ -233,6 +248,11 @@ class Invite {
   protected readonly isMobile = inject(WA_IS_MOBILE)
   protected readonly roles = Object.keys(ROLES) as Role[]
   protected readonly role = (role: Role) => ROLES[role]
+  protected readonly roleHint = [
+    'Holder: sees only their own equity',
+    'Viewer: reads the whole cap table',
+    'Admin: manages the cap table and users',
+  ].join('\n')
   protected readonly name = (stakeholder: Stakeholder) =>
     stakeholder.name.legal_name
   protected readonly loading = signal(false)
@@ -241,11 +261,10 @@ class Invite {
   protected readonly form = inject(NonNullableFormBuilder).group({
     role: ['holder' as Role],
     stakeholder: [
-      this.context.data.stakeholder,
-      (control: AbstractControl<Stakeholder | null>) =>
-        control.parent?.value.role === 'holder' && !control.value
-          ? { required: true }
-          : null,
+      {
+        value: this.context.data.stakeholder,
+        disabled: !!this.context.data.stakeholder,
+      },
     ],
     email: [
       this.context.data.stakeholder
@@ -258,6 +277,8 @@ class Invite {
     this.form.controls.role.valueChanges.pipe(map(role => role === 'holder')),
     { initialValue: true },
   )
+  protected readonly stakeholderValidator = (holder: boolean) =>
+    holder ? required('Stakeholder') : Validators.nullValidator
 
   constructor() {
     const { resend, reset, unlink } = this.context.data
@@ -277,7 +298,7 @@ class Invite {
     tuiMarkControlAsTouchedAndValidate(this.form)
     if (this.form.invalid) return
     const { role, stakeholder, email } = this.form.getRawValue()
-    if (role !== 'holder') {
+    if (!stakeholder && role !== 'holder') {
       await this.send(() => this.api.invite({ email, role }))
       return
     }

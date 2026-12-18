@@ -76,7 +76,7 @@ export interface User extends Pick<SessionUser, 'username' | 'role' | 'sso'> {
 }
 
 export type InvitationRequest = { email: string } & (
-  | { role: 'holder'; stakeholderId: string; packageSeq: number }
+  | { role: Role; stakeholderId: string; packageSeq: number }
   | { role: 'admin' | 'viewer' }
 )
 
@@ -155,6 +155,13 @@ export interface Invitation {
   expiresAt: string
   emailed: boolean
   emailError: string | null
+}
+
+export interface InvitationLink {
+  username: string
+  reset: boolean
+  /** The issuer an invitation is to; null for a reset or before the first cap table. */
+  company: string | null
 }
 
 interface CapTableVersion {
@@ -328,7 +335,7 @@ export abstract class ApiService {
     closing: LaterClosingInput,
   ): Promise<CapTableVersion>
   abstract users(): Promise<User[]>
-  /** Invites a holder against the cap table version the admin selected from. */
+  /** A named stakeholder comes from the cap table version the admin selected from. */
   abstract invite(request: InvitationRequest): Promise<Invitation>
   /** Replaces the invitation of a user who has not set a password. */
   abstract reinvite(id: number): Promise<Invitation>
@@ -340,10 +347,8 @@ export abstract class ApiService {
   ): Promise<User[]>
   abstract unlinkStakeholder(id: number): Promise<User[]>
   abstract removeUser(id: number): Promise<User[]>
-  /** The email an unexpired invitation is for. */
-  abstract invitation(
-    token: string,
-  ): Promise<{ username: string; reset: boolean }>
+  /** The email an unexpired link is for. */
+  abstract invitation(token: string): Promise<InvitationLink>
   /** What the sign-in page can offer. */
   abstract signInOptions(): Promise<SignInOptions>
   /** Emails a reset link when the address has an account. */
@@ -760,7 +765,7 @@ export class LiveApiService implements ApiService {
     )
   }
 
-  invitation(token: string): Promise<{ username: string; reset: boolean }> {
+  invitation(token: string): Promise<InvitationLink> {
     return this.call('GET', `/_api/invitations/${encodeURIComponent(token)}`)
   }
 

@@ -71,7 +71,17 @@ describe('accounts', () => {
     assert.match(inviteUrl, /^http:\/\/127\.0\.0\.1:\d+\/invite\/[\w-]{43}$/)
     assert.equal(sent.at(-1)?.to, 'dev@example.com')
     assert.ok(sent.at(-1)?.text.includes(inviteUrl))
-    assert.ok(sent.at(-1)?.subject.includes('Example Robotics, Inc.'))
+    assert.equal(
+      sent.at(-1)?.subject,
+      'Your invitation to Example Robotics, Inc.',
+    )
+    assert.ok(
+      sent
+        .at(-1)
+        ?.text.startsWith(
+          'admin invited you to see your equity in Example Robotics, Inc. on StartEquity.\n\n',
+        ),
+    )
 
     assert.equal(
       (
@@ -84,7 +94,11 @@ describe('accounts', () => {
     )
     assert.deepEqual(
       await (await call('GET', `/invitations/${token(inviteUrl)}`)).json(),
-      { username: 'dev@example.com', reset: false },
+      {
+        username: 'dev@example.com',
+        reset: false,
+        company: 'Example Robotics, Inc.',
+      },
     )
     assert.equal(
       (
@@ -169,7 +183,19 @@ describe('accounts', () => {
         await invite({
           email: 'other@example.com',
           role: 'viewer',
-          stakeholderId: 'sh-ada',
+          stakeholderId: 'sh-dev',
+          packageSeq,
+        })
+      ).status,
+      409,
+    )
+    assert.equal(
+      (
+        await invite({
+          email: 'other@example.com',
+          role: 'admin',
+          stakeholderId: 7,
+          packageSeq,
         })
       ).status,
       400,
@@ -200,7 +226,12 @@ describe('accounts', () => {
       undefined,
       admin,
     )
-    const { inviteUrl } = await again.json()
+    const { inviteUrl, expiresAt } = await again.json()
+    assert.deepEqual(sent.at(-1), {
+      to: 'board@example.com',
+      subject: 'Your invitation to Example Robotics, Inc.',
+      text: `admin invited you to view Example Robotics, Inc.'s cap table on StartEquity.\n\nSet your password here before ${expiresAt.slice(0, 10)}:\n\n${inviteUrl}\n`,
+    })
     assert.equal(
       (await call('GET', `/invitations/${token(first.inviteUrl)}`)).status,
       404,
@@ -232,6 +263,41 @@ describe('accounts', () => {
         .status,
       404,
     )
+  })
+
+  test('an invited admin may hold equity, and the email says they manage the cap table', async () => {
+    const admin = await signIn('admin')
+    const created = await call(
+      'POST',
+      '/users',
+      {
+        email: 'partner@example.com',
+        role: 'admin',
+        stakeholderId: 'sh-ira',
+        packageSeq,
+      },
+      admin,
+    )
+    assert.equal(created.status, 201)
+    const { inviteUrl } = await created.json()
+    assert.equal(sent.at(-1)?.to, 'partner@example.com')
+    assert.ok(
+      sent
+        .at(-1)
+        ?.text.startsWith(
+          "admin invited you to manage Example Robotics, Inc.'s cap table on StartEquity.\n\n",
+        ),
+    )
+    const accepted = await call('POST', `/invitations/${token(inviteUrl)}`, {
+      password: 'a long partner password',
+    })
+    assert.deepEqual(await accepted.json(), {
+      username: 'partner@example.com',
+      role: 'admin',
+      stakeholderId: 'sh-ira',
+      stakeholderLineage: packageSeq,
+      sso: false,
+    })
   })
 
   test('an admin changes roles and removes users, but never their own', async () => {
