@@ -3,7 +3,7 @@ import {
   objectFields,
   planStockClassIds,
   TERMINATION_TYPES,
-  type DocumentTarget,
+  type EventSubject,
   type TerminationWindow,
 } from '@start-equity/engine'
 import { recordedOptionTerms } from '@start-equity/engine/option-terms'
@@ -23,6 +23,7 @@ import {
 import { TuiBlockStatus, TuiHeader } from '@taiga-ui/layout'
 import { Documents } from '../../components/documents'
 import { windowInfoRows } from '../../components/exercise-windows'
+import { EventHistory } from '../../components/history'
 import { InfoCard, type InfoGroup } from '../../components/info-card'
 import { OBJECT_FORM } from '../../components/object-form'
 import { formatQuantity, sentence } from '../../pipes/format'
@@ -66,7 +67,8 @@ import { PlanActions } from './actions'
         }
       </header>
       <section [appInfoCard]="info()"></section>
-      <app-documents [target]="documentTarget()" />
+      <app-documents [target]="subject()" />
+      <app-event-history [subject]="subject()" />
     } @else if (service.package()) {
       <tui-block-status size="l">
         <h2>No such plan</h2>
@@ -82,6 +84,7 @@ import { PlanActions } from './actions'
   `,
   imports: [
     Documents,
+    EventHistory,
     InfoCard,
     PlanActions,
     TuiBlockStatus,
@@ -108,7 +111,7 @@ export default class PlanDetail {
   protected readonly usage = computed(() =>
     this.service.snapshot()?.stockPlans.get(this.id()),
   )
-  protected readonly documentTarget = computed((): DocumentTarget => ({
+  protected readonly subject = computed((): EventSubject => ({
     kind: 'plan',
     planId: this.id(),
   }))

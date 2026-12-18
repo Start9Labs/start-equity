@@ -49,7 +49,7 @@ import {
 } from '@start-equity/engine/repurchase'
 import { filter } from 'rxjs'
 import { changeLines } from '../../components/changes'
-import { DOCUMENTS, Documents } from '../../components/documents'
+import { Documents, TransactionDocuments } from '../../components/documents'
 import { windowInfoRows } from '../../components/exercise-windows'
 import {
   InfoCard,
@@ -330,6 +330,13 @@ const typeLabel = ({ kind, instrumentType }: SecurityView): string =>
       }
 
       <app-documents [target]="documentTarget()" />
+      @if (security.financing; as financing) {
+        <app-documents
+          readOnly
+          [target]="{ kind: 'financing', financingId: financing.id }"
+          [title]="financing.name + ' documents'"
+        />
+      }
       @if (security.isIso && security.status !== 'retracted') {
         <article
           appIso
@@ -439,30 +446,10 @@ const typeLabel = ({ kind, instrumentType }: SecurityView): string =>
                     class="g-num"
                     [class._empty]="!admin && !row.documentCount"
                   >
-                    @if (row.documentCount; as count) {
-                      <button
-                        tuiButton
-                        appearance="flat"
-                        size="xs"
-                        iconStart="@tui.paperclip"
-                        [attr.aria-label]="
-                          count + (count === 1 ? ' document' : ' documents')
-                        "
-                        (click)="openDocuments(security, row)"
-                      >
-                        {{ count }}
-                      </button>
-                    } @else if (admin && row.documentCount === 0) {
-                      <button
-                        tuiIconButton
-                        appearance="flat"
-                        size="xs"
-                        iconStart="@tui.paperclip"
-                        (click)="openDocuments(security, row)"
-                      >
-                        Attach documents
-                      </button>
-                    }
+                    <app-transaction-documents
+                      [transaction]="row"
+                      [label]="row.label"
+                    />
                     @if (admin && row.reversible) {
                       <button
                         tuiButton
@@ -599,6 +586,7 @@ const typeLabel = ({ kind, instrumentType }: SecurityView): string =>
     TuiLink,
     TuiLoader,
     TuiNotification,
+    TransactionDocuments,
     TuiTable,
     TuiTitle,
   ],
@@ -864,6 +852,11 @@ export default class SecurityDetail {
           id,
           date,
           objectType,
+          label: transactionAttachmentLabel(
+            security.customId,
+            objectType,
+            date,
+          ),
           documentCount: this.service.transactionDocumentCount(row),
           reversible: isReversible({ object_type: objectType }),
           amount: formatAmount(amount),
@@ -1014,24 +1007,6 @@ export default class SecurityDetail {
           security,
           action: 'reverse',
           removal: { id, date, objectType },
-        },
-      })
-      .subscribe()
-  }
-
-  protected openDocuments(
-    security: SecurityView,
-    { id, date, objectType }: { id: string; date: string; objectType: string },
-  ) {
-    this.dialogs
-      .open(DOCUMENTS, {
-        data: {
-          label: transactionAttachmentLabel(
-            security.customId,
-            objectType,
-            date,
-          ),
-          target: { kind: 'transaction', transactionId: id },
         },
       })
       .subscribe()

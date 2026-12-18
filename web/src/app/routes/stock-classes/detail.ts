@@ -3,7 +3,7 @@ import { Component, computed, inject, input } from '@angular/core'
 import {
   participationCap,
   ratioConversionRight,
-  type DocumentTarget,
+  type EventSubject,
 } from '@start-equity/engine'
 import {
   TuiButton,
@@ -14,6 +14,7 @@ import {
 } from '@taiga-ui/core'
 import { TuiBlockStatus, TuiHeader } from '@taiga-ui/layout'
 import { Documents } from '../../components/documents'
+import { EventHistory } from '../../components/history'
 import {
   InfoCard,
   type InfoGroup,
@@ -63,7 +64,8 @@ import { ClassActions } from './actions'
         }
       </header>
       <section [appInfoCard]="info()"></section>
-      <app-documents [target]="documentTarget()" />
+      <app-documents [target]="subject()" />
+      <app-event-history [subject]="subject()" />
     } @else if (service.package()) {
       <tui-block-status size="l">
         <h2>No such stock class</h2>
@@ -80,6 +82,7 @@ import { ClassActions } from './actions'
   imports: [
     ClassActions,
     Documents,
+    EventHistory,
     InfoCard,
     TuiBlockStatus,
     TuiButton,
@@ -102,7 +105,7 @@ export default class StockClassDetail {
   protected readonly stockClass = computed(() =>
     this.service.stockClasses().get(this.id()),
   )
-  protected readonly documentTarget = computed((): DocumentTarget => ({
+  protected readonly subject = computed((): EventSubject => ({
     kind: 'stockClass',
     stockClassId: this.id(),
   }))

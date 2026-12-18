@@ -21,7 +21,7 @@ export const COMPENSATION_TYPES: Record<CompensationType, string> = {
 }
 
 export const ISSUANCE_TYPES: Record<StockIssuanceType | '', string> = {
-  '': 'Common issuance',
+  '': 'Standard issuance',
   RSA: 'Restricted stock award (RSA)',
   FOUNDERS_STOCK: 'Founders’ stock',
 }

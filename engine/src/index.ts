@@ -173,6 +173,7 @@ export {
   classConversionRatio,
   classSplit,
   EVENT_NUMBERS,
+  eventHistory,
   poolAdjustment,
   poolReturn,
   retiredShares,

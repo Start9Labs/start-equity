@@ -4,11 +4,13 @@ import {
   classAuthorization,
   classConversionRatio,
   EVENT_NUMBERS,
+  eventHistory,
   issuerAuthorization,
   classSplit,
   poolAdjustment,
   poolReturn,
   retiredShares,
+  type EventSubject,
 } from './events.ts'
 import { referenceCompany } from './fixture/reference-company.ts'
 import { snapshot, validateLedger } from './ledger.ts'
@@ -320,6 +322,54 @@ describe('plan events', () => {
       [],
     )
   })
+})
+
+test('a class, plan or the company lists its own events through the date, oldest first', () => {
+  const next = ids()
+  const authorized = classAuthorization(
+    referenceCompany,
+    'cls-seed',
+    { date: '2025-07-01', shares: '2000000', ...approvals },
+    next,
+  )
+  const ratio = classConversionRatio(
+    referenceCompany,
+    'cls-seed-1',
+    { date: '2025-05-01', numerator: '2', denominator: '1' },
+    next,
+  )
+  const reserve = poolAdjustment(
+    referenceCompany,
+    'plan-2023',
+    { date: '2025-06-01', shares: '2000000', ...approvals },
+    next,
+  )
+  const company = issuerAuthorization(
+    referenceCompany,
+    { date: '2025-06-15', shares: '20000000', ...approvals },
+    next,
+  )
+  const pkg = withTransactions(authorized, ratio, reserve, company)
+  const history = (subject: EventSubject, asOf = '2026-01-01') =>
+    eventHistory(pkg, subject, asOf).map(tx => tx.id)
+  assert.deepEqual(history({ kind: 'stockClass', stockClassId: 'cls-seed' }), [
+    authorized.id,
+  ])
+  assert.deepEqual(
+    history({ kind: 'stockClass', stockClassId: 'cls-seed-1' }),
+    [ratio.id],
+  )
+  assert.deepEqual(history({ kind: 'plan', planId: 'plan-2023' }), [
+    'tx-sec-cs-3-return',
+    'tx-sec-opt-2-return',
+    reserve.id,
+  ])
+  assert.deepEqual(
+    history({ kind: 'plan', planId: 'plan-2023' }, '2025-02-28'),
+    ['tx-sec-cs-3-return'],
+  )
+  assert.deepEqual(history({ kind: 'issuer' }), [company.id])
+  assert.deepEqual(history({ kind: 'issuer' }, '2025-06-14'), [])
 })
 
 describe('conversions', () => {

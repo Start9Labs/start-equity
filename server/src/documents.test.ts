@@ -369,34 +369,107 @@ describe('documents', () => {
       200,
     )
 
-    const holder = async (email: string, stakeholderId: string) => {
-      const created = await (
-        await call(
-          'POST',
-          '/users',
-          {
-            email,
-            role: 'holder',
-            stakeholderId,
-            packageSeq: (await latest(admin)).seq,
-          },
-          admin,
-        )
-      ).json()
-      await call(
-        'POST',
-        `/invitations/${created.inviteUrl.split('/invite/')[1]}`,
-        { password: 'a long holder password' },
-      )
-      return signIn(email, 'a long holder password')
-    }
     const download = async (auth: { cookie: string }) =>
       (await call('GET', '/documents/exercise-notice/file', undefined, auth))
         .status
-    assert.equal(await download(await holder('eve@example.com', 'sh-eve')), 200)
     assert.equal(
-      await download(await holder('cleo@example.com', 'sh-cleo')),
+      await download(await holder(admin, 'eve@example.com', 'sh-eve')),
+      200,
+    )
+    assert.equal(
+      await download(await holder(admin, 'cleo@example.com', 'sh-cleo')),
       404,
     )
   })
+
+  test("a financing's documents download to the holders of its issuances", async () => {
+    const admin = await signIn('admin')
+    const { seq } = await latest(admin)
+    const agreement = await upload(admin, 'the stock purchase agreement')
+    const attached = await call(
+      'POST',
+      '/documents',
+      {
+        basedOn: seq,
+        documents: [
+          document(
+            'purchase-agreement',
+            'Series Seed/purchase agreement.pdf',
+            agreement.md5,
+            'FINANCING',
+            'fin-seed',
+          ),
+        ],
+      },
+      admin,
+    )
+    assert.equal(attached.status, 200)
+    const download = async (auth: { cookie: string }) =>
+      (await call('GET', '/documents/purchase-agreement/file', undefined, auth))
+        .status
+    assert.equal(
+      await download(await holder(admin, 'halo@example.com', 'sh-halo')),
+      200,
+    )
+    assert.equal(
+      await download(await holder(admin, 'ada@example.com', 'sh-ada')),
+      404,
+    )
+  })
+
+  test('a plan return-to-pool document stays hidden from the retired security holder', async () => {
+    const admin = await signIn('admin')
+    const { seq } = await latest(admin)
+    const resolution = await upload(admin, 'board return to pool resolution')
+    const attached = await call(
+      'POST',
+      '/documents',
+      {
+        basedOn: seq,
+        documents: [
+          document(
+            'pool-return-resolution',
+            'Plans/return to pool.pdf',
+            resolution.md5,
+            'TX_STOCK_PLAN_RETURN_TO_POOL',
+            'tx-sec-cs-3-return',
+          ),
+        ],
+      },
+      admin,
+    )
+    assert.equal(attached.status, 200)
+    const cleo = await signIn('cleo@example.com', 'a long holder password')
+    const download = await call(
+      'GET',
+      '/documents/pool-return-resolution/file',
+      undefined,
+      cleo,
+    )
+    assert.equal(download.status, 404)
+  })
 })
+
+async function holder(
+  admin: { cookie: string },
+  email: string,
+  stakeholderId: string,
+) {
+  const created = await (
+    await call(
+      'POST',
+      '/users',
+      {
+        email,
+        role: 'holder',
+        stakeholderId,
+        packageSeq: (await latest(admin)).seq,
+      },
+      admin,
+    )
+  ).json()
+  await call('POST', `/invitations/${created.inviteUrl.split('/invite/')[1]}`, {
+    password: 'a long holder password',
+  })
+  return signIn(email, 'a long holder password')
+}

@@ -32,7 +32,6 @@ import {
   type ObjectReference,
   type Package,
   type SecurityIssuance,
-  type SecurityView,
   type TerminationInput,
   type Transaction,
 } from '@start-equity/engine'
@@ -216,6 +215,10 @@ export class CapTableService {
           return target.stakeholderId === view.stakeholder.id
             ? view.documents.filter(doc => doc.attachedToStakeholder)
             : []
+        case 'financing':
+          return view.documents.filter(doc =>
+            doc.financingIds.includes(target.financingId),
+          )
         default:
           return []
       }
@@ -229,7 +232,10 @@ export class CapTableService {
   transactionDocumentCount({
     id,
     objectType,
-  }: SecurityView['history'][number]): number | undefined {
+  }: {
+    id: string
+    objectType: ObjectReference['object_type']
+  }): number | undefined {
     if (isIssuance({ object_type: objectType })) return undefined
     const key = this.equity()
       ? id
