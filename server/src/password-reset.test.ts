@@ -16,12 +16,12 @@ function server(
   const db = openDatabase(':memory:')
   setUser(db, 'admin', PASSWORD, 'admin')
   setUser(db, 'viewer', PASSWORD, 'viewer')
-  const mail: { to: string; text: string }[] = []
+  const mail: { to: string; subject: string; text: string }[] = []
   const app = createApp(db, {
     publicOrigin,
     ...(withMail && {
-      mailer: async (to: string, _subject: string, text: string) => {
-        mail.push({ to, text })
+      mailer: async (to: string, subject: string, text: string) => {
+        mail.push({ to, subject, text })
         await deliver?.()
       },
     }),
@@ -95,6 +95,7 @@ describe('password reset', () => {
         .status,
       204,
     )
+    assert.equal(mail.at(-1)!.subject, 'Reset your StartEquity password')
     const message = mail.at(-1)!.text
     const token = tokenIn(message)
     assert.ok(message.includes(`\n${PUBLIC_ORIGIN}/invite/${token}\n`))
@@ -109,6 +110,7 @@ describe('password reset', () => {
       {
         username: 'viewer@example.com',
         reset: true,
+        company: null,
       },
     )
     // The old password works until the link is used.
@@ -133,7 +135,7 @@ describe('password reset', () => {
     )
   })
 
-  test('a pending invite stays valid until the recipient sets a password', async () => {
+  test('a pending invite stays valid until the recipient sets a password, and names StartEquity before the first cap table', async () => {
     const { call, signIn, mail } = mailing
     const admin = (await signIn('admin'))!
     const email = 'pending@example.com'
@@ -145,6 +147,14 @@ describe('password reset', () => {
     )
     assert.equal(created.status, 201)
     const { inviteUrl } = (await created.json()) as { inviteUrl: string }
+    assert.equal(mail.at(-1)!.subject, 'Your invitation to StartEquity')
+    assert.ok(
+      mail
+        .at(-1)!
+        .text.startsWith(
+          'admin invited you to view the cap table on StartEquity.\n\n',
+        ),
+    )
     const delivered = mail.length
 
     assert.equal(
@@ -153,7 +163,11 @@ describe('password reset', () => {
     )
     assert.equal(mail.length, delivered)
     const invitation = await call('GET', `/invitations/${tokenIn(inviteUrl)}`)
-    assert.deepEqual(await invitation.json(), { username: email, reset: false })
+    assert.deepEqual(await invitation.json(), {
+      username: email,
+      reset: false,
+      company: null,
+    })
   })
 
   test('a link dies when the password changes another way', async () => {

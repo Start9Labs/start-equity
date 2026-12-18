@@ -323,4 +323,51 @@ describe('linking any account to a stakeholder', () => {
     assert.equal((await accept(prior.seq)).status, 409)
     assert.equal((await accept(newSeq)).status, 200)
   })
+
+  test('an invitation links a viewer or admin to their own stakeholder, with a later link’s checks', async () => {
+    const current = (
+      (await (await call('GET', '/package', undefined, admin)).json()) as {
+        seq: number
+      }
+    ).seq
+    const invite = (role: string, stakeholderId: string, packageSeq: number) =>
+      call(
+        'POST',
+        '/users',
+        { email: 'board@example.com', role, stakeholderId, packageSeq },
+        admin,
+      )
+    assert.equal((await invite('viewer', 'sh-ira', seq)).status, 409)
+    assert.equal((await invite('admin', 'sh-eve', current)).status, 409)
+    assert.equal((await invite('viewer', 'sh-ira', current)).status, 201)
+    const board = await listed(admin, 'board@example.com')
+    assert.deepEqual(
+      {
+        role: board?.role,
+        stakeholderId: board?.stakeholderId,
+        current: board?.current,
+      },
+      { role: 'viewer', stakeholderId: 'sh-ira', current: true },
+    )
+    const { entries } = (await (
+      await call('GET', '/activity', undefined, admin)
+    ).json()) as { entries: { action: string; label: string; note: string }[] }
+    assert.equal(
+      entries.find(
+        e => e.action === 'user.invited' && e.label === 'board@example.com',
+      )?.note,
+      'viewer for sh-ira',
+    )
+    assert.equal(
+      (
+        await call(
+          'DELETE',
+          `/users/${idOf('board@example.com')}/stakeholder`,
+          undefined,
+          admin,
+        )
+      ).status,
+      200,
+    )
+  })
 })

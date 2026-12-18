@@ -20,10 +20,8 @@ import { SortBy } from '../../components/sort'
 import { CapTableService } from '../../services/cap-table.service'
 import { SessionService } from '../../services/session.service'
 import { UsersService } from '../../services/users.service'
-import { INVITE } from './invite'
+import { INVITE, ROLES } from './invite'
 import { LINK } from './link'
-
-const ROLES = { admin: 'Admin', viewer: 'Viewer', holder: 'Holder' }
 
 type Row = ReturnType<Users['rows']>[number]
 
