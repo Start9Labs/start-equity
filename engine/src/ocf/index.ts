@@ -183,6 +183,45 @@ export const isSecurityTransaction = (
   tx: Transaction,
 ): tx is SecurityTransaction => 'security_id' in tx
 
+/** A stock class, a plan, or the company, whose events a history lists. */
+export type EventSubject =
+  | { kind: 'stockClass'; stockClassId: string }
+  | { kind: 'plan'; planId: string }
+  | { kind: 'issuer' }
+
+export type CapTableEvent =
+  | StockClassSplit
+  | StockClassAuthorizedSharesAdjustment
+  | StockClassConversionRatioAdjustment
+  | StockPlanPoolAdjustment
+  | StockPlanReturnToPool
+  | IssuerAuthorizedSharesAdjustment
+
+/** The class, plan or company that owns an event, even when it names a security. */
+export function eventWithSubject(
+  object: OcfObject,
+): { event: CapTableEvent; subject: EventSubject } | undefined {
+  switch (object.object_type) {
+    case 'TX_STOCK_CLASS_SPLIT':
+    case 'TX_STOCK_CLASS_AUTHORIZED_SHARES_ADJUSTMENT':
+    case 'TX_STOCK_CLASS_CONVERSION_RATIO_ADJUSTMENT':
+      return {
+        event: object,
+        subject: { kind: 'stockClass', stockClassId: object.stock_class_id },
+      }
+    case 'TX_STOCK_PLAN_POOL_ADJUSTMENT':
+    case 'TX_STOCK_PLAN_RETURN_TO_POOL':
+      return {
+        event: object,
+        subject: { kind: 'plan', planId: object.stock_plan_id },
+      }
+    case 'TX_ISSUER_AUTHORIZED_SHARES_ADJUSTMENT':
+      return { event: object, subject: { kind: 'issuer' } }
+    default:
+      return undefined
+  }
+}
+
 const TERMINATION_PREFIX = 'TERMINATION_'
 
 /** The reason for a termination status; absent for any other status. */

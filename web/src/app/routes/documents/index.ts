@@ -3,6 +3,7 @@ import { FormsModule } from '@angular/forms'
 import { RouterLink } from '@angular/router'
 import {
   documentName,
+  eventWithSubject,
   isIssuance,
   issuanceOf,
   objectName,
@@ -37,7 +38,43 @@ function attachment(
   ref: ObjectReference,
 ) {
   const object = objects.get(referenceKey(ref))
-  switch (object?.object_type) {
+  if (!object) return { label: ref.object_id, link: null }
+  const capEvent = eventWithSubject(object)
+  if (capEvent) {
+    const { event, subject } = capEvent
+    switch (subject.kind) {
+      case 'stockClass':
+        return {
+          label: transactionAttachmentLabel(
+            pkg.stockClasses.find(c => c.id === subject.stockClassId)?.name ??
+              subject.stockClassId,
+            event.object_type,
+            event.date,
+          ),
+          link: ['/stock-classes', subject.stockClassId],
+        }
+      case 'plan':
+        return {
+          label: transactionAttachmentLabel(
+            pkg.stockPlans.find(p => p.id === subject.planId)?.plan_name ??
+              subject.planId,
+            event.object_type,
+            event.date,
+          ),
+          link: ['/plans', subject.planId],
+        }
+      case 'issuer':
+        return {
+          label: transactionAttachmentLabel(
+            'Company',
+            event.object_type,
+            event.date,
+          ),
+          link: ['/stock-classes'],
+        }
+    }
+  }
+  switch (object.object_type) {
     case 'ISSUER':
       return { label: 'Company', link: null }
     case 'STAKEHOLDER':
@@ -54,17 +91,15 @@ function attachment(
         label: objectName('valuation', object),
         link: ['/valuations', ref.object_id],
       }
+    case 'FINANCING':
+      return { label: object.name, link: null }
     default:
-      if (object && isIssuance(object))
+      if (isIssuance(object))
         return {
           label: object.custom_id,
           link: ['/securities', object.security_id],
         }
-      if (
-        object &&
-        'security_id' in object &&
-        typeof object.security_id === 'string'
-      )
+      if ('security_id' in object && typeof object.security_id === 'string')
         return {
           label: transactionAttachmentLabel(
             issuanceOf(pkg, object.security_id)?.custom_id ??

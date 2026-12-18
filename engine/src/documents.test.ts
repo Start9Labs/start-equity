@@ -9,8 +9,10 @@ import {
   documentsFor,
   documentsForHolder,
   matchDocument,
+  referenceOf,
   targetReference,
 } from './documents.ts'
+import { issuerAuthorization } from './events.ts'
 import { referenceCompany } from './fixture/reference-company.ts'
 import { holderEquity } from './holder.ts'
 import type { Document } from './ocf/index.ts'
@@ -96,6 +98,20 @@ describe('documents', () => {
       targetReference(referenceCompany, {
         kind: 'stockClass',
         stockClassId: 'cls-series-z',
+      }),
+      undefined,
+    )
+    assert.deepEqual(
+      targetReference(referenceCompany, {
+        kind: 'financing',
+        financingId: 'fin-seed',
+      }),
+      { object_type: 'FINANCING', object_id: 'fin-seed' },
+    )
+    assert.equal(
+      targetReference(referenceCompany, {
+        kind: 'financing',
+        financingId: 'fin-series-a',
       }),
       undefined,
     )
@@ -306,6 +322,7 @@ describe('documents', () => {
         name: 'grant.pdf',
         securityIds: ['sec-opt-1'],
         transactionIds: [],
+        financingIds: [],
         attachedToStakeholder: false,
       },
       {
@@ -313,6 +330,7 @@ describe('documents', () => {
         name: 'offer.pdf',
         securityIds: ['sec-opt-1'],
         transactionIds: [],
+        financingIds: [],
         attachedToStakeholder: true,
       },
     ])
@@ -361,6 +379,70 @@ describe('documents', () => {
     assert.deepEqual(
       documentsForHolder(pkg, 'sh-eve').map(({ doc }) => doc.id),
       ['grant', 'exercise'],
+    )
+  })
+
+  test("a round's investors see its documents; class, plan and company events stay with the company", () => {
+    const authorization = issuerAuthorization(
+      referenceCompany,
+      {
+        date: '2025-07-01',
+        shares: '20000000',
+        boardApproval: '',
+        stockholderApproval: '',
+      },
+      () => 'tx-authorization',
+    )
+    const pkg = {
+      ...referenceCompany,
+      transactions: [...referenceCompany.transactions, authorization],
+      documents: [
+        document('closing', 'Series Seed/stock purchase agreement.pdf', [
+          { object_type: 'FINANCING', object_id: 'fin-seed' },
+        ]),
+        document('charter', 'Board approvals/charter amendment.pdf', [
+          referenceOf(authorization),
+        ]),
+        document('pool-return', 'Plans/return to pool.pdf', [
+          {
+            object_type: 'TX_STOCK_PLAN_RETURN_TO_POOL',
+            object_id: 'tx-sec-cs-3-return',
+          },
+        ]),
+        document('designation', 'Series Seed/designation.pdf', [
+          { object_type: 'STOCK_CLASS', object_id: 'cls-seed' },
+        ]),
+      ],
+    }
+    assertValidOcf(pkg)
+    assert.equal(attachmentProblem(pkg, pkg.documents), undefined)
+    const visible = (stakeholderId: string, asOf: string) =>
+      holderEquity(pkg, stakeholderId, asOf)?.documents.map(doc => [
+        doc.id,
+        doc.financingIds,
+      ])
+    assert.deepEqual(visible('sh-halo', '2024-05-31'), [])
+    assert.deepEqual(visible('sh-halo', '2026-01-01'), [
+      ['closing', ['fin-seed']],
+    ])
+    assert.deepEqual(visible('sh-gale', '2026-01-01'), [
+      ['closing', ['fin-seed']],
+    ])
+    assert.deepEqual(visible('sh-ada', '2026-01-01'), [])
+    assert.deepEqual(visible('sh-cleo', '2026-01-01'), [])
+    assert.deepEqual(documentsForHolder(pkg, 'sh-cleo'), [])
+    assert.deepEqual(
+      documentsForHolder(pkg, 'sh-gale').map(({ doc, financings }) => [
+        doc.id,
+        financings,
+      ]),
+      [['closing', [{ id: 'fin-seed', securityIds: ['sec-ps2-1'] }]]],
+    )
+    assert.deepEqual(
+      holderEquity(pkg, 'sh-halo', '2026-01-01')?.securities.map(
+        s => s.financing,
+      ),
+      [{ id: 'fin-seed', name: 'Series Seed' }],
     )
   })
 })

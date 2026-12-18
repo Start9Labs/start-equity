@@ -1,4 +1,5 @@
 import {
+  booleanAttribute,
   Component,
   computed,
   inject,
@@ -7,7 +8,11 @@ import {
   signal,
 } from '@angular/core'
 import { FormsModule } from '@angular/forms'
-import { MAX_DOCUMENT_BYTES, type DocumentTarget } from '@start-equity/engine'
+import {
+  MAX_DOCUMENT_BYTES,
+  type DocumentTarget,
+  type ObjectReference,
+} from '@start-equity/engine'
 import { TuiTable } from '@taiga-ui/addon-table'
 import {
   TuiButton,
@@ -78,7 +83,7 @@ export class DocumentActions {
   }
 }
 
-/** A target's documents to download; admins remove them and attach more. */
+/** A target's documents to download; unless read-only, admins remove them and attach more. */
 @Component({
   selector: 'app-document-list',
   template: `
@@ -92,7 +97,7 @@ export class DocumentActions {
                   {{ doc.name }}
                 </a>
               </td>
-              @if (admin()) {
+              @if (editable()) {
                 <td tuiTd class="actions">
                   <button
                     tuiIconButton
@@ -111,7 +116,7 @@ export class DocumentActions {
         </tbody>
       </table>
     }
-    @if (admin()) {
+    @if (editable()) {
       <label tuiInputFiles>
         <input
           #picker="ngModel"
@@ -166,17 +171,18 @@ export class DocumentList {
   protected readonly api = inject(ApiService)
   protected readonly maxDocumentBytes = MAX_DOCUMENT_BYTES
   protected readonly actions = inject(DocumentActions)
-  protected readonly admin = computed(
-    () => this.session.user()?.role === 'admin',
+  protected readonly editable = computed(
+    () => !this.readOnly() && this.session.user()?.role === 'admin',
   )
   protected readonly documents = computed(() =>
     this.capTable.documents(this.target()),
   )
 
   public readonly target = input.required<DocumentTarget>()
+  public readonly readOnly = input(false)
 }
 
-/** The documents attached to one object; admins attach and remove them here. */
+/** The documents attached to one object; unless read-only, admins attach and remove them here. */
 @Component({
   selector: 'app-documents',
   template: `
@@ -184,7 +190,7 @@ export class DocumentList {
       <tui-icon icon="@tui.paperclip" />
       <h3 tuiTitle>{{ title() }}</h3>
     </header>
-    <app-document-list [target]="target()" />
+    <app-document-list [target]="target()" [readOnly]="readOnly()" />
   `,
   styles: `
     :host._empty {
@@ -204,12 +210,13 @@ export class Documents {
 
   protected readonly empty = computed(
     () =>
-      this.session.user()?.role !== 'admin' &&
+      (this.readOnly() || this.session.user()?.role !== 'admin') &&
       !this.capTable.documents(this.target()).length,
   )
 
   public readonly target = input.required<DocumentTarget>()
   public readonly title = input('Documents')
+  public readonly readOnly = input(false, { transform: booleanAttribute })
 }
 
 /** One transaction's documents in a dialog, titled by what the transaction is. */
@@ -233,3 +240,62 @@ class DocumentsDialog {
 }
 
 export const DOCUMENTS = new PolymorpheusComponent(DocumentsDialog)
+
+/** A transaction's document count, which opens its documents; for admins, an attach button when it has none. */
+@Component({
+  selector: 'app-transaction-documents',
+  template: `
+    @if (count(); as count) {
+      <button
+        tuiButton
+        appearance="flat"
+        size="xs"
+        iconStart="@tui.paperclip"
+        [attr.aria-label]="count + (count === 1 ? ' document' : ' documents')"
+        (click)="open()"
+      >
+        {{ count }}
+      </button>
+    } @else if (admin() && count() === 0) {
+      <button
+        tuiIconButton
+        appearance="flat"
+        size="xs"
+        iconStart="@tui.paperclip"
+        (click)="open()"
+      >
+        Attach documents
+      </button>
+    }
+  `,
+  imports: [TuiButton],
+})
+export class TransactionDocuments {
+  private readonly capTable = inject(CapTableService)
+  private readonly session = inject(SessionService)
+  private readonly dialogs = inject(TuiDialogService)
+
+  protected readonly admin = computed(
+    () => this.session.user()?.role === 'admin',
+  )
+  protected readonly count = computed(() =>
+    this.capTable.transactionDocumentCount(this.transaction()),
+  )
+
+  public readonly transaction = input.required<{
+    id: string
+    objectType: ObjectReference['object_type']
+  }>()
+  public readonly label = input.required<string>()
+
+  protected open() {
+    this.dialogs
+      .open(DOCUMENTS, {
+        data: {
+          label: this.label(),
+          target: { kind: 'transaction', transactionId: this.transaction().id },
+        },
+      })
+      .subscribe()
+  }
+}

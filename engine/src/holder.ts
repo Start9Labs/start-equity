@@ -21,7 +21,6 @@ import {
   type Numeric,
   type SecurityIssuance,
   type SecurityTransaction,
-  type StockPlan,
   type VestingTerms,
 } from './ocf/index.ts'
 import type { Package } from './package.ts'
@@ -80,8 +79,7 @@ function vestingScheduleView(
 function securityView(
   security: Security,
   visible: ReadonlyMap<string, Security>,
-  stockPlans: readonly StockPlan[],
-  vestingTerms: readonly VestingTerms[],
+  { stockPlans, vestingTerms, financings }: Package,
   state: Pick<Snapshot, 'asOf' | 'stockClasses' | 'securities'>,
   awaitingAcceptance: boolean,
 ) {
@@ -105,6 +103,7 @@ function securityView(
           : undefined
   const available = exercisableAt(stockPlans, state, security)
   const grant = security.vestsWith ? visible.get(security.vestsWith) : undefined
+  const financing = financings.find(f => f.issuance_ids.includes(issuance.id))
   return {
     id,
     kind,
@@ -140,6 +139,7 @@ function securityView(
     unvested: security.unvested.toFixed(),
     accelerable: accelerable(security, state).toFixed(),
     vestsWith: grant && { id: grant.id, customId: grant.customId },
+    financing: financing ? { id: financing.id, name: financing.name } : null,
     /** Linked stock names the grant's schedule. */
     vestingSchedule: vestingScheduleView(
       grant?.issuance ?? issuance,
@@ -169,14 +169,7 @@ export function securityViews(
 ): SecurityView[] {
   const waiting = awaitingAcceptanceIds(pkg, visible)
   return [...visible.values()].map(security =>
-    securityView(
-      security,
-      visible,
-      pkg.stockPlans,
-      pkg.vestingTerms,
-      state,
-      waiting.has(security.id),
-    ),
+    securityView(security, visible, pkg, state, waiting.has(security.id)),
   )
 }
 
@@ -215,13 +208,17 @@ export function holderEquity(
   const classes = new Set(securities.map(security => security.stockClassId))
   const plans = new Set(securities.map(security => security.stockPlanId))
   const documents = documentsForHolder(pkg, stakeholderId).flatMap(
-    ({ doc, securityIds, transactions, attachedToStakeholder }) => {
+    ({ doc, securityIds, transactions, financings, attachedToStakeholder }) => {
       const visibleSecurities = securityIds.filter(id => own.has(id))
       const transactionIds = transactions
         .filter(tx => own.has(tx.securityId))
         .map(tx => tx.id)
+      const financingIds = financings
+        .filter(financing => financing.securityIds.some(id => own.has(id)))
+        .map(financing => financing.id)
       return visibleSecurities.length ||
         transactionIds.length ||
+        financingIds.length ||
         attachedToStakeholder
         ? [
             {
@@ -229,6 +226,7 @@ export function holderEquity(
               name: documentName(doc),
               securityIds: visibleSecurities,
               transactionIds,
+              financingIds,
               attachedToStakeholder,
             },
           ]

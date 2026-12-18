@@ -1,4 +1,5 @@
 import {
+  eventWithSubject,
   isIssuance,
   isSecurityTransaction,
   type Document,
@@ -9,7 +10,7 @@ import {
 import { OCF_COLLECTIONS } from './ocf/files.ts'
 import { EngineError, issuanceOf, type Package } from './package.ts'
 
-/** What a document is attached to: a security's issuance, another transaction, a stakeholder, a stock class, a plan, a valuation, or the company. */
+/** What a document is attached to: a security's issuance, another transaction, a stakeholder, a stock class, a plan, a valuation, a financing, or the company. */
 export type DocumentTarget =
   | { kind: 'issuer' }
   | { kind: 'security'; securityId: string }
@@ -18,6 +19,7 @@ export type DocumentTarget =
   | { kind: 'stockClass'; stockClassId: string }
   | { kind: 'plan'; planId: string }
   | { kind: 'valuation'; valuationId: string }
+  | { kind: 'financing'; financingId: string }
 
 /** Maximum size of one uploaded document file. */
 export const MAX_DOCUMENT_BYTES = 100 * 1024 * 1024
@@ -79,6 +81,10 @@ export function targetReference(
       return pkg.valuations.some(v => v.id === target.valuationId)
         ? { object_type: 'VALUATION', object_id: target.valuationId }
         : undefined
+    case 'financing':
+      return pkg.financings.some(f => f.id === target.financingId)
+        ? { object_type: 'FINANCING', object_id: target.financingId }
+        : undefined
   }
 }
 
@@ -92,19 +98,42 @@ export function attachedTo(doc: Document, ref: ObjectReference): boolean {
 export const documentsFor = (pkg: Package, ref: ObjectReference) =>
   pkg.documents.filter(doc => attachedTo(doc, ref))
 
-/** Current attachments to the holder's record, issuances or their securities' other transactions, independent of the viewing date. */
+/**
+ * Current attachments to the holder's record, issuances, their securities' other
+ * transactions or the financings that list their issuances, independent of the
+ * viewing date. Class, plan and company events confer no holder access, even when
+ * they name a security.
+ */
 export function documentsForHolder(pkg: Package, stakeholderId: string) {
+  const issuances = pkg.transactions.filter(
+    (tx): tx is SecurityIssuance =>
+      isIssuance(tx) && tx.stakeholder_id === stakeholderId,
+  )
   const securities = new Map(
-    pkg.transactions.flatMap(tx =>
-      isIssuance(tx) && tx.stakeholder_id === stakeholderId
-        ? [[referenceKey(referenceOf(tx)), tx.security_id] as const]
-        : [],
-    ),
+    issuances.map(tx => [referenceKey(referenceOf(tx)), tx.security_id]),
   )
   const own = new Set(securities.values())
+  const financings = new Map(
+    pkg.financings.flatMap(financing => {
+      const securityIds = issuances
+        .filter(tx => financing.issuance_ids.includes(tx.id))
+        .map(tx => tx.security_id)
+      return securityIds.length
+        ? [
+            [
+              referenceKey(referenceOf(financing)),
+              { id: financing.id, securityIds },
+            ] as const,
+          ]
+        : []
+    }),
+  )
   const transactions = new Map(
     pkg.transactions.flatMap(tx =>
-      isSecurityTransaction(tx) && !isIssuance(tx) && own.has(tx.security_id)
+      isSecurityTransaction(tx) &&
+      !isIssuance(tx) &&
+      !eventWithSubject(tx) &&
+      own.has(tx.security_id)
         ? [
             [
               referenceKey(referenceOf(tx)),
@@ -127,15 +156,21 @@ export function documentsForHolder(pkg: Package, stakeholderId: string) {
       const tx = transactions.get(referenceKey(ref))
       return tx === undefined ? [] : [tx]
     })
+    const attachedFinancings = (doc.related_objects ?? []).flatMap(ref => {
+      const financing = financings.get(referenceKey(ref))
+      return financing === undefined ? [] : [financing]
+    })
     const attachedToStakeholder = attachedTo(doc, stakeholder)
     return securityIds.length ||
       attachedTransactions.length ||
+      attachedFinancings.length ||
       attachedToStakeholder
       ? [
           {
             doc,
             securityIds,
             transactions: attachedTransactions,
+            financings: attachedFinancings,
             attachedToStakeholder,
           },
         ]

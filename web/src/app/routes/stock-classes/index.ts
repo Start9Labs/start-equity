@@ -1,7 +1,7 @@
 import { TitleCasePipe } from '@angular/common'
 import { Component, computed, inject, input } from '@angular/core'
 import { RouterLink } from '@angular/router'
-import { dec, type ClassState } from '@start-equity/engine'
+import { dec, type ClassState, type EventSubject } from '@start-equity/engine'
 import { TuiTable } from '@taiga-ui/addon-table'
 import {
   TuiButton,
@@ -21,6 +21,7 @@ import {
   QuantityPipe,
 } from '../../pipes/format'
 import { EVENT } from '../../components/event'
+import { EventHistory } from '../../components/history'
 import { OBJECT_FORM } from '../../components/object-form'
 import { matches, Search, searchText } from '../../components/search'
 import { SortBy } from '../../components/sort'
@@ -161,6 +162,7 @@ type ClassRow = ReturnType<StockClasses['classes']>[number]
           }
         </table>
       </div>
+      <app-event-history [subject]="issuer" />
     } @else if (service.error(); as error) {
       <tui-block-status size="l">
         <h2>The cap table couldn't be computed</h2>
@@ -173,6 +175,7 @@ type ClassRow = ReturnType<StockClasses['classes']>[number]
   imports: [
     AuthorizedPipe,
     ClassActions,
+    EventHistory,
     QuantityPipe,
     RouterLink,
     Search,
@@ -197,6 +200,7 @@ export default class StockClasses {
   protected readonly admin = computed(
     () => this.session.user()?.role === 'admin',
   )
+  protected readonly issuer: EventSubject = { kind: 'issuer' }
   protected readonly classes = computed(() =>
     [...(this.service.snapshot()?.stockClasses ?? [])]
       .map(([key, value]) => {

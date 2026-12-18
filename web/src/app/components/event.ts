@@ -8,6 +8,7 @@ import {
   classSplit,
   EVENT_NUMBERS,
   issuerAuthorization,
+  MAX_DOCUMENT_BYTES,
   poolAdjustment,
   poolReturn,
   retiredShares,
@@ -25,17 +26,21 @@ import {
   TuiButton,
   type TuiDialogContext,
   TuiError,
+  TuiIcon,
   TuiInput,
   TuiNotification,
   TuiTextfield,
   TuiTitle,
+  tuiValidationErrorsProvider,
 } from '@taiga-ui/core'
 import {
   TuiButtonLoading,
   TuiChevron,
   TuiDataListWrapper,
+  TuiFiles,
   TuiInputDate,
   TuiSelect,
+  TUI_SIZE_ERROR,
 } from '@taiga-ui/kit'
 import { TuiForm, TuiHeader } from '@taiga-ui/layout'
 import { injectContext, PolymorpheusComponent } from '@taiga-ui/polymorpheus'
@@ -171,6 +176,31 @@ const EXPLANATIONS: Record<EventKind, string> = {
           </fieldset>
         }
       }
+      <label tuiInputFiles>
+        <input
+          tuiInputFiles
+          multiple
+          [maxFileSize]="maxDocumentBytes"
+          formControlName="files"
+        />
+        <ng-template>
+          Drop documents here (optional), or choose them
+        </ng-template>
+      </label>
+      <ng-template #selectedFile>
+        <tui-icon icon="@tui.paperclip" />
+      </ng-template>
+      <tui-files>
+        @for (file of files.value; track file) {
+          <tui-file
+            [file]="file"
+            [leftContent]="selectedFile"
+            [showDelete]="!saving()"
+            (remove)="removeFile(file)"
+          />
+        }
+      </tui-files>
+      <tui-error formControlName="files" />
       @if (error(); as error) {
         <div tuiNotification appearance="negative">{{ error }}</div>
       }
@@ -179,14 +209,26 @@ const EXPLANATIONS: Record<EventKind, string> = {
           tuiButton
           appearance="flat"
           type="button"
+          [disabled]="saving()"
           (click)="context.$implicit.complete()"
         >
-          Cancel
+          {{ recorded() ? 'Close' : 'Cancel' }}
         </button>
-        <button tuiButton [loading]="saving()">Record</button>
+        <button
+          tuiButton
+          [loading]="saving()"
+          [disabled]="!!recorded() && !files.value.length"
+        >
+          {{ recorded() ? 'Retry attachment' : 'Record' }}
+        </button>
       </footer>
     </form>
   `,
+  providers: [
+    tuiValidationErrorsProvider({
+      [TUI_SIZE_ERROR]: `Each file must be ${MAX_DOCUMENT_BYTES / 1024 ** 2} MiB or smaller`,
+    }),
+  ],
   imports: [
     ReactiveFormsModule,
     TuiButton,
@@ -194,8 +236,10 @@ const EXPLANATIONS: Record<EventKind, string> = {
     TuiChevron,
     TuiDataListWrapper,
     TuiError,
+    TuiFiles,
     TuiForm,
     TuiHeader,
+    TuiIcon,
     TuiInput,
     TuiInputDate,
     TuiMapperPipe,
@@ -247,7 +291,11 @@ class CapTableEvent {
     ],
     board_approval: [null as TuiDay | null],
     stockholder_approval: [null as TuiDay | null],
+    files: [[] as File[]],
   })
+  protected readonly files = this.form.controls.files
+  protected readonly maxDocumentBytes = MAX_DOCUMENT_BYTES
+  protected readonly recorded = signal<string | null>(null)
 
   private readonly value = toSignal(
     this.form.valueChanges.pipe(
@@ -283,19 +331,44 @@ class CapTableEvent {
     return found ? `${found.customId} (${formatQuantity(found.shares)})` : id
   }
 
+  protected removeFile(file: File) {
+    this.files.setValue(this.files.value.filter(f => f !== file))
+  }
+
   protected async submit() {
+    if (this.saving()) return
     tuiMarkControlAsTouchedAndValidate(this.form)
     if (this.form.invalid || Object.values(this.problems()).some(Boolean))
       return
+    const files = this.files.value
     this.saving.set(true)
     this.error.set('')
+    this.form.disable()
     try {
-      const [transaction, note] = this.build()
-      await this.capTable.append(this.ledger.seq, [transaction], note)
+      let id = this.recorded()
+      if (!id) {
+        const [transaction, note] = this.build()
+        await this.capTable.append(this.ledger.seq, [transaction], note)
+        id = transaction.id
+        this.recorded.set(id)
+      }
+      if (files.length) {
+        await this.capTable.attachTo(
+          { kind: 'transaction', transactionId: id },
+          files,
+        )
+      }
       this.context.$implicit.complete()
     } catch (error) {
-      this.error.set((error as Error).message)
+      const message = (error as Error).message
+      this.error.set(
+        this.recorded()
+          ? `Recorded, but attaching the documents failed: ${message}`
+          : message,
+      )
     } finally {
+      if (this.recorded()) this.files.enable()
+      else this.form.enable()
       this.saving.set(false)
     }
   }

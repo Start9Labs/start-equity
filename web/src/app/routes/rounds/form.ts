@@ -51,6 +51,7 @@ import {
   TuiHeader,
 } from '@taiga-ui/layout'
 import { filter, map, startWith } from 'rxjs'
+import { Documents } from '../../components/documents'
 import { InfoCard, type InfoGroup } from '../../components/info-card'
 import { hasDistinctOptionLabels } from '../../components/select-labels'
 import {
@@ -264,12 +265,12 @@ const day = (date: string) => (isIsoDate(date) ? TuiDay.jsonParse(date) : null)
             Delete
           </button>
         }
-        @if (closed && saved?.financingId && saved?.current) {
+        @if (financingId; as financingId) {
           <button
             tuiButton
             appearance="secondary"
             type="button"
-            (click)="addClosing(saved!.financingId!)"
+            (click)="addClosing(financingId)"
           >
             Add a later closing
           </button>
@@ -296,6 +297,9 @@ const day = (date: string) => (isIsoDate(date) ? TuiDay.jsonParse(date) : null)
         }
       </footer>
     </form>
+    @if (financingId; as financingId) {
+      <app-documents [target]="{ kind: 'financing', financingId }" />
+    }
 
     @let result = outcome()?.result;
     @if (outcome()?.problem; as problem) {
@@ -497,6 +501,7 @@ const day = (date: string) => (isIsoDate(date) ? TuiDay.jsonParse(date) : null)
     }
   `,
   imports: [
+    Documents,
     MoneyPipe,
     OwnershipPipe,
     QuantityPipe,
@@ -541,6 +546,8 @@ export class RoundForm {
   /** A replaced cap table's IDs name nothing in the current one. */
   private readonly foreign = this.saved?.current === false
   protected readonly historical = this.foreign || this.closed
+  protected readonly financingId =
+    this.closed && !this.foreign ? this.saved?.financingId : null
   private readonly owningPackage = computed(() =>
     this.historical ? undefined : this.capTable.package(),
   )

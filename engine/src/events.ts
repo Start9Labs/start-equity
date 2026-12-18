@@ -8,12 +8,16 @@ import {
   validateShareChange,
   type Snapshot,
 } from './ledger.ts'
-import type {
-  IssuerAuthorizedSharesAdjustment,
-  StockClassAuthorizedSharesAdjustment,
-  StockClassSplit,
-  StockPlanPoolAdjustment,
-  Transaction,
+import {
+  eventWithSubject,
+  type CapTableEvent,
+  type EventSubject,
+  type IsoDate,
+  type IssuerAuthorizedSharesAdjustment,
+  type StockClassAuthorizedSharesAdjustment,
+  type StockClassSplit,
+  type StockPlanPoolAdjustment,
+  type Transaction,
 } from './ocf/index.ts'
 import {
   EngineError,
@@ -294,3 +298,30 @@ export function poolReturn(
     newId(),
   )
 }
+
+export type { CapTableEvent, EventSubject } from './ocf/index.ts'
+
+const sameSubject = (a: EventSubject, b: EventSubject): boolean => {
+  switch (a.kind) {
+    case 'stockClass':
+      return b.kind === 'stockClass' && a.stockClassId === b.stockClassId
+    case 'plan':
+      return b.kind === 'plan' && a.planId === b.planId
+    case 'issuer':
+      return b.kind === 'issuer'
+  }
+}
+
+/** The subject's events dated through `asOf`, oldest first and in ledger order within a day. */
+export const eventHistory = (
+  pkg: Package,
+  subject: EventSubject,
+  asOf: IsoDate,
+): CapTableEvent[] =>
+  pkg.transactions
+    .flatMap(tx => {
+      if (tx.date > asOf) return []
+      const match = eventWithSubject(tx)
+      return match && sameSubject(match.subject, subject) ? [match.event] : []
+    })
+    .sort((a, b) => a.date.localeCompare(b.date))
