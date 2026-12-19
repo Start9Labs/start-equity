@@ -378,10 +378,19 @@ test('R-TERM-4: upgrading restores only expirations a logged termination shorten
       ],
     },
   ])
-  db.exec('PRAGMA user_version = 20')
   db.close()
 
-  const again = openDatabase(dir)
+  const rerun = mkdtempSync(join(tmpdir(), 'start-equity-'))
+  const rewound = migratedThrough(rerun, 20)
+  rewound
+    .prepare('ATTACH DATABASE ? AS upgraded')
+    .run(join(dir, 'start-equity.db'))
+  for (const table of ['package_version', 'termination', 'audit_log']) {
+    rewound.exec(`INSERT INTO main.${table} SELECT * FROM upgraded.${table}`)
+  }
+  rewound.close()
+
+  const again = openDatabase(rerun)
   assert.equal(
     (
       again.prepare('SELECT max(seq) AS seq FROM package_version').get() as {

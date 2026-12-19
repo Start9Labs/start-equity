@@ -97,6 +97,7 @@ describe('accounts', () => {
       {
         username: 'dev@example.com',
         reset: false,
+        passwordOptional: false,
         company: 'Example Robotics, Inc.',
       },
     )
@@ -230,7 +231,7 @@ describe('accounts', () => {
     assert.deepEqual(sent.at(-1), {
       to: 'board@example.com',
       subject: 'Your invitation to Example Robotics, Inc.',
-      text: `admin invited you to view Example Robotics, Inc.'s cap table on StartEquity.\n\nSet your password here before ${expiresAt.slice(0, 10)}:\n\n${inviteUrl}\n`,
+      text: `admin invited you to view Example Robotics, Inc.'s cap table on StartEquity.\n\nAccept here before ${expiresAt.slice(0, 10)}:\n\n${inviteUrl}\n`,
     })
     assert.equal(
       (await call('GET', `/invitations/${token(first.inviteUrl)}`)).status,

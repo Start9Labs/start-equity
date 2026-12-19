@@ -62,7 +62,7 @@ describe('password reset', () => {
   test('the sign-in page offers a reset only with SMTP and a public origin', async () => {
     for (const { call } of [plain, smtpOnly]) {
       assert.deepEqual(await (await call('GET', '/sign-in-options')).json(), {
-        passwordReset: false,
+        emailLinks: false,
         sso: null,
       })
       assert.equal(
@@ -76,7 +76,7 @@ describe('password reset', () => {
     }
     assert.deepEqual(
       await (await mailing.call('GET', '/sign-in-options')).json(),
-      { passwordReset: true, sso: null },
+      { emailLinks: true, sso: null },
     )
   })
 
@@ -110,6 +110,7 @@ describe('password reset', () => {
       {
         username: 'viewer@example.com',
         reset: true,
+        passwordOptional: false,
         company: null,
       },
     )
@@ -166,6 +167,7 @@ describe('password reset', () => {
     assert.deepEqual(await invitation.json(), {
       username: email,
       reset: false,
+      passwordOptional: true,
       company: null,
     })
   })

@@ -86,10 +86,10 @@ import {
   endSessions,
   hasPassword,
   hasPendingInvitation,
+  INVITED,
   invite,
   invitedUser,
   PasswordError,
-  passwordUser,
   pendingEmail,
   requestEmailChange,
   RESET_DAYS,
@@ -107,6 +107,12 @@ import {
   userForToken,
   type EmailPreference,
   type User,
+  LOCAL_ACTIVE,
+  localUser,
+  createSignInLink,
+  signInLinkUser,
+  takeSignInLink,
+  SIGN_IN_LINK_MINUTES,
 } from './auth.ts'
 import { auditLog, userSubject, type AuditRecord } from './audit.ts'
 import { amendedIsoGrantTerms, shortenedExpirations } from './db.ts'
@@ -420,7 +426,12 @@ export function createApp(
       const verified = attemptPassword(
         `account:${userId}`,
         res,
-        { status: 403, error: 'Your current password is wrong' },
+        {
+          status: 403,
+          error: localUser(db, userId)?.passwordless
+            ? 'Set a password first'
+            : 'Your current password is wrong',
+        },
         () => hasPassword(db, userId, password) || undefined,
       )
       if (verified) return write(record)
@@ -577,7 +588,7 @@ export function createApp(
         `SELECT user.id, user.username, user.role, user.stakeholder_id AS stakeholderId,
            COALESCE(user.stakeholder_lineage = ?, 1) AS current,
            user.created_at AS createdAt,
-           user.password_hash IS NULL AND user.sso_sub IS NULL AS invited,
+           ${INVITED} AS invited,
            user.sso_sub IS NOT NULL AS sso,
            invitation.expires_at AS invitationExpiresAt
          FROM user LEFT JOIN invitation ON invitation.user_id = user.id
@@ -604,7 +615,7 @@ export function createApp(
     // A saved SSO role grants no mail access without a live session.
     const recipient = db.prepare(
       `SELECT username FROM user WHERE id = ? AND role = 'admin' AND (
-         password_hash IS NOT NULL OR (sso_sub IS NOT NULL AND EXISTS (
+         ${LOCAL_ACTIVE} OR (sso_sub IS NOT NULL AND EXISTS (
            SELECT 1 FROM session WHERE user_id = user.id AND ${UNEXPIRED_SESSION}
          ))
        )`,
@@ -628,13 +639,14 @@ export function createApp(
     invitation: ReturnType<typeof invite>,
   ) => {
     const link = copyableLink(requestOrigin(req), invitation)
-    if (!mailer) return link
+    const email = emailAddress(username)
+    if (!mailer || !email) return link
     const company = latest()?.package.issuer.legal_name
     const capTable = company ? `${company}'s cap table` : 'the cap table'
     return deliverLink(
       mailer,
       link,
-      username,
+      email,
       `Your invitation to ${company ?? 'StartEquity'}`,
       `${(req as Authed).user.username} invited you to ${
         {
@@ -642,24 +654,41 @@ export function createApp(
           viewer: `view ${capTable}`,
           admin: `manage ${capTable}`,
         }[role]
-      } on StartEquity.\n\nSet your password here before ${link.expiresAt.slice(0, 10)}:\n\n${link.inviteUrl}\n`,
+      } on StartEquity.\n\nAccept here before ${link.expiresAt.slice(0, 10)}:\n\n${link.inviteUrl}\n`,
     )
   }
 
   const sendResetLink =
     mailer && canonicalOrigin
-      ? (email: string, invitation: ReturnType<typeof invite>) => {
+      ? (
+          email: string,
+          invitation: ReturnType<typeof invite>,
+          passwordless: boolean,
+        ) => {
           const link = copyableLink(canonicalOrigin, invitation)
           const expires = link.expiresAt.slice(0, 16).replace('T', ' ')
           return deliverLink(
             mailer,
             link,
             email,
-            'Reset your StartEquity password',
-            `Choose a new StartEquity password for ${email} here before ${expires} UTC:\n\n${link.inviteUrl}\n\nThe link works once. If you didn't ask for this, ignore this email; your password stays as it is.\n`,
+            passwordless
+              ? 'Set a StartEquity password'
+              : 'Reset your StartEquity password',
+            `Choose a ${passwordless ? '' : 'new '}StartEquity password for ${email} here before ${expires} UTC:\n\n${link.inviteUrl}\n\nThe link works once. If you didn't ask for this, ignore this email; ${passwordless ? 'nothing changes' : 'your password stays as it is'}.\n`,
           )
         }
       : undefined
+
+  const sendSignInLink =
+    mailer && canonicalOrigin
+      ? (email: string, token: string) =>
+          mailer(
+            email,
+            'Sign in to StartEquity',
+            `Sign in to StartEquity as ${email} here within ${SIGN_IN_LINK_MINUTES} minutes:\n\n${canonicalOrigin}/sign-in/${token}\n\nThe link works once. If you didn't ask for this, ignore this email.\n`,
+          )
+      : undefined
+  const emailLinks = !!sendSignInLink
 
   const authenticate = (req: Request, res: Response, next: NextFunction) => {
     const token = cookieToken(req)
@@ -872,7 +901,7 @@ export function createApp(
     })
     .get('/_api/sign-in-options', (_req, res) => {
       res.json({
-        passwordReset: !!sendResetLink,
+        emailLinks,
         sso: sso ? { name: sso.settings.name } : null,
       })
     })
@@ -990,6 +1019,53 @@ export function createApp(
         res.set('Cache-Control', 'no-store').sendStatus(200)
       },
     )
+    .post('/_api/sign-in-links', async (req, res) => {
+      const email = emailAddress(req.body?.email)
+      if (!email) {
+        res.status(400).json({ error: 'Enter an email address' })
+        return
+      }
+      if (!sendSignInLink) {
+        res.status(409).json({
+          error: 'Sign-in email is not configured. Use your password.',
+        })
+        return
+      }
+      res.sendStatus(204)
+      const target = localUser(db, email)
+      if (!target) return
+      const key = `sign-in-link:${target.id}`
+      const attempt = nextAttempt(key)
+      if (!attempt) return
+      attempts.set(key, attempt)
+      const token = createSignInLink(
+        db,
+        target.id,
+        localReturnPath(req.body?.next),
+      )
+      await sendSignInLink(email, token).catch(() => {})
+    })
+    .get('/_api/sign-in-links/:token', (req, res) => {
+      const user = signInLinkUser(db, req.params['token'] ?? '')
+      if (!user) {
+        res
+          .status(404)
+          .json({ error: 'This link has expired or was already used' })
+        return
+      }
+      res.set('Cache-Control', 'no-store').json({ username: user.username })
+    })
+    .post('/_api/sign-in-links/:token', (req, res) => {
+      const result = takeSignInLink(db, req.params['token'] ?? '')
+      if (!result) {
+        res
+          .status(404)
+          .json({ error: 'This link has expired or was already used' })
+        return
+      }
+      setSession(req, res, result.token)
+      res.json({ next: result.next })
+    })
     .post('/_api/password-resets', async (req, res) => {
       const email = emailAddress(req.body?.email)
       if (!email) {
@@ -1005,7 +1081,7 @@ export function createApp(
       }
       res.sendStatus(204)
       const link = audit.write(record => {
-        const target = passwordUser(db, email)
+        const target = localUser(db, email)
         if (!target || hasPendingInvitation(db, target.id)) return
         const key = `reset:${target.id}`
         const attempt = nextAttempt(key)
@@ -1017,10 +1093,10 @@ export function createApp(
           subject: userSubject(target.id),
           label: target.username,
         })
-        return link
+        return { ...link, passwordless: target.passwordless }
       })
       if (!link) return
-      const { emailed } = await sendResetLink(email, link)
+      const { emailed } = await sendResetLink(email, link, link.passwordless)
       if (!emailed) discardInvitation(db, link.token)
     })
     .get('/_api/session', authenticate, (req, res) => {
@@ -1040,6 +1116,7 @@ export function createApp(
         pendingEmail: pendingEmail(db, user.id),
         emailPreferences: emailPreferences(db, user.id),
         canEmail: !!mailer,
+        passwordless: !!localUser(db, user.id)?.passwordless,
       })
     })
     .post('/_api/account/password', authenticate, (req, res) => {
@@ -2620,7 +2697,7 @@ export function createApp(
         const issued = audit.write(record => {
           const target = db
             .prepare(
-              'SELECT username, role FROM user WHERE id = ? AND password_hash IS NULL AND sso_sub IS NULL',
+              `SELECT username, role FROM user WHERE id = ? AND ${INVITED}`,
             )
             .get(id) as Pick<User, 'username' | 'role'> | undefined
           if (!target) return undefined
@@ -2656,16 +2733,24 @@ export function createApp(
         const { user: actor } = req as Authed
         const id = Number(req.params['id'])
         const issued = audit.write(record => {
-          const target = passwordUser(db, id)
+          const target = localUser(db, id)
           if (!target) return undefined
+          if (target.passwordless && id === actor.id) return 'own'
           const link = invite(db, id, actor.id, RESET_DAYS)
           record(actor, {
             action: 'user.password_reset_issued',
             subject: userSubject(id),
             label: target.username,
           })
-          return { username: target.username, link }
+          return { ...target, link }
         })
+        if (issued === 'own') {
+          res.status(409).json({
+            error:
+              'Email yourself a link from your account page or ask another admin',
+          })
+          return
+        }
         if (!issued) {
           res.status(404).json({ error: 'No password to reset for this user' })
           return
@@ -2673,7 +2758,7 @@ export function createApp(
         const email = emailAddress(issued.username)
         res.json(
           sendResetLink && email
-            ? await sendResetLink(email, issued.link)
+            ? await sendResetLink(email, issued.link, issued.passwordless)
             : copyableLink(requestOrigin(req), issued.link),
         )
       },
@@ -2761,8 +2846,8 @@ export function createApp(
               mailer,
               link,
               email,
-              'Set your StartEquity password',
-              `${actor.username} turned off single sign-on for your StartEquity account. Choose a password for ${email} here before ${link.expiresAt.slice(0, 10)}:\n\n${link.inviteUrl}\n`,
+              'Set up your StartEquity sign-in',
+              `${actor.username} turned off single sign-on for your StartEquity account. Set up your sign-in here before ${link.expiresAt.slice(0, 10)}:\n\n${link.inviteUrl}\n`,
             )
           : link,
       )
@@ -2868,7 +2953,7 @@ export function createApp(
       res.json(users())
     })
     .get('/_api/invitations/:token', (req, res) => {
-      const user = invitedUser(db, req.params['token'] ?? '')
+      const user = invitedUser(db, req.params['token'] ?? '', emailLinks)
       if (!user) {
         res.status(404).json({ error: 'This invitation has expired' })
         return
@@ -2876,6 +2961,7 @@ export function createApp(
       res.json({
         username: user.username,
         reset: user.reset,
+        passwordOptional: user.passwordOptional,
         company: user.reset
           ? null
           : (latest()?.package.issuer.legal_name ?? null),
@@ -2886,8 +2972,13 @@ export function createApp(
       let result: ReturnType<typeof acceptInvitation>
       try {
         result =
-          typeof password === 'string'
-            ? acceptInvitation(db, req.params['token'] ?? '', password)
+          typeof password === 'string' || password === null
+            ? acceptInvitation(
+                db,
+                req.params['token'] ?? '',
+                password,
+                emailLinks,
+              )
             : undefined
       } catch (error) {
         if (!(error instanceof PasswordError)) throw error

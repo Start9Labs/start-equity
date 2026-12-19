@@ -206,7 +206,7 @@ describe('single sign-on from the groups claim', () => {
 
   test('the sign-in page names the provider', async () => {
     assert.deepEqual(await (await s.call('GET', '/sign-in-options')).json(), {
-      passwordReset: false,
+      emailLinks: false,
       sso: { name: 'Example ID' },
     })
   })

@@ -71,6 +71,37 @@ class Step {
             </hgroup>
           </header>
         </section>
+      } @else if (state.passwordless) {
+        <section tuiCardLarge appearance="floating" tuiForm="m">
+          <header tuiHeader="body-l">
+            <tui-icon icon="@tui.at-sign" />
+            <hgroup tuiTitle>
+              <h2>Sign-in</h2>
+              <p tuiSubtitle>Links are emailed to {{ state.username }}.</p>
+            </hgroup>
+          </header>
+          <p>
+            Set a password to sign in with one too, or to change your email.
+          </p>
+          @if (password.error(); as error) {
+            <div tuiNotification appearance="negative">{{ error }}</div>
+          }
+          @if (password.done(); as done) {
+            <div tuiNotification appearance="positive">{{ done }}</div>
+          } @else {
+            <footer>
+              <button
+                tuiButton
+                type="button"
+                appearance="secondary"
+                [loading]="password.pending()"
+                (click)="emailPasswordLink(state.username)"
+              >
+                Email me a link to set a password
+              </button>
+            </footer>
+          }
+        </section>
       } @else {
         <form
           tuiCardLarge
@@ -352,6 +383,13 @@ export default class Account {
       this.patchAccount({ pendingEmail: null })
       this.passwordForm.reset()
       return 'Your password is changed. Other browsers are signed out.'
+    })
+  }
+
+  protected emailPasswordLink(username: string) {
+    return this.password.run(async () => {
+      await this.api.requestPasswordReset(username)
+      return `Check ${username} for a link to set your password.`
     })
   }
 

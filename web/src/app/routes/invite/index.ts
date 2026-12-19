@@ -1,5 +1,16 @@
-import { Component, inject, input, resource, signal } from '@angular/core'
-import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
+import {
+  Component,
+  computed,
+  inject,
+  input,
+  resource,
+  signal,
+} from '@angular/core'
+import {
+  type AbstractControl,
+  NonNullableFormBuilder,
+  ReactiveFormsModule,
+} from '@angular/forms'
 import { RouterLink } from '@angular/router'
 import { WA_IS_MOBILE } from '@ng-web-apis/platform'
 import {
@@ -12,6 +23,7 @@ import {
   TuiError,
   TuiIcon,
   TuiInput,
+  TuiLabel,
   TuiLoader,
   TuiNotification,
   TuiTextfield,
@@ -20,11 +32,11 @@ import {
 } from '@taiga-ui/core'
 import { TuiButtonLoading, TuiPassword, TuiSkeleton } from '@taiga-ui/kit'
 import { TuiCardLarge, TuiForm, TuiHeader } from '@taiga-ui/layout'
-import type { AbstractControl } from '@angular/forms'
-import { ApiService } from '../../services/api.service'
-import { SessionService } from '../../services/session.service'
+
 import { Logo } from '../../components/logo'
 import { minLength, required } from '../../components/validators'
+import { ApiService } from '../../services/api.service'
+import { SessionService } from '../../services/session.service'
 
 @Component({
   template: `
@@ -53,42 +65,63 @@ import { minLength, required } from '../../components/validators'
         </footer>
       } @else if (invitation.value(); as invitation) {
         <p>
-          @if (invitation.reset) {
-            Choose a new password for {{ invitation.username }}. Every browser
+          @if (!withPassword()) {
+            You sign in with links emailed to {{ invitation.username }}, so you
+            need no password.
+          } @else if (invitation.reset) {
+            Choose a password for {{ invitation.username }}. Every browser
             signed in as you is signed out.
           } @else {
-            Choose a password for {{ invitation.username }}. You sign in with
-            this email and password.
+            Choose a password to sign in as {{ invitation.username }}.
           }
         </p>
-        <tui-textfield>
-          <label tuiLabel>Password</label>
-          <input
-            tuiInput
-            type="password"
-            autocomplete="new-password"
-            formControlName="password"
-            [tuiAutoFocus]="!isMobile"
-          />
-          <tui-icon tuiPassword />
-        </tui-textfield>
-        <tui-error formControlName="password" />
-        <tui-textfield>
-          <label tuiLabel>Password again</label>
-          <input
-            tuiInput
-            type="password"
-            autocomplete="new-password"
-            formControlName="confirm"
-            [tuiValidator]="matches"
-          />
-        </tui-textfield>
-        <tui-error formControlName="confirm" />
+        @if (withPassword()) {
+          <tui-textfield>
+            <label tuiLabel>Password</label>
+            <input
+              tuiInput
+              type="password"
+              autocomplete="new-password"
+              formControlName="password"
+              [tuiAutoFocus]="!isMobile"
+            />
+            <tui-icon tuiPassword />
+          </tui-textfield>
+          <tui-error formControlName="password" />
+          <tui-textfield>
+            <label tuiLabel>Password again</label>
+            <input
+              tuiInput
+              type="password"
+              autocomplete="new-password"
+              formControlName="confirm"
+              [tuiValidator]="matches"
+            />
+          </tui-textfield>
+          <tui-error formControlName="confirm" />
+        }
         @if (error(); as error) {
           <div tuiNotification appearance="negative">{{ error }}</div>
         }
         <footer>
-          <button tuiButton [loading]="loading()">Set password</button>
+          <button tuiButton [loading]="loading()">
+            {{ withPassword() ? 'Set password' : 'Continue' }}
+          </button>
+          @if (invitation.passwordOptional) {
+            <button
+              tuiButton
+              type="button"
+              appearance="flat"
+              [disabled]="loading()"
+              (click)="settingPassword.set(!withPassword())"
+            >
+              {{
+                withPassword()
+                  ? 'Use emailed links instead'
+                  : 'Set a password instead'
+              }}
+            </button>
+          }
         </footer>
       } @else {
         <tui-loader />
@@ -125,6 +158,7 @@ import { minLength, required } from '../../components/validators'
     TuiHeader,
     TuiIcon,
     TuiInput,
+    TuiLabel,
     TuiLoader,
     TuiNotification,
     TuiPassword,
@@ -139,6 +173,7 @@ export default class Invite {
   private readonly session = inject(SessionService)
 
   protected readonly isMobile = inject(WA_IS_MOBILE)
+  protected readonly settingPassword = signal(false)
   protected readonly loading = signal(false)
   protected readonly error = signal('')
   protected readonly form = inject(NonNullableFormBuilder).group({
@@ -154,17 +189,28 @@ export default class Invite {
     loader: ({ params }) => this.api.invitation(params),
   })
 
+  protected readonly withPassword = computed(
+    () =>
+      this.settingPassword() ||
+      !this.invitation.hasValue() ||
+      !this.invitation.value().passwordOptional,
+  )
+
   public readonly token = input('')
 
   protected async accept(): Promise<void> {
-    tuiMarkControlAsTouchedAndValidate(this.form)
-    if (this.form.invalid) return
+    if (this.loading() || !this.invitation.hasValue()) return
+    const withPassword = this.withPassword()
+    if (withPassword) {
+      tuiMarkControlAsTouchedAndValidate(this.form)
+      if (this.form.invalid) return
+    }
     this.loading.set(true)
     this.error.set('')
     try {
       await this.session.acceptInvitation(
         this.token(),
-        this.form.getRawValue().password,
+        withPassword ? this.form.getRawValue().password : null,
       )
     } catch (error) {
       this.error.set((error as Error).message)

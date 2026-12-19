@@ -25,11 +25,19 @@ export class SessionService {
     this.start(await this.api.signIn(username, password))
   }
 
-  async acceptInvitation(token: string, password: string): Promise<void> {
+  async acceptInvitation(
+    token: string,
+    password: string | null,
+  ): Promise<void> {
     await this.api.acceptInvitation(token, password)
     this.location.replace(
       this.router.serializeUrl(this.router.createUrlTree(['/'])),
     )
+  }
+
+  /** Signs in with an emailed link and opens the page it was requested for. */
+  async useSignInLink(token: string): Promise<void> {
+    this.location.replace((await this.api.useSignInLink(token)).next)
   }
 
   /** Rereads the signed-in account after an admin changed it. */

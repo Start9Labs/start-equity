@@ -44,7 +44,8 @@ export interface SessionUser {
 
 /** What the sign-in page can offer. */
 export interface SignInOptions {
-  passwordReset: boolean
+  /** Whether the server can email sign-in and password links. */
+  emailLinks: boolean
   /** The identity provider, by the name its button shows. */
   sso: { name: string } | null
 }
@@ -56,6 +57,8 @@ export interface Account extends SessionUser {
   emailPreferences: EmailPreferences
   /** Whether StartEquity can send email. */
   canEmail: boolean
+  /** Signs in by emailed link alone. */
+  passwordless: boolean
 }
 
 export interface EmailPreferences {
@@ -70,7 +73,7 @@ export interface User extends Pick<SessionUser, 'username' | 'role' | 'sso'> {
   /** False when the stakeholder link predates the last replacement of the cap table. */
   current: boolean
   createdAt: string
-  /** Waiting to set a password. */
+  /** Waiting to accept the invitation. */
   invited: boolean
   invitationExpiresAt: string | null
 }
@@ -160,6 +163,8 @@ export interface Invitation {
 export interface InvitationLink {
   username: string
   reset: boolean
+  /** Whether the invitation can be accepted without a password. */
+  passwordOptional: boolean
   /** The issuer an invitation is to; null for a reset or before the first cap table. */
   company: string | null
 }
@@ -351,7 +356,13 @@ export abstract class ApiService {
   abstract invitation(token: string): Promise<InvitationLink>
   /** What the sign-in page can offer. */
   abstract signInOptions(): Promise<SignInOptions>
-  /** Emails a reset link when the address has an account. */
+  /** Emails a single-use sign-in link, which then opens `next`, when the address has an account. */
+  abstract requestSignInLink(email: string, next: string): Promise<void>
+  /** The account a sign-in link is for. */
+  abstract signInLink(token: string): Promise<{ username: string }>
+  /** Signs in with the link and returns the path to open. */
+  abstract useSignInLink(token: string): Promise<{ next: string }>
+  /** Emails a link to choose a password when the address has an account. */
   abstract requestPasswordReset(email: string): Promise<void>
   /** A link that sets a new password for an active user. */
   abstract resetPassword(id: number): Promise<Invitation>
@@ -371,9 +382,10 @@ export abstract class ApiService {
   abstract setEmailPreferences(
     preferences: EmailPreferences,
   ): Promise<EmailPreferences>
+  /** Null accepts an invitation without a password, when the link offers that. */
   abstract acceptInvitation(
     token: string,
-    password: string,
+    password: string | null,
   ): Promise<SessionUser>
 }
 
@@ -745,6 +757,18 @@ export class LiveApiService implements ApiService {
     return this.call('GET', '/_api/sign-in-options')
   }
 
+  requestSignInLink(email: string, next: string): Promise<void> {
+    return this.call('POST', '/_api/sign-in-links', { email, next })
+  }
+
+  signInLink(token: string): Promise<{ username: string }> {
+    return this.call('GET', `/_api/sign-in-links/${encodeURIComponent(token)}`)
+  }
+
+  useSignInLink(token: string): Promise<{ next: string }> {
+    return this.call('POST', `/_api/sign-in-links/${encodeURIComponent(token)}`)
+  }
+
   requestPasswordReset(email: string): Promise<void> {
     return this.call('POST', '/_api/password-resets', { email })
   }
@@ -769,7 +793,10 @@ export class LiveApiService implements ApiService {
     return this.call('GET', `/_api/invitations/${encodeURIComponent(token)}`)
   }
 
-  acceptInvitation(token: string, password: string): Promise<SessionUser> {
+  acceptInvitation(
+    token: string,
+    password: string | null,
+  ): Promise<SessionUser> {
     return this.call('POST', `/_api/invitations/${encodeURIComponent(token)}`, {
       password,
     })

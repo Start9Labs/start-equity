@@ -95,7 +95,7 @@ export function ssoAccounts(
     if (linked) return { user: linked, role }
     if (existing) {
       db.prepare(
-        `UPDATE user SET sso_issuer = ?, sso_sub = ?, password_hash = NULL WHERE id = ?`,
+        `UPDATE user SET sso_issuer = ?, sso_sub = ?, password_hash = NULL, passwordless = 0 WHERE id = ?`,
       ).run(issuer, sub, existing.id)
       db.prepare('DELETE FROM invitation WHERE user_id = ?').run(existing.id)
       db.prepare('DELETE FROM email_change WHERE user_id = ?').run(existing.id)

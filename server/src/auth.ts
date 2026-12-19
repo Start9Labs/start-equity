@@ -30,6 +30,7 @@ export const SSO_SESSION_MS = 86_400_000
 export const SSO_USERNAME_PREFIX = 'sso:'
 const INVITATION_DAYS = 14
 export const RESET_DAYS = 1
+export const SIGN_IN_LINK_MINUTES = 15
 const N = 16384
 const R = 8
 const P = 1
@@ -99,9 +100,9 @@ export function setUser(
     const user = db
       .prepare(
         existing
-          ? `UPDATE user SET password_hash = ?, role = ?, sso_issuer = NULL, sso_sub = NULL
-             WHERE username = ? AND (password_hash IS NOT NULL OR sso_sub IS NOT NULL)
-               AND role IN ('admin', 'viewer')
+          ? `UPDATE user SET password_hash = ?, role = ?, sso_issuer = NULL, sso_sub = NULL,
+               passwordless = 0
+             WHERE username = ? AND ${ACTIVE} AND role IN ('admin', 'viewer')
              RETURNING id`
           : `INSERT INTO user (password_hash, role, username) VALUES (?, ?, ?)
              ON CONFLICT (username) DO UPDATE SET password_hash = excluded.password_hash, role = excluded.role
@@ -112,6 +113,14 @@ export function setUser(
     endSessions(db, user.id)
   })
 }
+
+/** SQL predicate for an account StartEquity itself signs in. */
+export const LOCAL_ACTIVE =
+  '(user.password_hash IS NOT NULL OR user.passwordless = 1)'
+/** SQL predicate for an account past its invitation. */
+const ACTIVE = `(${LOCAL_ACTIVE} OR user.sso_sub IS NOT NULL)`
+/** SQL predicate for an account still waiting on its invitation. */
+export const INVITED = `NOT ${ACTIVE}`
 
 export const USER_COLUMNS = `user.id, user.username, user.role, user.stakeholder_id AS stakeholderId,
   user.stakeholder_lineage AS stakeholderLineage, user.sso_sub AS ssoSub`
@@ -196,27 +205,87 @@ export function invite(
   return { token, expiresAt }
 }
 
-/** The user an unexpired password link is for. */
-export function invitedUser(db: DatabaseSync, token: string) {
+/** The account and password requirements of an unexpired invitation or reset. */
+export function invitedUser(
+  db: DatabaseSync,
+  token: string,
+  emailLinks: boolean,
+) {
   const row = db
     .prepare(
-      `SELECT ${USER_COLUMNS}, user.password_hash IS NOT NULL AS reset
+      `SELECT ${USER_COLUMNS}, ${LOCAL_ACTIVE} AS reset
        FROM invitation JOIN user ON user.id = invitation.user_id
        WHERE invitation.token_hash = ? AND invitation.expires_at > ?`,
     )
     .get(tokenHash(token), new Date().toISOString()) as
     (User & { reset: number }) | undefined
-  return row && { ...row, reset: !!row.reset }
+  if (!row) return undefined
+  const reset = !!row.reset
+  return {
+    ...row,
+    reset,
+    passwordOptional:
+      emailLinks && !reset && emailAddress(row.username) === row.username,
+  }
 }
 
-export const passwordUser = (db: DatabaseSync, idOrName: number | string) =>
+/** An active account StartEquity itself signs in, with or without a password. */
+export const localUser = (db: DatabaseSync, idOrName: number | string) => {
+  const row = db
+    .prepare(
+      `SELECT id, username, passwordless FROM user
+       WHERE ${typeof idOrName === 'number' ? 'id' : 'username'} = ?
+         AND ${LOCAL_ACTIVE}`,
+    )
+    .get(idOrName) as
+    (Pick<User, 'id' | 'username'> & { passwordless: number }) | undefined
+  return row && { ...row, passwordless: !!row.passwordless }
+}
+
+/** A single-use sign-in link; only the return value holds the token. */
+export function createSignInLink(
+  db: DatabaseSync,
+  userId: number,
+  next: string,
+): string {
+  const token = randomBytes(32).toString('base64url')
+  const now = Date.now()
+  db.prepare('DELETE FROM sign_in_link WHERE expires_at <= ?').run(
+    new Date(now).toISOString(),
+  )
+  db.prepare(
+    'INSERT INTO sign_in_link (token_hash, user_id, next, expires_at) VALUES (?, ?, ?, ?)',
+  ).run(
+    tokenHash(token),
+    userId,
+    next,
+    new Date(now + SIGN_IN_LINK_MINUTES * 60_000).toISOString(),
+  )
+  return token
+}
+
+/** The account an unexpired sign-in link is for. */
+export const signInLinkUser = (db: DatabaseSync, token: string) =>
   db
     .prepare(
-      `SELECT id, username FROM user
-       WHERE ${typeof idOrName === 'number' ? 'id' : 'username'} = ?
-         AND password_hash IS NOT NULL`,
+      `SELECT user.id, user.username, sign_in_link.next
+       FROM sign_in_link JOIN user ON user.id = sign_in_link.user_id
+       WHERE sign_in_link.token_hash = ? AND sign_in_link.expires_at > ?`,
     )
-    .get(idOrName) as Pick<User, 'id' | 'username'> | undefined
+    .get(tokenHash(token), new Date().toISOString()) as
+    (Pick<User, 'id' | 'username'> & { next: string }) | undefined
+
+/** Spends every sign-in link of the linked account and signs it in. */
+export const takeSignInLink = (
+  db: DatabaseSync,
+  token: string,
+): { token: string; next: string } | undefined =>
+  transact(db, () => {
+    const user = signInLinkUser(db, token)
+    if (!user) return undefined
+    db.prepare('DELETE FROM sign_in_link WHERE user_id = ?').run(user.id)
+    return { token: startSession(db, user.id), next: user.next }
+  })
 
 export const hasPendingInvitation = (db: DatabaseSync, userId: number) =>
   !!db
@@ -229,20 +298,30 @@ export const discardInvitation = (db: DatabaseSync, token: string): void => {
   )
 }
 
-/** Sets the linked user's password, ends old sessions and signs them in. */
+/**
+ * Ends old sessions and signs in the linked user. Accepting without a password
+ * requires an invitation to an email sign-in and enabled email links.
+ */
 export function acceptInvitation(
   db: DatabaseSync,
   token: string,
-  password: string,
+  password: string | null,
+  emailLinks: boolean,
 ): { token: string; user: User } | undefined {
-  checkPassword(password)
+  if (password !== null) checkPassword(password)
   return auditLog(db).write(record => {
-    const linked = invitedUser(db, token)
+    const linked = invitedUser(db, token, emailLinks)
     if (!linked) return undefined
-    const { reset, ...user } = linked
+    const { reset, passwordOptional, ...user } = linked
+    if (password === null && !passwordOptional) {
+      throw new PasswordError('This link requires a password')
+    }
     discardInvitation(db, token)
-    db.prepare('UPDATE user SET password_hash = ? WHERE id = ?').run(
-      hashPassword(password),
+    db.prepare(
+      'UPDATE user SET password_hash = ?, passwordless = ? WHERE id = ?',
+    ).run(
+      password === null ? null : hashPassword(password),
+      Number(password === null),
       user.id,
     )
     endSessions(db, user.id)
