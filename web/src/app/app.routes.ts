@@ -27,6 +27,10 @@ export const routes: Routes = [
     loadComponent: () => import('./routes/account/email'),
   },
   {
+    path: 'sign-in/:token',
+    loadComponent: () => import('./routes/sign-in/link'),
+  },
+  {
     path: 'sign-in',
     canMatch: [async () => !(await inject(SessionService).signedIn())],
     loadComponent: () => import('./routes/sign-in'),
