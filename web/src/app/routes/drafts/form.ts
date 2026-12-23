@@ -7,8 +7,10 @@ import { WA_IS_MOBILE } from '@ng-web-apis/platform'
 import {
   defaultDraftWindows,
   draftFieldProblems,
+  draftIssuance,
   draftPriceLabel,
   emptyDraft,
+  EngineError,
   isIsoDate,
   isOptionType,
   isTerminationType,
@@ -17,6 +19,12 @@ import {
   windowProblemText,
   type SecurityKind,
 } from '@start-equity/engine'
+import {
+  documentValues,
+  isCustomField,
+  missingFields,
+  missingFieldsProblem,
+} from '@start-equity/engine/document-fields'
 import {
   optionExpiration,
   recordedOptionTerms,
@@ -50,6 +58,11 @@ import {
 import { TuiCardLarge, TuiForm, TuiHeader } from '@taiga-ui/layout'
 import { map, merge, startWith } from 'rxjs'
 import {
+  customFieldsOf,
+  documentSetControls,
+  DocumentSetFields,
+} from '../../components/document-set-fields'
+import {
   EXERCISE_WINDOW_HELP,
   ExerciseWindow,
   filledWindows,
@@ -59,6 +72,7 @@ import {
 import { engineValidator } from '../../components/validators'
 import { hasDistinctOptionLabels } from '../../components/select-labels'
 import { CapTableService } from '../../services/cap-table.service'
+import { DocumentSetsService } from '../../services/document-sets.service'
 import { DraftsService } from '../../services/drafts.service'
 import { newEntityId } from '../../services/entity-id'
 import { COMPENSATION_TYPES, DRAFT_KINDS, ISSUANCE_TYPES } from './labels'
@@ -452,6 +466,21 @@ const label =
         </fieldset>
       </ng-template>
 
+      <div
+        tuiForm="m"
+        [appDocumentSetFields]="kind"
+        [setControl]="form.controls.document_set_id"
+        [record]="form.controls.custom_fields"
+        [setId]="fields().document_set_id ?? ''"
+      ></div>
+      @if (!fields().document_set_id) {
+        <div tuiNotification appearance="info">
+          Without a document set, no agreement is attached when you issue this.
+        </div>
+      } @else if (documentsProblem(); as problem) {
+        <div tuiNotification appearance="warning">{{ problem }}</div>
+      }
+
       @if (
         (form.pristine || saved?.current === false) && saved?.problem;
         as problem
@@ -503,6 +532,7 @@ const label =
     }
   `,
   imports: [
+    DocumentSetFields,
     ExerciseWindow,
     NgTemplateOutlet,
     ReactiveFormsModule,
@@ -533,6 +563,7 @@ export class DraftForm {
   private readonly router = inject(Router)
   private readonly fb = inject(NonNullableFormBuilder)
   private readonly drafts = inject(DraftsService)
+  private readonly sets = inject(DocumentSetsService)
   private readonly capTable = inject(CapTableService)
   private readonly params = inject(ActivatedRoute).snapshot.paramMap
   private readonly existing = this.drafts
@@ -611,8 +642,13 @@ export class DraftForm {
     timing: [this.initial.timing],
     mfn: [this.initial.mfn],
     seniority: [this.initial.seniority],
+    ...documentSetControls(
+      this.fb,
+      this.initial.document_set_id ?? '',
+      this.initial.custom_fields ?? {},
+    ),
   })
-  private readonly fields = toSignal(
+  protected readonly fields = toSignal(
     this.form.valueChanges.pipe(
       startWith(null),
       map((): DraftValue => {
@@ -669,6 +705,41 @@ export class DraftForm {
         )
       }
     })
+  private readonly planDocuments = this.form.controls.stock_plan_id.valueChanges
+    .pipe(takeUntilDestroyed())
+    .subscribe(planId => {
+      const { document_set_id } = this.form.controls
+      if (document_set_id.dirty || this.initial.document_set_id) return
+      document_set_id.setValue(this.sets.plans()[planId]?.[this.kind] ?? '')
+    })
+  /** The set's fields this draft leaves without a value, once the draft itself is complete. */
+  protected readonly documentsProblem = computed(() => {
+    const pkg = this.capTable.package()
+    const fields = this.fields()
+    const set = this.sets.byId().get(fields.document_set_id ?? '')
+    if (!pkg || !this.sets.sets() || Object.keys(this.problems()).length)
+      return undefined
+    if (!set) return 'The document set no longer exists. Choose another.'
+    try {
+      return missingFieldsProblem(
+        missingFields(
+          set.files
+            .flatMap(file => file.fields)
+            .filter(name => !isCustomField(name)),
+          documentValues(pkg, draftIssuance(pkg, this.securityId, fields)),
+        ),
+      )
+    } catch (error) {
+      if (error instanceof EngineError) return undefined
+      throw error
+    }
+  })
+  private readonly customMissing = computed(() => {
+    const { document_set_id = '', custom_fields = {} } = this.fields()
+    return customFieldsOf(this.sets, document_set_id).some(
+      name => !custom_fields[name]?.trim(),
+    )
+  })
   protected readonly suggestedId = computed(() => {
     const pkg = this.capTable.package()
     return pkg
@@ -733,7 +804,13 @@ export class DraftForm {
 
   protected issue() {
     tuiMarkControlAsTouchedAndValidate(this.form)
-    if (this.form.invalid || Object.keys(this.problems()).length) return
+    if (
+      this.form.invalid ||
+      Object.keys(this.problems()).length ||
+      this.customMissing() ||
+      (this.fields().document_set_id && this.documentsProblem())
+    )
+      return
     return this.run('issuing', async () => {
       const issuance = await this.capTable.issueDraft(this.edit())
       const asOf = this.capTable.asOf()

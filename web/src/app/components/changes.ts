@@ -54,6 +54,11 @@ const ACTIONS: Record<string, string> = {
   'security.exercised': 'Recorded an exercise of',
   'document.added': 'Added the document',
   'document.removed': 'Removed the document',
+  'document.generated': 'Generated the document',
+  'document_set.added': 'Added the document set',
+  'document_set.changed': 'Changed the document set',
+  'document_set.deleted': 'Deleted the document set',
+  'plan_document_set.changed': 'Changed the document sets of',
 }
 
 export const actionLabel = (action: string) => ACTIONS[action] ?? action

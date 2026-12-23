@@ -21,7 +21,17 @@ RUN npm ci
 COPY server ./
 RUN npm run build && npm prune --omit=dev
 
-FROM node:24-alpine
+FROM node:24-slim
+# LibreOffice turns filled templates into PDFs; Carlito and Caladea stand in for Word's Calibri and Cambria.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends \
+    fontconfig \
+    fonts-crosextra-caladea \
+    fonts-crosextra-carlito \
+    fonts-dejavu-core \
+    fonts-liberation \
+    libreoffice-writer-nogui \
+  && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production DATA_DIR=/data
 RUN mkdir /data && chown node:node /data
 WORKDIR /app/server

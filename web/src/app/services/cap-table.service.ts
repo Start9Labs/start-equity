@@ -386,8 +386,18 @@ export class CapTableService {
 
   async issueDraft(edit: DraftEdit): Promise<SecurityIssuance> {
     const ledger = this.loadedLedger()
-    const { seq, issuance } = await this.api.issueDraft(edit, ledger.seq)
-    this.observeAppend(ledger.package, seq, [issuance])
+    const { seq, issuance, documents } = await this.api.issueDraft(
+      edit,
+      ledger.seq,
+    )
+    this.observeAppend(
+      {
+        ...ledger.package,
+        documents: [...ledger.package.documents, ...documents],
+      },
+      seq,
+      [issuance],
+    )
     return issuance
   }
 

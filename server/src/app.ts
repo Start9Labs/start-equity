@@ -17,8 +17,10 @@ import {
   exerciseTermsKey,
   holderEquity,
   isAcceptance,
+  isDraftKind,
   isDraftValue,
   isIsoDate,
+  issuanceKind,
   isIssuance,
   isModificationReason,
   isObjectKind,
@@ -40,6 +42,8 @@ import {
   snapshot,
   terminate,
   TERMINATION_TYPES,
+  unaccepted,
+  type Document,
   type DraftValue,
   type IsoTermination,
   type Package,
@@ -116,6 +120,15 @@ import {
 } from './auth.ts'
 import { auditLog, userSubject, type AuditRecord } from './audit.ts'
 import { amendedIsoGrantTerms, shortenedExpirations } from './db.ts'
+import {
+  DocumentSetError,
+  documentSetStore,
+  generateDocuments,
+  inspectFile,
+  previewTemplate,
+  readDocumentSet,
+  type GeneratedDocuments,
+} from './document-sets.ts'
 import { draftStore, isDraftRevision } from './drafts.ts'
 import { optionTermsStore } from './option-terms.ts'
 import { repurchaseTermsStore } from './repurchase-terms.ts'
@@ -123,6 +136,7 @@ import { exerciseStore } from './exercises.ts'
 import { roundStore } from './rounds.ts'
 import { fileStore } from './files.ts'
 import type { Mailer } from './mail.ts'
+import type { PdfConverter } from './pdf.ts'
 import type { Sso, SsoPending, SsoSettings } from './sso.ts'
 import {
   SSO_PENDING_MS,
@@ -272,6 +286,25 @@ const draftEdit = (req: Request, res: Response) => {
 /** Rolls back a closing whose pro forma changed under it. */
 class RoundConflict extends Error {}
 
+const setConflict = (res: Response) =>
+  res
+    .status(409)
+    .json({ error: 'The document set has changed. Reload and try again.' })
+
+/** Runs work on templates, or answers 422 with why it can't be done. */
+const withDocuments = async <T>(
+  res: Response,
+  work: () => T | Promise<T>,
+): Promise<{ done: T } | undefined> => {
+  try {
+    return { done: await work() }
+  } catch (error) {
+    if (!(error instanceof DocumentSetError)) throw error
+    res.status(422).json({ error: error.message })
+    return undefined
+  }
+}
+
 const roundConflict = (res: Response) =>
   res
     .status(409)
@@ -368,18 +401,21 @@ export function createApp(
     mailer,
     publicOrigin,
     files: documentsDir,
+    pdf,
     sso,
   }: {
     web?: string
     mailer?: Mailer
     publicOrigin?: string
     files?: string
+    pdf?: PdfConverter
     sso?: { settings: SsoSettings; client: Sso }
   } = {},
 ) {
   const files = documentsDir === undefined ? undefined : fileStore(documentsDir)
   const attempts = new Map<string, { count: number; reset: number }>()
   const drafts = draftStore(db)
+  const documentSets = documentSetStore(db)
   const repurchaseTerms = repurchaseTermsStore(db)
   const optionTerms = optionTermsStore(db)
   const rounds = roundStore(db)
@@ -582,6 +618,50 @@ export function createApp(
     return undefined
   }
 
+  const documentTools = (res: Response) => {
+    if (files && pdf) return { files, pdf }
+    res.status(503).json({ error: 'This server can’t make documents' })
+    return undefined
+  }
+
+  /** The package with a security's documents attached, or a response saying why not. */
+  const attachGenerated = async (
+    res: Response,
+    base: Package,
+    issuance: SecurityIssuance,
+    setId: string,
+    customFields: Record<string, string>,
+  ) => {
+    const tools = documentTools(res)
+    if (!tools) return undefined
+    const set = documentSets.find(setId)
+    if (!set || set.kind !== issuanceKind(issuance)) {
+      res.status(422).json({ error: 'The document set no longer exists' })
+      return undefined
+    }
+    const made = await withDocuments(res, () =>
+      generateDocuments(
+        tools.files,
+        tools.pdf,
+        set,
+        base,
+        issuance,
+        customFields,
+      ),
+    )
+    if (!made) return undefined
+    const attached = prepareDocuments(base, made.done.documents)
+    if (attached.problem !== undefined) {
+      res.status(422).json({ error: attached.problem })
+      return undefined
+    }
+    return {
+      pkg: attached.pkg,
+      added: attached.added,
+      generated: made.done.generated,
+    }
+  }
+
   const users = () =>
     db
       .prepare(
@@ -714,6 +794,27 @@ export function createApp(
         )
         .run(JSON.stringify(pkg), note, user, Number(replaces)).lastInsertRowid,
     )
+
+  /** Logs the documents made for a security and what they were made from. */
+  const recordGenerated = (
+    user: User,
+    lineage: number,
+    securityId: string,
+    added: readonly Document[],
+    generated: GeneratedDocuments,
+    packageSeq: number,
+    record: AuditRecord,
+  ) => {
+    documentSets.recordGenerated(lineage, securityId, generated)
+    for (const doc of added) {
+      record(user, {
+        action: 'document.generated',
+        subject: String(doc.id),
+        label: documentName(doc),
+        packageSeq,
+      })
+    }
+  }
 
   /** Writes a validated ledger version and its transaction entries inside the caller's audit transaction. */
   const saveAppend = (
@@ -2400,7 +2501,7 @@ export function createApp(
       }
       res.sendStatus(204)
     })
-    .post('/_api/drafts/:id/issue', authenticate, admin, (req, res) => {
+    .post('/_api/drafts/:id/issue', authenticate, admin, async (req, res) => {
       const edit = draftEdit(req, res)
       if (!edit) return
       const row = observedVersion(req.body.basedOn, res)
@@ -2415,6 +2516,22 @@ export function createApp(
         res.status(422).json({ error: prepared.problem })
         return
       }
+      const setId = edit.fields.document_set_id
+      const attached = setId
+        ? await attachGenerated(
+            res,
+            prepared.pkg,
+            prepared.issuance,
+            setId,
+            edit.fields.custom_fields ?? {},
+          )
+        : undefined
+      if (setId && !attached) return
+      const next = attached?.pkg ?? prepared.pkg
+      if (latest()?.seq !== row.seq) {
+        capTableConflict(res)
+        return
+      }
       const saved = commitAppend(req, row.lineage, record => {
         const current = drafts.current(edit.id)
         if (
@@ -2427,7 +2544,7 @@ export function createApp(
           return undefined
         const { user } = req as Authed
         const seq = saveVersion(
-          prepared.pkg,
+          next,
           `Issued ${prepared.issuance.custom_id}`,
           user.id,
           false,
@@ -2439,9 +2556,19 @@ export function createApp(
           after: prepared.issuance,
           packageSeq: seq,
         })
+        if (attached)
+          recordGenerated(
+            user,
+            row.lineage,
+            edit.id,
+            attached.added,
+            attached.generated,
+            seq,
+            record,
+          )
         return {
           seq,
-          package: prepared.pkg,
+          package: next,
           transactions: [prepared.issuance],
         }
       })
@@ -2449,8 +2576,229 @@ export function createApp(
         draftConflict(res)
         return
       }
-      res.json({ seq: saved.seq, issuance: prepared.issuance })
+      res.json({
+        seq: saved.seq,
+        issuance: prepared.issuance,
+        documents: attached?.added ?? [],
+      })
     })
+    .get('/_api/document-sets', authenticate, admin, (_req, res) => {
+      const lineage = lineageStart()
+      res.set('Cache-Control', 'no-store').json({
+        available: !!(files && pdf),
+        sets: documentSets.list(),
+        plans: documentSets.planDefaults(lineage),
+        generated: documentSets.generated(lineage),
+      })
+    })
+    .put('/_api/document-sets/:id', authenticate, admin, async (req, res) => {
+      const tools = documentTools(res)
+      if (!tools) return
+      const revision: unknown = req.body?.revision
+      if (revision !== null && !isDraftRevision(revision)) {
+        res.status(400).json({ error: 'Expected the document set’s revision' })
+        return
+      }
+      const read = await withDocuments(res, () =>
+        readDocumentSet(tools.files, req.body),
+      )
+      if (!read) return
+      const id = String(req.params['id'])
+      const { user } = req as Authed
+      const saved = audit.write(record => {
+        const before = documentSets.find(id)
+        if (!documentSets.save(id, read.done, revision, user.id)) return false
+        record(user, {
+          action: before ? 'document_set.changed' : 'document_set.added',
+          subject: id,
+          label: read.done.name,
+          note: read.done.files.map(f => f.name).join(', '),
+          before,
+          after: read.done,
+        })
+        return true
+      })
+      if (!saved) {
+        setConflict(res)
+        return
+      }
+      res.json(documentSets.find(id))
+    })
+    .delete('/_api/document-sets/:id', authenticate, admin, (req, res) => {
+      const id = String(req.params['id'])
+      const revision: unknown = req.body?.revision
+      const removed = audit.write(record => {
+        const before = documentSets.find(id)
+        if (
+          !before ||
+          !isDraftRevision(revision) ||
+          !documentSets.remove(id, revision)
+        )
+          return false
+        record((req as Authed).user, {
+          action: 'document_set.deleted',
+          subject: id,
+          label: before.name,
+          before,
+        })
+        return true
+      })
+      if (!removed) {
+        setConflict(res)
+        return
+      }
+      res.sendStatus(204)
+    })
+    .post(
+      '/_api/document-sets/preview',
+      authenticate,
+      admin,
+      async (req, res) => {
+        const tools = documentTools(res)
+        if (!tools) return
+        const { kind, name, md5 } = req.body ?? {}
+        if (
+          !isDraftKind(kind) ||
+          typeof name !== 'string' ||
+          typeof md5 !== 'string'
+        ) {
+          res.status(400).json({ error: 'Expected a file and its type' })
+          return
+        }
+        const made = await withDocuments(res, () =>
+          previewTemplate(
+            tools.files,
+            tools.pdf,
+            inspectFile(tools.files, kind, { name, md5 }),
+          ),
+        )
+        if (!made) return
+        res
+          .set('Cache-Control', 'private, no-store')
+          .type('application/pdf')
+          .send(made.done)
+      },
+    )
+    .put(
+      '/_api/document-sets/plan/:id/:kind',
+      authenticate,
+      admin,
+      (req, res) => {
+        const planId = String(req.params['id'])
+        const kind = req.params['kind']
+        const { basedOn, setId } = req.body ?? {}
+        const row = latest()
+        if (!row || !inCurrentLineage(row, basedOn)) {
+          capTableConflict(res)
+          return
+        }
+        const plan = row.package.stockPlans.find(p => p.id === planId)
+        if (!plan || (kind !== 'stock' && kind !== 'equity_compensation')) {
+          res.status(404).json({ error: 'No such plan' })
+          return
+        }
+        const set =
+          typeof setId === 'string' ? documentSets.find(setId) : undefined
+        if (setId !== null && set?.kind !== kind) {
+          res.status(422).json({ error: 'The document set no longer exists' })
+          return
+        }
+        audit.write(record => {
+          documentSets.setPlanDefault(row.lineage, planId, kind, setId)
+          record((req as Authed).user, {
+            action: 'plan_document_set.changed',
+            subject: planId,
+            label: plan.plan_name,
+            note: `${kind === 'stock' ? 'Stock' : 'Awards'}: ${set?.name ?? 'None'}`,
+          })
+        })
+        res.json(documentSets.planDefaults(row.lineage))
+      },
+    )
+    .post(
+      '/_api/securities/:id/documents',
+      authenticate,
+      admin,
+      async (req, res) => {
+        const { basedOn, setId, customFields = {} } = req.body ?? {}
+        if (
+          typeof setId !== 'string' ||
+          !customFields ||
+          typeof customFields !== 'object' ||
+          Object.values(customFields).some(v => typeof v !== 'string')
+        ) {
+          res
+            .status(400)
+            .json({ error: 'Expected a document set and its custom fields' })
+          return
+        }
+        const row = observedVersion(basedOn, res)
+        if (!row) return
+        const id = String(req.params['id'])
+        const issuance = issuanceOf(row.package, id)
+        if (!issuance) {
+          res.status(404).json({ error: 'No such security' })
+          return
+        }
+        if (!unaccepted(row.package).some(tx => tx.security_id === id)) {
+          res.status(409).json({
+            error:
+              'The security is no longer awaiting acceptance, so its documents can’t be replaced. Attach an amendment instead.',
+          })
+          return
+        }
+        const previous = documentSets.generated(row.lineage)[id]
+        const replaced = new Set(previous?.documentIds)
+        const base = {
+          ...row.package,
+          documents: row.package.documents.filter(
+            doc => !replaced.has(String(doc.id)),
+          ),
+        }
+        const attached = await attachGenerated(
+          res,
+          base,
+          issuance,
+          setId,
+          customFields,
+        )
+        if (!attached) return
+        const { user } = req as Authed
+        const seq = audit.write(record => {
+          if (latest()?.seq !== row.seq) return undefined
+          const seq = saveVersion(
+            attached.pkg,
+            `Generated ${issuance.custom_id}’s documents`,
+            user.id,
+            false,
+          )
+          for (const doc of row.package.documents) {
+            if (!replaced.has(String(doc.id))) continue
+            record(user, {
+              action: 'document.removed',
+              subject: String(doc.id),
+              label: documentName(doc),
+              packageSeq: seq,
+            })
+          }
+          recordGenerated(
+            user,
+            row.lineage,
+            id,
+            attached.added,
+            attached.generated,
+            seq,
+            record,
+          )
+          return seq
+        })
+        if (seq === undefined) {
+          capTableConflict(res)
+          return
+        }
+        res.json({ seq, package: attached.pkg })
+      },
+    )
     .get('/_api/rounds', authenticate, admin, (req, res) => {
       const row = latest()
       const basedOn = req.query['basedOn']

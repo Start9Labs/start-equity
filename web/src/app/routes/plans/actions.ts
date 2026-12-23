@@ -27,8 +27,10 @@ import { filter } from 'rxjs'
 import { EVENT } from '../../components/event'
 import { OBJECT_FORM } from '../../components/object-form'
 import { OPTION_TERMS } from '../../components/option-terms'
+import { PLAN_DOCUMENT_SETS } from '../../components/plan-document-sets'
 import { REPURCHASE_TERMS } from '../../components/repurchase-terms'
 import { CapTableService, ledgerToday } from '../../services/cap-table.service'
+import { DocumentSetsService } from '../../services/document-sets.service'
 
 interface WindowsPreview {
   basedOn: number
@@ -50,6 +52,9 @@ interface WindowsPreview {
         </button>
         <button tuiOption (click)="repurchaseTerms()">Repurchase terms</button>
         <button tuiOption (click)="optionTerms()">Option terms</button>
+        @if (sets.sets()?.length) {
+          <button tuiOption (click)="documentSets()">Document sets</button>
+        }
         @if (windowsPreview(); as preview) {
           <button tuiOption (click)="applyWindows(preview)">
             Record windows on options without any
@@ -73,6 +78,7 @@ export class PlanActions {
     () => this.service.stockPlans().get(this.planId())?.plan_name ?? '',
   )
 
+  protected readonly sets = inject(DocumentSetsService)
   protected readonly plan = computed(() =>
     this.service.snapshot()?.stockPlans.get(this.planId()),
   )
@@ -125,6 +131,14 @@ export class PlanActions {
             recordedOptionTerms(this.service.optionTerms(), this.planId()) ??
             null,
         },
+      })
+      .subscribe()
+  }
+
+  protected documentSets() {
+    this.dialogs
+      .open(PLAN_DOCUMENT_SETS, {
+        data: { id: this.planId(), name: this.name() },
       })
       .subscribe()
   }

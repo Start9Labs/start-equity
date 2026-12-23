@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { createApp } from './app.ts'
 import { openDatabase } from './db.ts'
 import { smtpMailer } from './mail.ts'
+import { libreOffice } from './pdf.ts'
 import { ssoClient, ssoSettings } from './sso.ts'
 
 const port = Number(process.env['PORT'] ?? 3000)
@@ -17,6 +18,7 @@ createApp(openDatabase(data), {
   mailer: smtpMailer(process.env),
   publicOrigin: process.env['PUBLIC_ORIGIN'],
   files: join(data, 'documents'),
+  pdf: libreOffice(),
   sso: (settings => settings && { settings, client: ssoClient(settings) })(
     ssoSettings(process.env),
   ),

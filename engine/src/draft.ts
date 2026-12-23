@@ -68,7 +68,17 @@ export interface DraftValue {
   timing: 'POST_MONEY' | 'PRE_MONEY'
   mfn: boolean
   seniority: string
+  /** The document set to generate at issuance, or empty for none. Absent on older drafts. */
+  document_set_id?: string
+  /** Values of the set's custom fields. Absent on older drafts. */
+  custom_fields?: Record<string, string>
 }
+
+const ADDED_FIELDS: ReadonlySet<string> = new Set([
+  'early_exercisable',
+  'document_set_id',
+  'custom_fields',
+] satisfies (keyof DraftValue)[])
 
 export const emptyDraft = (
   kind: SecurityKind,
@@ -95,6 +105,8 @@ export const emptyDraft = (
   timing: 'POST_MONEY',
   mfn: false,
   seniority: '1',
+  document_set_id: '',
+  custom_fields: {},
 })
 
 export const isDraftKind = (kind: unknown): kind is SecurityKind =>
@@ -125,7 +137,10 @@ export function isDraftValue(value: unknown): value is DraftValue {
     Object.entries(emptyDraft(kind, '')).every(
       ([key, initial]) =>
         typeof fields[key] === typeof initial ||
-        (key === 'early_exercisable' && fields[key] === undefined),
+        (ADDED_FIELDS.has(key) && fields[key] === undefined),
+    ) &&
+    Object.values(fields['custom_fields'] ?? {}).every(
+      value => typeof value === 'string',
     )
   )
 }
@@ -161,7 +176,8 @@ const dateProblem = (label: string, value: string, required: boolean) =>
 
 /** An editable field, or the exercise window of a termination type. */
 export type DraftField =
-  Exclude<keyof DraftValue, 'kind' | 'windows'> | TerminationWindow['reason']
+  | Exclude<keyof DraftValue, 'kind' | 'windows' | 'custom_fields'>
+  | TerminationWindow['reason']
 
 function checkDraftIso(
   pkg: Package,

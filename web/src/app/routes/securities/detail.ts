@@ -18,6 +18,7 @@ import {
   isReversible,
   isSar,
   issuanceFields,
+  issuanceOf,
   MODIFICATION_REASONS,
   recordedConditions,
   type DocumentTarget,
@@ -25,6 +26,7 @@ import {
   type SecurityTransaction,
   type SecurityView,
 } from '@start-equity/engine'
+import { documentValues } from '@start-equity/engine/document-fields'
 import { TuiTable } from '@taiga-ui/addon-table'
 import {
   TuiButton,
@@ -56,6 +58,10 @@ import {
   type InfoGroup,
   type InfoRow,
 } from '../../components/info-card'
+import {
+  GENERATE_DOCUMENTS,
+  type GenerateDocumentsData,
+} from '../../components/generate-documents'
 import { Iso } from '../../components/iso'
 import { rightText } from '../../components/repurchase-right'
 import { REPURCHASE_TERMS } from '../../components/repurchase-terms'
@@ -69,6 +75,7 @@ import {
 } from '../../pipes/labels'
 import { ApiService } from '../../services/api.service'
 import { CapTableService, ledgerToday } from '../../services/cap-table.service'
+import { DocumentSetsService } from '../../services/document-sets.service'
 import { SessionService } from '../../services/session.service'
 import { ExercisesService } from '../../services/exercises.service'
 import { UsersService } from '../../services/users.service'
@@ -282,6 +289,32 @@ const typeLabel = ({ kind, instrumentType }: SecurityView): string =>
             {{ request.requestedAt.slice(0, 10) }}: {{ request.reason }}
           </div>
         }
+      }
+      @if (documentsNotice(); as notice) {
+        <div
+          tuiNotification
+          [appearance]="notice.replaces ? 'warning' : 'info'"
+        >
+          <div tuiTitle>
+            {{
+              notice.replaces
+                ? 'The security has changed since its documents were generated'
+                : 'No documents are attached for the holder to accept'
+            }}
+            <span tuiSubtitle>
+              <button
+                tuiButton
+                appearance="secondary"
+                size="xs"
+                (click)="generate(notice)"
+              >
+                {{
+                  notice.replaces ? 'Generate them again' : 'Generate documents'
+                }}
+              </button>
+            </span>
+          </div>
+        </div>
       }
       <section [appInfoCard]="info()"></section>
 
@@ -608,6 +641,42 @@ export default class SecurityDetail {
   protected readonly security = computed(() =>
     this.service.securities()?.get(this.id()),
   )
+  private readonly sets = inject(DocumentSetsService)
+  /** Documents to generate while the security awaits acceptance: missing ones, or ones its terms no longer match. */
+  protected readonly documentsNotice = computed(
+    (): GenerateDocumentsData | undefined => {
+      const security = this.security()
+      const pkg = this.service.package()
+      const issuance = pkg && issuanceOf(pkg, this.id())
+      if (!security?.awaitingAcceptance || !pkg || !issuance) return undefined
+      const { customId, kind } = security
+      const made = this.sets.generated()[this.id()]
+      const attached = new Set(
+        this.service.documents(this.documentTarget()).map(doc => doc.id),
+      )
+      const base = { securityId: this.id(), customId, kind }
+      if (!made?.documentIds.some(id => attached.has(id)))
+        return !attached.size && this.sets.sets()?.some(s => s.kind === kind)
+          ? {
+              ...base,
+              setId: made?.setId ?? '',
+              customFields: made?.customFields ?? {},
+              replaces: false,
+            }
+          : undefined
+      const now = documentValues(pkg, issuance, made.customFields)
+      return Object.entries(made.values).some(
+        ([name, value]) => now.get(name) !== value,
+      )
+        ? {
+            ...base,
+            setId: made.setId ?? '',
+            customFields: made.customFields,
+            replaces: true,
+          }
+        : undefined
+    },
+  )
   protected readonly rightText = rightText
   protected readonly repurchase = computed(() => {
     const pkg = this.service.package()
@@ -915,6 +984,10 @@ export default class SecurityDetail {
 
   constructor() {
     if (this.session.user()?.role === 'admin') void this.users.load()
+  }
+
+  protected generate(data: GenerateDocumentsData) {
+    this.dialogs.open(GENERATE_DOCUMENTS, { data }).subscribe()
   }
 
   protected inviteToAccept(stakeholderId: string) {

@@ -26,6 +26,10 @@
       "types": "./dist/option-terms.d.ts",
       "import": "./dist/option-terms.js"
     },
+    "./document-fields": {
+      "types": "./dist/document-fields.d.ts",
+      "import": "./dist/document-fields.js"
+    },
     "./repurchase": {
       "types": "./dist/repurchase.d.ts",
       "import": "./dist/repurchase.js"

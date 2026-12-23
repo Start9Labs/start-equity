@@ -16,6 +16,7 @@ How to work in this repo, for humans and AI agents alike. `ARCHITECTURE.md` says
 
 - Node 24
 - Docker, to build the image or run the compose stack
+- LibreOffice Writer and fontconfig, only to make documents from templates outside the image: the server runs `soffice` and `fc-list` from the `PATH`
 - For frontend work, a clone of [`start-technologies`](https://github.com/Start9Labs/start-technologies) as a sibling of this repo: `.claude/skills/start9-frontend` is a symlink into it and carries the house style for every Angular + Taiga UI component here. It dangles harmlessly without the sibling.
 
 ## Setup

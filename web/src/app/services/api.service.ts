@@ -11,6 +11,7 @@ import type {
   ObjectKind,
   Package,
   SecurityIssuance,
+  SecurityKind,
   TerminationInput,
   Transaction,
 } from '@start-equity/engine'
@@ -123,6 +124,52 @@ export interface RoundEdit {
 export interface IssuedDraft {
   seq: number
   issuance: SecurityIssuance
+  /** The documents generated and attached with it. */
+  documents: Document[]
+}
+
+/** Templates and PDFs issued together, for one kind of security. */
+export interface DocumentSet {
+  id: string
+  kind: SecurityKind
+  name: string
+  files: {
+    name: string
+    md5: string
+    format: 'docx' | 'odt' | 'pdf'
+    /** The fields it names. */
+    fields: string[]
+  }[]
+  revision: number
+}
+
+export interface DocumentSetEdit extends Pick<
+  DocumentSet,
+  'id' | 'kind' | 'name'
+> {
+  files: { name: string; md5: string }[]
+  /** Null for a new set. */
+  revision: number | null
+}
+
+/** What a security's documents were made from. */
+export interface GeneratedDocuments {
+  /** Null once the set is deleted. */
+  setId: string | null
+  customFields: Record<string, string>
+  /** The value each field had. */
+  values: Record<string, string>
+  documentIds: string[]
+}
+
+export interface DocumentSets {
+  /** Whether the server can turn templates into documents. */
+  available: boolean
+  sets: DocumentSet[]
+  /** Each plan's default sets, by kind of security. */
+  plans: Record<string, Partial<Record<SecurityKind, string>>>
+  /** By security ID. */
+  generated: Record<string, GeneratedDocuments>
 }
 
 /** One recorded change: who made it, when, and to what. */
@@ -316,6 +363,27 @@ export abstract class ApiService {
   abstract saveDraft(edit: DraftEdit, basedOn: number): Promise<void>
   abstract deleteDraft(id: string, revision: number): Promise<void>
   abstract issueDraft(edit: DraftEdit, basedOn: number): Promise<IssuedDraft>
+  abstract documentSets(): Promise<DocumentSets>
+  abstract saveDocumentSet(edit: DocumentSetEdit): Promise<DocumentSet>
+  abstract deleteDocumentSet(id: string, revision: number): Promise<void>
+  /** An uploaded template as a PDF, each field showing its label. */
+  abstract previewTemplate(
+    kind: SecurityKind,
+    file: { name: string; md5: string },
+  ): Promise<Blob>
+  abstract setPlanDocumentSet(
+    planId: string,
+    kind: 'stock' | 'equity_compensation',
+    setId: string | null,
+    basedOn: number,
+  ): Promise<DocumentSets['plans']>
+  /** Makes an unaccepted security's documents at version `basedOn`, replacing earlier ones. */
+  abstract generateDocuments(
+    securityId: string,
+    setId: string,
+    customFields: Record<string, string>,
+    basedOn: number,
+  ): Promise<CapTableVersion>
   abstract rounds(basedOn: number, signal?: AbortSignal): Promise<Round[]>
   abstract createRound(
     edit: RoundEdit,
@@ -629,6 +697,64 @@ export class LiveApiService implements ApiService {
       ...edit,
       basedOn,
     })
+  }
+
+  documentSets(): Promise<DocumentSets> {
+    return this.call('GET', '/_api/document-sets')
+  }
+
+  saveDocumentSet({ id, ...edit }: DocumentSetEdit): Promise<DocumentSet> {
+    return this.call(
+      'PUT',
+      `/_api/document-sets/${encodeURIComponent(id)}`,
+      edit,
+    )
+  }
+
+  deleteDocumentSet(id: string, revision: number): Promise<void> {
+    return this.call(
+      'DELETE',
+      `/_api/document-sets/${encodeURIComponent(id)}`,
+      { revision },
+    )
+  }
+
+  async previewTemplate(
+    kind: SecurityKind,
+    { name, md5 }: { name: string; md5: string },
+  ): Promise<Blob> {
+    const res = await this.request('/_api/document-sets/preview', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ kind, name, md5 }),
+    })
+    return res.blob()
+  }
+
+  setPlanDocumentSet(
+    planId: string,
+    kind: 'stock' | 'equity_compensation',
+    setId: string | null,
+    basedOn: number,
+  ): Promise<DocumentSets['plans']> {
+    return this.call(
+      'PUT',
+      `/_api/document-sets/plan/${encodeURIComponent(planId)}/${kind}`,
+      { setId, basedOn },
+    )
+  }
+
+  generateDocuments(
+    securityId: string,
+    setId: string,
+    customFields: Record<string, string>,
+    basedOn: number,
+  ): Promise<CapTableVersion> {
+    return this.call(
+      'POST',
+      `/_api/securities/${encodeURIComponent(securityId)}/documents`,
+      { setId, customFields, basedOn },
+    )
   }
 
   rounds(basedOn: number, signal?: AbortSignal): Promise<Round[]> {
