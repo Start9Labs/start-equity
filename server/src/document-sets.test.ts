@@ -11,7 +11,7 @@ import {
   type Package,
 } from '@start-equity/engine'
 import { referenceCompany } from '@start-equity/engine/fixture/reference-company'
-import { PDFDocument } from '@cantoo/pdf-lib'
+import { PDFDocument, StandardFonts } from '@cantoo/pdf-lib'
 import { createApp } from './app.ts'
 import { setUser } from './auth.ts'
 import { openDatabase } from './db.ts'
@@ -33,9 +33,9 @@ setUser(db, 'viewer', PASSWORD, 'viewer')
 const data = mkdtempSync(join(tmpdir(), 'start-equity-'))
 const app = createApp(db, {
   files: join(data, 'documents'),
-  async fill(bytes, values) {
+  async fill(input, values) {
     await whileConverting()
-    return fillPdf(bytes, values)
+    return fillPdf(input, values)
   },
 }).listen(0)
 after(() => {
@@ -129,20 +129,30 @@ const agreement = {
     ),
   ),
 }
-const plan = { name: 'Plan.pdf', md5: await upload(await template('The plan')) }
+const plan = {
+  name: 'Plan.pdf',
+  md5: await upload(await template('The plan')),
+  attachUnchanged: true,
+}
 const set = { kind: 'stock', name: 'US stock', files: [agreement, plan] }
 
 test('an admin saves a set once its files are readable and name known fields', async () => {
   assert.equal((await save('set', set)).status, 200)
   assert.deepEqual((await sets()).sets[0]!.files, [
-    {
-      ...agreement,
-      fields: ['quantity', 'custom_title', 'holder_name'],
-      unreadable: false,
-    },
-    { ...plan, fields: [], unreadable: false },
+    { ...agreement, fields: ['quantity', 'custom_title', 'holder_name'] },
+    { ...plan, fields: [] },
   ])
   assert.equal((await save('set', set)).status, 409)
+  assert.match(
+    await errorOf(
+      await save('fieldless', {
+        ...set,
+        files: [{ ...plan, attachUnchanged: false }],
+      }),
+      422,
+    ),
+    /No fillable fields found/,
+  )
   const unknown = await upload(await template('{{shares}}'))
   assert.match(
     await errorOf(
@@ -166,6 +176,32 @@ test('an admin saves a set once its files are readable and name known fields', a
       .status,
     403,
   )
+})
+
+test('unreadable PDFs need an unchanged attachment choice', async () => {
+  const document = await PDFDocument.create()
+  const font = await document.embedFont(StandardFonts.Symbol)
+  document.addPage().drawText('α', { font })
+  const bytes = await document.save()
+  const file = { name: 'Plan appendix.pdf', md5: await upload(bytes) }
+  assert.match(
+    await errorOf(await save('appendix', { ...set, files: [file] }), 422),
+    /unreadable text/,
+  )
+  const unchanged = { ...file, attachUnchanged: true }
+  const saved = await save('appendix', { ...set, files: [unchanged] })
+  assert.equal(saved.status, 200)
+  assert.deepEqual(((await saved.json()) as DocumentSet).files, [
+    { ...unchanged, fields: [] },
+  ])
+  const preview = await call(
+    'POST',
+    '/document-sets/preview',
+    { kind: 'stock', ...unchanged },
+    admin,
+  )
+  assert.equal(preview.status, 200)
+  assert.deepEqual(new Uint8Array(await preview.arrayBuffer()), bytes)
 })
 
 test('a template previews with sample values', async () => {

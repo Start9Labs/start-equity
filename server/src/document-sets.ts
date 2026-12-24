@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import type { DatabaseSync } from 'node:sqlite'
 import {
   isDraftKind,
@@ -14,18 +14,15 @@ import {
   missingFieldsProblem,
   sampleValue,
   templateFieldProblem,
+  type DocumentSetPdf,
   type DocumentsSource,
 } from '@start-equity/engine/document-fields'
 import type { fileStore } from './files.ts'
-import { fillPdf, readFields, TemplateError } from './fill-pdf.ts'
+import { fillPdf, readFields, TemplateError, validatePdf } from './fill-pdf.ts'
 
-/** A PDF, attached as it is when it names no fields. */
-export interface DocumentSetFile {
-  name: string
-  md5: string
+/** A validated template or unchanged attachment. */
+export interface DocumentSetFile extends DocumentSetPdf {
   fields: string[]
-  /** Some of its text can't be read, so a field there would go unnoticed. */
-  unreadable: boolean
 }
 
 export interface DocumentSet {
@@ -58,31 +55,50 @@ const named = (name: string, error: unknown): never => {
   throw error
 }
 
-const bytesOf = (
-  files: Files,
-  { name, md5 }: { name: string; md5: string },
-) => {
+const pathOf = (files: Files, { name, md5 }: DocumentSetPdf) => {
   const path = files.find(md5)
   if (!path) throw new DocumentSetError(`${name}: no such uploaded file`)
-  return readFileSync(path)
+  return path
+}
+
+export function readFileChoice(input: unknown): DocumentSetPdf {
+  const file = (input ?? {}) as Record<string, unknown>
+  const { name, md5, attachUnchanged } = file
+  if (typeof name !== 'string' || !name.trim() || typeof md5 !== 'string')
+    throw new DocumentSetError('Expected each file’s name and checksum')
+  if (attachUnchanged !== undefined && typeof attachUnchanged !== 'boolean')
+    throw new DocumentSetError('Expected whether to attach the file unchanged')
+  return {
+    name: name.trim(),
+    md5: md5.toLowerCase(),
+    ...(attachUnchanged && { attachUnchanged }),
+  }
 }
 
 /** Reads the uploaded PDF and the fields it names for this kind of security. */
 export async function inspectFile(
   files: Files,
   kind: SecurityKind,
-  { name, md5 }: { name: string; md5: string },
+  file: DocumentSetPdf,
 ): Promise<DocumentSetFile> {
-  const bytes = bytesOf(files, { name, md5 })
+  const path = pathOf(files, file)
   try {
-    const { fields, unreadable } = await readFields(bytes)
+    if (file.attachUnchanged) {
+      await validatePdf(path)
+      return { ...file, fields: [] }
+    }
+    const fields = await readFields(path)
+    if (!fields.length)
+      throw new TemplateError(
+        'No fillable fields found. Choose Attach unchanged for a supporting PDF.',
+      )
     const problem = fields
       .map(field => templateFieldProblem(kind, field))
       .find(Boolean)
     if (problem) throw new TemplateError(problem)
-    return { name, md5, fields, unreadable }
+    return { ...file, fields }
   } catch (error) {
-    return named(name, error)
+    return named(file.name, error)
   }
 }
 
@@ -97,12 +113,8 @@ export async function readDocumentSet(
   if (!name.trim()) throw new DocumentSetError('Name is required')
   if (!listed.length) throw new DocumentSetError('Files are required')
   const read: DocumentSetFile[] = []
-  for (const file of listed as unknown[]) {
-    const { name, md5 } = (file ?? {}) as Record<string, unknown>
-    if (typeof name !== 'string' || !name.trim() || typeof md5 !== 'string')
-      throw new DocumentSetError('Expected each file’s name and checksum')
-    read.push(await inspectFile(files, kind, { name: name.trim(), md5 }))
-  }
+  for (const file of listed as unknown[])
+    read.push(await inspectFile(files, kind, readFileChoice(file)))
   const paths = read.map(({ name }) => pdfName(name).toLowerCase())
   const repeated = read.find((_, i) => paths.indexOf(paths[i]!) !== i)
   if (repeated)
@@ -115,16 +127,14 @@ export async function readDocumentSet(
 const pdfName = (name: string) =>
   `${name.replace(/\.pdf$/i, '').replace(/[\\/:\p{Cc}]/gu, '-')}.pdf`
 
-async function pdfOf(
-  files: Files,
+async function filledPdf(
+  path: string,
   file: DocumentSetFile,
   values: ReadonlyMap<string, string>,
   fill: Fill = fillPdf,
 ): Promise<Buffer> {
-  const bytes = bytesOf(files, file)
-  if (!file.fields.length) return bytes
   try {
-    return await fill(bytes, values)
+    return await fill(path, values)
   } catch (error) {
     return named(file.name, error)
   }
@@ -134,12 +144,16 @@ async function pdfOf(
 export const previewTemplate = (
   files: Files,
   file: DocumentSetFile,
-): Promise<Buffer> =>
-  pdfOf(
-    files,
-    file,
-    new Map(file.fields.map(field => [field, sampleValue(field)])),
-  )
+): Promise<Buffer> => {
+  const path = pathOf(files, file)
+  return file.fields.length
+    ? filledPdf(
+        path,
+        file,
+        new Map(file.fields.map(field => [field, sampleValue(field)])),
+      )
+    : readFile(path)
+}
 
 /** The set's documents for one security, stored as PDFs and ready to attach to its issuance. */
 export async function generateDocuments(
@@ -159,7 +173,10 @@ export async function generateDocuments(
   if (problem) throw new DocumentSetError(problem)
   const documents: Document[] = []
   for (const file of set.files) {
-    const { md5 } = files.put(await pdfOf(files, file, values, fill))
+    const path = pathOf(files, file)
+    const md5 = file.fields.length
+      ? files.put(await filledPdf(path, file, values, fill)).md5
+      : file.md5
     documents.push({
       id: randomUUID(),
       object_type: 'DOCUMENT',

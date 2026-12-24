@@ -11,7 +11,6 @@ import {
   TuiLabel,
   TuiLink,
   TuiLoader,
-  TuiNotification,
   TuiNotificationService,
   TuiTextfield,
   TuiTitle,
@@ -129,6 +128,7 @@ type Row = ReturnType<DocumentSetsPage['rows']>[number]
           A value gets the space its field takes up, and shrinks to fit. Widen a
           field with underscores for long values:
           <code>{{ wide }}</code>
+          Preview shows how a file comes out with long values.
         </p>
         <p>
           For a value StartEquity doesn’t keep, name a field yourself, and each
@@ -201,7 +201,6 @@ type Row = ReturnType<DocumentSetsPage['rows']>[number]
     TuiLabel,
     TuiLink,
     TuiLoader,
-    TuiNotification,
     TuiSelect,
     TuiTable,
     TuiTextfield,
@@ -229,9 +228,10 @@ export default class DocumentSetsPage {
         set,
         kind: DRAFT_KINDS[set.kind],
         files: set.files
-          .map(
-            ({ name, fields, unreadable }) =>
-              `${name} (${fields.length || 'no'} field${fields.length === 1 ? '' : 's'}${unreadable ? ', some text unreadable' : ''})`,
+          .map(({ name, fields, attachUnchanged }) =>
+            attachUnchanged
+              ? `${name} (attached unchanged)`
+              : `${name} (${fields.length} field${fields.length === 1 ? '' : 's'})`,
           )
           .join(', '),
       }))

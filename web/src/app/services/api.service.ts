@@ -28,7 +28,10 @@ import type {
   OptionTerms,
   OptionTermsBook,
 } from '@start-equity/engine/option-terms'
-import type { DocumentsSource } from '@start-equity/engine/document-fields'
+import type {
+  DocumentSetPdf,
+  DocumentsSource,
+} from '@start-equity/engine/document-fields'
 import type { RoundModel } from '@start-equity/engine/round'
 
 export type Role = 'admin' | 'viewer' | 'holder'
@@ -134,14 +137,7 @@ export interface DocumentSet {
   id: string
   kind: SecurityKind
   name: string
-  files: {
-    name: string
-    md5: string
-    /** The fields it names. */
-    fields: string[]
-    /** Some of its text can't be read, so a field there would go unnoticed. */
-    unreadable: boolean
-  }[]
+  files: (DocumentSetPdf & { fields: string[] })[]
   revision: number
 }
 
@@ -149,7 +145,7 @@ export interface DocumentSetEdit extends Pick<
   DocumentSet,
   'id' | 'kind' | 'name'
 > {
-  files: { name: string; md5: string }[]
+  files: DocumentSetPdf[]
   /** Null for a new set. */
   revision: number | null
 }
@@ -370,7 +366,7 @@ export abstract class ApiService {
   /** An uploaded template filled with sample values. */
   abstract previewTemplate(
     kind: SecurityKind,
-    file: { name: string; md5: string },
+    file: DocumentSetPdf,
   ): Promise<Blob>
   abstract setPlanDocumentSet(
     planId: string,
@@ -722,12 +718,12 @@ export class LiveApiService implements ApiService {
 
   async previewTemplate(
     kind: SecurityKind,
-    { name, md5 }: { name: string; md5: string },
+    file: DocumentSetPdf,
   ): Promise<Blob> {
     const res = await this.request('/_api/document-sets/preview', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ kind, name, md5 }),
+      body: JSON.stringify({ kind, ...file }),
     })
     return res.blob()
   }

@@ -153,6 +153,8 @@ interface Font {
 // Windows-1252's own characters between 0x80 and 0x9f.
 const WIN_ANSI = '€\ufffd‚ƒ„…†‡ˆ‰Š‹Œ\ufffdŽ\ufffd\ufffd‘’“”•–—˜™š›œ\ufffdžŸ'
 
+const MAC_ROMAN = new TextDecoder('macintosh')
+
 function toUnicode(cmap: string): Map<number, string> {
   const map = new Map<number, string>()
   const text = (digits: string) =>
@@ -204,6 +206,7 @@ function readFont(context: PDFContext, dict: PDFDict): Font {
       ? toUnicode(latin1(decodePDFRawStream(cmap).decode()))
       : new Map<number, string>()
 
+  const encoding = look(dict, 'Encoding')
   const descendants = look(dict, 'DescendantFonts')
   if (descendants instanceof PDFArray) {
     const font = context.lookup(descendants.get(0))
@@ -235,33 +238,32 @@ function readFont(context: PDFContext, dict: PDFDict): Font {
     return {
       name,
       bytesPerCode: 2,
-      text: code => unicode.get(code) ?? '\ufffd',
+      text: code =>
+        encoding === PDFName.of('Identity-H')
+          ? (unicode.get(code) ?? '\ufffd')
+          : '\ufffd',
       width: code => widths.get(code) ?? standard,
     }
   }
 
-  const encoding = look(dict, 'Encoding')
   const first = numberOf(dict.get(PDFName.of('FirstChar'))) ?? 0
   const widths = look(dict, 'Widths')
   const descriptor = look(dict, 'FontDescriptor')
-  const flags =
-    descriptor instanceof PDFDict
-      ? (numberOf(descriptor.get(PDFName.of('Flags'))) ?? 0)
-      : 0
-  // Without a map, only a standard encoding of a font that isn't symbolic says what its codes mean.
-  const known =
-    encoding instanceof PDFName || (encoding === undefined && !(flags & 4))
+  const winAnsi = encoding === PDFName.of('WinAnsiEncoding')
+  const macRoman = encoding === PDFName.of('MacRomanEncoding')
   const missing =
     (descriptor instanceof PDFDict &&
       numberOf(descriptor.get(PDFName.of('MissingWidth')))) ||
     0
   const text = (code: number) =>
     unicode.get(code) ??
-    (!known
-      ? '\ufffd'
-      : code >= 0x80 && code < 0xa0
-        ? WIN_ANSI[code - 0x80]!
-        : String.fromCharCode(code))
+    (macRoman
+      ? MAC_ROMAN.decode(Uint8Array.of(code))
+      : !winAnsi
+        ? '\ufffd'
+        : code >= 0x80 && code < 0xa0
+          ? WIN_ANSI[code - 0x80]!
+          : String.fromCharCode(code))
 
   return {
     name,
@@ -335,6 +337,7 @@ export function pageText(page: PDFPage) {
   const parsed = [...operations(source)]
   const glyphs: Glyph[] = []
   const fonts = new Map<PDFDict, Font>()
+  let unreadable = false
 
   const resource = (from: PDFDict | undefined, kind: string, name: string) => {
     const group = context.lookup(from?.get(PDFName.of(kind)))
@@ -363,7 +366,12 @@ export function pageText(page: PDFPage) {
     }
     const show = (items: Operand[], operation: number) => {
       const { font, size, scale } = state
-      if (!font) return
+      if (!font) {
+        unreadable ||= items.some(
+          item => item instanceof Uint8Array && !!item.length,
+        )
+        return
+      }
       let index = 0
       for (const item of items) {
         if (typeof item === 'number') {
@@ -371,6 +379,7 @@ export function pageText(page: PDFPage) {
           continue
         }
         if (!(item instanceof Uint8Array)) continue
+        unreadable ||= item.length % font.bytesPerCode !== 0
         for (
           let i = 0;
           i + font.bytesPerCode <= item.length;
@@ -387,8 +396,10 @@ export function pageText(page: PDFPage) {
             multiply([1, 0, 0, 1, 0, state.rise], text),
             state.matrix,
           )
+          const character = font.text(code)
+          unreadable ||= character.includes('\ufffd')
           glyphs.push({
-            text: font.text(code),
+            text: character,
             x: at[4],
             y: at[5],
             end: at[4] + drawn * at[0],
@@ -593,5 +604,5 @@ export function pageText(page: PDFPage) {
     )
   }
 
-  return { glyphs, erase }
+  return { glyphs, erase, unreadable }
 }

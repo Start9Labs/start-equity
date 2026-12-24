@@ -130,6 +130,7 @@ import {
   inspectFile,
   previewTemplate,
   readDocumentSet,
+  readFileChoice,
   type DocumentSet,
   type Fill,
 } from './document-sets.ts'
@@ -2727,18 +2728,15 @@ export function createApp(
       async (req, res) => {
         const stored = documentFiles(res)
         if (!stored) return
-        const { kind, name, md5 } = req.body ?? {}
-        if (
-          !isDraftKind(kind) ||
-          typeof name !== 'string' ||
-          typeof md5 !== 'string'
-        ) {
-          res.status(400).json({ error: 'Expected a file and its type' })
+        const { kind } = req.body ?? {}
+        if (!isDraftKind(kind)) {
+          res.status(400).json({ error: 'Expected a type of security' })
           return
         }
-        const made = await withDocuments(res, () =>
-          inspectFile(stored, kind, { name, md5 }).then(file =>
-            previewTemplate(stored, file),
+        const made = await withDocuments(res, async () =>
+          previewTemplate(
+            stored,
+            await inspectFile(stored, kind, readFileChoice(req.body)),
           ),
         )
         if (!made) return

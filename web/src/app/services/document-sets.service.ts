@@ -7,6 +7,7 @@ import {
   Service,
 } from '@angular/core'
 import type { SecurityKind } from '@start-equity/engine'
+import type { DocumentSetPdf } from '@start-equity/engine/document-fields'
 import {
   ApiService,
   type DocumentSetEdit,
@@ -94,11 +95,7 @@ export class DocumentSetsService {
     this.capTable.acceptPackage(pkg, seq)
   }
 
-  /** Downloads a template filled with sample values. */
-  async preview(
-    kind: SecurityKind,
-    file: { name: string; md5: string },
-  ): Promise<void> {
+  async preview(kind: SecurityKind, file: DocumentSetPdf): Promise<void> {
     const link = this.document.createElement('a')
     link.href = URL.createObjectURL(await this.api.previewTemplate(kind, file))
     link.download = `${file.name.replace(/\.\w+$/, '')} preview.pdf`

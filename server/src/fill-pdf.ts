@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import {
   isMainThread,
   parentPort,
@@ -116,7 +117,10 @@ async function open(bytes: Uint8Array): Promise<PDFDocument> {
     )
   let document: PDFDocument
   try {
-    document = await PDFDocument.load(bytes, { updateMetadata: false })
+    document = await PDFDocument.load(bytes, {
+      updateMetadata: false,
+      throwOnInvalidObject: true,
+    })
     document.getPages()
   } catch (error) {
     throw new TemplateError(
@@ -129,6 +133,7 @@ async function open(bytes: Uint8Array): Promise<PDFDocument> {
     throw new TemplateError(
       'The PDF is password-protected. Export it without a password.',
     )
+  if (!document.getPageCount()) throw new TemplateError('The PDF has no pages')
   return document
 }
 
@@ -142,23 +147,16 @@ const scan = (document: PDFDocument) =>
       }
     }
     const content = read()
+    if (content.unreadable)
+      throw new TemplateError(
+        `Page ${i + 1} has unreadable text. Export it with embedded, selectable text, or choose Attach unchanged if it has no fields to fill.`,
+      )
     return { page, content, ...findFields(content.glyphs, i + 1) }
   })
 
-/** What a PDF names, and whether it has text whose characters can't be known. */
-export interface PdfFields {
-  fields: string[]
-  unreadable: boolean
-}
-
-async function read(bytes: Uint8Array): Promise<PdfFields> {
+async function read(bytes: Uint8Array): Promise<string[]> {
   const pages = scan(await open(bytes))
-  return {
-    fields: [...new Set(pages.flatMap(p => p.fields.map(field => field.name)))],
-    unreadable: pages.some(p =>
-      p.content.glyphs.some(glyph => glyph.text.includes('\ufffd')),
-    ),
-  }
+  return [...new Set(pages.flatMap(p => p.fields.map(field => field.name)))]
 }
 
 /** Drops every object nothing refers to: replaced page contents would still spell their fields. */
@@ -277,68 +275,91 @@ async function fill(
   return document.save()
 }
 
-type Task =
-  | { kind: 'read'; bytes: Uint8Array }
-  | { kind: 'fill'; bytes: Uint8Array; values: ReadonlyMap<string, string> }
+type Input = string | Uint8Array
+type Task = { input: Input } & (
+  | { kind: 'read' }
+  | { kind: 'validate' }
+  | { kind: 'fill'; values: ReadonlyMap<string, string> }
+)
 type Outcome<T> = { done: T } | { problem: string }
 
 const TIMEOUT_MS = 30_000
+let queue: Promise<unknown> = Promise.resolve()
 
-/** Runs in a thread of its own, so a PDF that takes too long or too much memory can't stall the server. */
-const inWorker = <T>(task: Task) =>
-  new Promise<T>((resolve, reject) => {
-    const worker = new Worker(new URL(import.meta.url), {
-      workerData: task,
-      execArgv: [],
-      resourceLimits: { maxOldGenerationSizeMb: 512 },
-    })
-    const settle = (finish: () => void) => {
-      clearTimeout(timer)
-      void worker.terminate()
-      finish()
-    }
-    const timer = setTimeout(
-      () =>
-        settle(() =>
-          reject(new TemplateError('The PDF takes too long to process')),
-        ),
-      TIMEOUT_MS,
-    )
-    worker.once('message', (outcome: Outcome<T>) =>
-      settle(() =>
+async function runWorker<T>(task: Task): Promise<T> {
+  const worker = new Worker(new URL(import.meta.url), {
+    workerData: task,
+    execArgv: [],
+    resourceLimits: { maxOldGenerationSizeMb: 512 },
+  })
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await new Promise<T>((resolve, reject) => {
+      timer = setTimeout(
+        () => reject(new TemplateError('The PDF takes too long to process')),
+        TIMEOUT_MS,
+      )
+      worker.once('message', (outcome: Outcome<T>) =>
         'done' in outcome
           ? resolve(outcome.done)
           : reject(new TemplateError(outcome.problem)),
-      ),
-    )
-    worker.once('error', (error: NodeJS.ErrnoException) =>
-      settle(() =>
+      )
+      worker.once('error', (error: NodeJS.ErrnoException) =>
         reject(
           error.code === 'ERR_WORKER_OUT_OF_MEMORY'
             ? new TemplateError('The PDF is too large to process')
             : error,
         ),
-      ),
-    )
-  })
+      )
+      worker.once('exit', () =>
+        reject(new TemplateError('PDF processing stopped before it finished')),
+      )
+    })
+  } finally {
+    clearTimeout(timer)
+    await worker.terminate()
+  }
+}
 
-/** The fields a PDF names, each once. */
-export const readFields = (bytes: Uint8Array): Promise<PdfFields> =>
-  inWorker({ kind: 'read', bytes })
+/** Runs one PDF job at a time, each once the worker before it has exited. */
+function inWorker<T>(task: Task): Promise<T> {
+  const job = queue.then(() => runWorker<T>(task))
+  queue = job.catch(() => {})
+  return job
+}
+
+/** The fields a PDF names, each once. Refuses unreadable page text. */
+export const readFields = (input: Input): Promise<string[]> =>
+  inWorker({ kind: 'read', input })
+
+/** Validates an unchanged attachment without interpreting its page text. */
+export const validatePdf = (input: Input): Promise<void> =>
+  inWorker({ kind: 'validate', input })
 
 /** The PDF with each field's own text taken out and its value drawn in the room that leaves. */
 export const fillPdf = async (
-  bytes: Uint8Array,
+  input: Input,
   values: ReadonlyMap<string, string>,
 ): Promise<Buffer> =>
-  Buffer.from(await inWorker<Uint8Array>({ kind: 'fill', bytes, values }))
+  Buffer.from(await inWorker<Uint8Array>({ kind: 'fill', input, values }))
+
+async function work(task: Task) {
+  const bytes =
+    typeof task.input === 'string' ? await readFile(task.input) : task.input
+  switch (task.kind) {
+    case 'read':
+      return read(bytes)
+    case 'validate':
+      await open(bytes)
+      return
+    case 'fill':
+      return fill(bytes, task.values)
+  }
+}
 
 if (!isMainThread && parentPort) {
-  const task = workerData as Task
   const port = parentPort
-  const work: Promise<unknown> =
-    task.kind === 'read' ? read(task.bytes) : fill(task.bytes, task.values)
-  work.then(
+  work(workerData as Task).then(
     done => port.postMessage({ done }),
     (error: unknown) => {
       if (!(error instanceof TemplateError)) throw error

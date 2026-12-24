@@ -6,10 +6,12 @@ import {
 } from '@angular/forms'
 import { WA_IS_MOBILE } from '@ng-web-apis/platform'
 import { MAX_DOCUMENT_BYTES, type SecurityKind } from '@start-equity/engine'
+import type { DocumentSetPdf } from '@start-equity/engine/document-fields'
 import { TuiTable } from '@taiga-ui/addon-table'
 import { tuiMarkControlAsTouchedAndValidate } from '@taiga-ui/cdk'
 import {
   TuiButton,
+  TuiCheckbox,
   type TuiDialogContext,
   TuiError,
   TuiInput,
@@ -46,8 +48,8 @@ import { DRAFT_KINDS } from '../drafts/labels'
           @if (existing) {
             Changes apply to documents generated from now on.
           } @else {
-            Fields in a PDF are filled in for each security. A PDF without
-            fields is attached as it is.
+            Fields in a PDF are filled in for each security. Choose Attach
+            unchanged for a supporting PDF.
           }
         </p>
       </hgroup>
@@ -80,6 +82,18 @@ import { DRAFT_KINDS } from '../drafts/labels'
               <tr>
                 <td tuiTd>
                   <span tuiFade>{{ file.name }}</span>
+                  <label tuiLabel>
+                    <input
+                      type="checkbox"
+                      tuiCheckbox
+                      [attr.aria-label]="'Attach ' + file.name + ' unchanged'"
+                      [disabled]="!!busy()"
+                      [ngModel]="!!file.attachUnchanged"
+                      [ngModelOptions]="{ standalone: true }"
+                      (ngModelChange)="attachUnchanged(file, $event)"
+                    />
+                    Attach unchanged
+                  </label>
                 </td>
                 <td tuiTd class="actions">
                   <button
@@ -157,6 +171,7 @@ import { DRAFT_KINDS } from '../drafts/labels'
   styles: `
     .actions {
       inline-size: 1%;
+      min-inline-size: max-content;
       text-align: end;
       white-space: nowrap;
     }
@@ -166,6 +181,7 @@ import { DRAFT_KINDS } from '../drafts/labels'
     ReactiveFormsModule,
     TuiButton,
     TuiButtonLoading,
+    TuiCheckbox,
     TuiChevron,
     TuiDataListWrapper,
     TuiError,
@@ -203,12 +219,11 @@ class DocumentSetDialog {
       },
     ],
   })
-  protected readonly files = signal<{ name: string; md5: string }[]>(
+  protected readonly files = signal<DocumentSetPdf[]>(
     this.existing?.files ?? [],
   )
-  /** What is running: an upload, the save, or a file's preview. */
   protected readonly busy = signal<
-    'uploading' | 'saving' | { name: string; md5: string } | null
+    'uploading' | 'saving' | DocumentSetPdf | null
   >(null)
   protected readonly error = signal('')
 
@@ -231,7 +246,15 @@ class DocumentSetDialog {
     this.files.update(list => list.filter(f => f !== file))
   }
 
-  protected preview(file: { name: string; md5: string }) {
+  protected attachUnchanged(file: DocumentSetPdf, attachUnchanged: boolean) {
+    this.files.update(list =>
+      list.map(entry =>
+        entry === file ? { ...entry, attachUnchanged } : entry,
+      ),
+    )
+  }
+
+  protected preview(file: DocumentSetPdf) {
     return this.run(file, () =>
       this.sets.preview(this.form.getRawValue().kind, file),
     )
@@ -249,7 +272,7 @@ class DocumentSetDialog {
         id: this.existing?.id ?? newEntityId(),
         revision: this.existing?.revision ?? null,
         ...this.form.getRawValue(),
-        files: this.files().map(({ name, md5 }) => ({ name, md5 })),
+        files: this.files(),
       })
       this.context.$implicit.complete()
     })

@@ -93,7 +93,7 @@ describe('filling a PDF', () => {
     const file = await pdf(
       'BT /F1 12 Tf 20 300 Td [«To {{hol» 30 «der_»] TJ «name}} of » Tj «Acme» Tj ET',
     )
-    assert.deepEqual((await readFields(file)).fields, ['holder_name'])
+    assert.deepEqual(await readFields(file), ['holder_name'])
     const acme = await find(file, 'Acme')
     const filled = await fillPdf(file, values({ holder_name: 'Zoë Li' }))
     const text = await textOf(filled)
@@ -169,7 +169,7 @@ describe('filling a PDF', () => {
     const file = await pdf(
       'BT /F1 12 Tf 14 TL 20 300 Td «{{vesting______________» Tj T* «________}} end» Tj ET',
     )
-    assert.deepEqual((await readFields(file)).fields, ['vesting'])
+    assert.deepEqual(await readFields(file), ['vesting'])
     const filled = await fillPdf(
       file,
       values({ vesting: 'Monthly over the first four years' }),
@@ -184,7 +184,7 @@ describe('filling a PDF', () => {
     const file = await pdf(
       'BT /F1 12 Tf 14 TL 20 300 Td «{{a}}» \' 0 0 «{{b}}» " 90 Tz 1 0 0 1 50 100 Tm «{{c}}» Tj ET % {{d}}\nBI /W 1 /H 1 ID {{e}} EI',
     )
-    assert.deepEqual((await readFields(file)).fields, ['a', 'b', 'c'])
+    assert.deepEqual(await readFields(file), ['a', 'b', 'c'])
     const filled = await fillPdf(file, values({ a: 'X', b: 'Y', c: 'Z' }))
     near((await find(filled, 'X')).y, 286)
     near((await find(filled, 'Y')).y, 272)
@@ -199,7 +199,7 @@ describe('filling a PDF', () => {
       color: rgb(1, 0, 0),
     })
     const file = await document.save()
-    assert.deepEqual((await readFields(file)).fields, ['holder_name'])
+    assert.deepEqual(await readFields(file), ['holder_name'])
     const { x, end } = await find(file, '{{holder_name}}')
     const helvetica = await document.embedFont(StandardFonts.Helvetica)
     near(
@@ -212,16 +212,13 @@ describe('filling a PDF', () => {
     const file = readFileSync(
       fileURLToPath(new URL('./fixture/libreoffice.pdf', import.meta.url)),
     )
-    assert.deepEqual(await readFields(file), {
-      fields: [
-        'company_name',
-        'holder_name',
-        'security_id',
-        'issue_date',
-        'custom_job_title',
-      ],
-      unreadable: false,
-    })
+    assert.deepEqual(await readFields(file), [
+      'company_name',
+      'holder_name',
+      'security_id',
+      'issue_date',
+      'custom_job_title',
+    ])
     const fields = {
       company_name: 'Acme, Inc.',
       holder_name: 'Zoë Müller',
@@ -261,7 +258,7 @@ describe('filling a PDF', () => {
     }
   })
 
-  test('says when text can’t be read', async () => {
+  test('refuses to fill a PDF whose text can’t be read', async () => {
     const document = await PDFDocument.load(
       await pdf('BT /F1 12 Tf 20 300 Td «{{quantity}}» Tj ET'),
     )
@@ -270,10 +267,35 @@ describe('filling a PDF', () => {
       .node.Resources()!
       .lookup(PDFName.of('Font'), PDFDict)
     fonts.lookup(PDFName.of('F1'), PDFDict).delete(PDFName.of('ToUnicode'))
-    assert.deepEqual(await readFields(await document.save()), {
-      fields: [],
-      unreadable: true,
+    const file = await document.save()
+    await assert.rejects(readFields(file), /unreadable text/)
+    await assert.rejects(
+      fillPdf(file, values({ quantity: '5' })),
+      /unreadable text/,
+    )
+  })
+
+  test('reads the Mac encoding, and takes jobs that arrive together in turn', async () => {
+    const document = await PDFDocument.create()
+    const page = document.addPage()
+    page.drawText('Caf\u00e9 {{quantity}}', {
+      font: await document.embedFont(StandardFonts.Helvetica),
     })
+    const file = await PDFDocument.load(await document.save())
+    const fonts = file
+      .getPage(0)
+      .node.Resources()!
+      .lookup(PDFName.of('Font'), PDFDict)
+    fonts
+      .lookup(fonts.keys()[0]!, PDFDict)
+      .set(PDFName.of('Encoding'), PDFName.of('MacRomanEncoding'))
+    const bytes = await file.save()
+    assert.deepEqual(
+      await Promise.all([1, 2, 3].map(() => readFields(bytes))),
+      [['quantity'], ['quantity'], ['quantity']],
+    )
+    // 0xe9 is é in Windows' encoding and È in the Mac's.
+    assert.match(await textOf(bytes), /^CafÈ /)
   })
 
   test('refuses what it can’t fill exactly', async () => {

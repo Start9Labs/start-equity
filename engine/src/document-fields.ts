@@ -408,6 +408,13 @@ export function missingFieldsProblem(
   return `The documents need a value for: ${labels.join(', ')}`
 }
 
+export interface DocumentSetPdf {
+  name: string
+  md5: string
+  /** The admin explicitly chose not to interpret any fields in the PDF. */
+  attachUnchanged?: boolean
+}
+
 /** What a security's documents were made from. */
 export interface DocumentsSource {
   customFields: Record<string, string>
