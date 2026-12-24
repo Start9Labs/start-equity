@@ -11,6 +11,7 @@ import type {
   ObjectKind,
   Package,
   SecurityIssuance,
+  SecurityKind,
   TerminationInput,
   Transaction,
 } from '@start-equity/engine'
@@ -184,7 +185,58 @@ export type CapTable = {
 )
 
 /** A stakeholder's view at the ledger version that supplied it. */
-export type MyEquity = HolderEquity & { seq: number }
+export type MyEquity = HolderEquity & {
+  seq: number
+  /** Agreements to sign, by security ID; no link while one is being prepared. */
+  signing: Record<string, { url: string | null }>
+}
+
+export type SigningServiceKind = 'documenso' | 'docuseal'
+
+/** A template in the signing service and how StartEquity uses it. */
+export interface Agreement {
+  id: string
+  securityKind: SecurityKind
+  name: string
+  templateId: string
+  holderSigner: string
+  signers: Record<string, { name: string; email: string }>
+  /** StartEquity's field for each template field, by the template field's ID. */
+  fields: Record<string, string>
+  revision: number
+}
+
+export type AgreementEdit = Omit<Agreement, 'revision'> & {
+  /** Null for a new agreement. */
+  revision: number | null
+}
+
+export interface SigningTemplate {
+  id: string
+  name: string
+  fields: { id: string; name: string; crops: boolean }[]
+  signers: { id: string; name: string; email: string | null }[]
+}
+
+export interface SigningDocument {
+  id: number
+  securityId: string
+  agreementId: string | null
+  state: 'sending' | 'pending' | 'cancelling' | 'declined' | 'cancelled'
+  sent: { holderSigner: string } | null
+  /** Where each signer signs, by the template's signer IDs. */
+  links: Record<string, string> | null
+  holderLink: string | null
+  problem: string | null
+}
+
+export interface Signing {
+  service?: { kind: SigningServiceKind; address: string }
+  agreements: Agreement[]
+  /** Each plan's default agreements, by kind of security. */
+  plans: Record<string, Partial<Record<SecurityKind, string>>>
+  documents: SigningDocument[]
+}
 
 export class ApiError extends Error {
   readonly status: number
@@ -316,6 +368,30 @@ export abstract class ApiService {
   abstract saveDraft(edit: DraftEdit, basedOn: number): Promise<void>
   abstract deleteDraft(id: string, revision: number): Promise<void>
   abstract issueDraft(edit: DraftEdit, basedOn: number): Promise<IssuedDraft>
+  abstract signing(): Promise<Signing>
+  /** An empty key keeps the current one. */
+  abstract connectSigning(
+    kind: SigningServiceKind,
+    address: string,
+    apiKey: string,
+  ): Promise<void>
+  abstract disconnectSigning(): Promise<void>
+  abstract signingTemplates(): Promise<{ id: string; name: string }[]>
+  abstract signingTemplate(id: string): Promise<SigningTemplate>
+  abstract saveAgreement(edit: AgreementEdit): Promise<void>
+  abstract deleteAgreement(id: string, revision: number): Promise<void>
+  abstract setPlanAgreement(
+    planId: string,
+    kind: 'stock' | 'equity_compensation',
+    agreementId: string | null,
+    basedOn: number,
+  ): Promise<void>
+  /** Sends the security's agreement for signing, replacing an open one, or stops it with null. */
+  abstract sendAgreement(
+    securityId: string,
+    agreementId: string | null,
+    basedOn: number,
+  ): Promise<void>
   abstract rounds(basedOn: number, signal?: AbortSignal): Promise<Round[]>
   abstract createRound(
     edit: RoundEdit,
@@ -629,6 +705,65 @@ export class LiveApiService implements ApiService {
       ...edit,
       basedOn,
     })
+  }
+
+  signing(): Promise<Signing> {
+    return this.call('GET', '/_api/signing')
+  }
+
+  connectSigning(
+    kind: SigningServiceKind,
+    address: string,
+    apiKey: string,
+  ): Promise<void> {
+    return this.call('PUT', '/_api/signing/service', { kind, address, apiKey })
+  }
+
+  disconnectSigning(): Promise<void> {
+    return this.call('DELETE', '/_api/signing/service')
+  }
+
+  signingTemplates(): Promise<{ id: string; name: string }[]> {
+    return this.call('GET', '/_api/signing/templates')
+  }
+
+  signingTemplate(id: string): Promise<SigningTemplate> {
+    return this.call('GET', `/_api/signing/templates/${encodeURIComponent(id)}`)
+  }
+
+  saveAgreement({ id, ...edit }: AgreementEdit): Promise<void> {
+    return this.call('PUT', `/_api/agreements/${encodeURIComponent(id)}`, edit)
+  }
+
+  deleteAgreement(id: string, revision: number): Promise<void> {
+    return this.call('DELETE', `/_api/agreements/${encodeURIComponent(id)}`, {
+      revision,
+    })
+  }
+
+  setPlanAgreement(
+    planId: string,
+    kind: 'stock' | 'equity_compensation',
+    agreementId: string | null,
+    basedOn: number,
+  ): Promise<void> {
+    return this.call(
+      'PUT',
+      `/_api/plans/${encodeURIComponent(planId)}/agreement/${kind}`,
+      { agreementId, basedOn },
+    )
+  }
+
+  sendAgreement(
+    securityId: string,
+    agreementId: string | null,
+    basedOn: number,
+  ): Promise<void> {
+    return this.call(
+      'PUT',
+      `/_api/securities/${encodeURIComponent(securityId)}/agreement`,
+      { agreementId, basedOn },
+    )
   }
 
   rounds(basedOn: number, signal?: AbortSignal): Promise<Round[]> {

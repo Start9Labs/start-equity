@@ -27,8 +27,10 @@ import { filter } from 'rxjs'
 import { EVENT } from '../../components/event'
 import { OBJECT_FORM } from '../../components/object-form'
 import { OPTION_TERMS } from '../../components/option-terms'
+import { PLAN_AGREEMENTS } from '../../components/plan-agreements'
 import { REPURCHASE_TERMS } from '../../components/repurchase-terms'
 import { CapTableService, ledgerToday } from '../../services/cap-table.service'
+import { SigningService } from '../../services/signing.service'
 
 interface WindowsPreview {
   basedOn: number
@@ -50,6 +52,9 @@ interface WindowsPreview {
         </button>
         <button tuiOption (click)="repurchaseTerms()">Repurchase terms</button>
         <button tuiOption (click)="optionTerms()">Option terms</button>
+        @if (signing.agreements()?.length) {
+          <button tuiOption (click)="agreements()">Agreements</button>
+        }
         @if (windowsPreview(); as preview) {
           <button tuiOption (click)="applyWindows(preview)">
             Record windows on options without any
@@ -73,6 +78,7 @@ export class PlanActions {
     () => this.service.stockPlans().get(this.planId())?.plan_name ?? '',
   )
 
+  protected readonly signing = inject(SigningService)
   protected readonly plan = computed(() =>
     this.service.snapshot()?.stockPlans.get(this.planId()),
   )
@@ -125,6 +131,16 @@ export class PlanActions {
             recordedOptionTerms(this.service.optionTerms(), this.planId()) ??
             null,
         },
+      })
+      .subscribe()
+  }
+
+  protected agreements() {
+    const basedOn = this.service.packageSeq()
+    if (basedOn == null) return
+    this.dialogs
+      .open(PLAN_AGREEMENTS, {
+        data: { id: this.planId(), name: this.name(), basedOn },
       })
       .subscribe()
   }

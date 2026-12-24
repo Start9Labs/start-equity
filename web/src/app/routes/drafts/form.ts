@@ -1,6 +1,10 @@
 import { NgTemplateOutlet } from '@angular/common'
 import { Component, computed, inject, signal } from '@angular/core'
-import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop'
+import {
+  takeUntilDestroyed,
+  toObservable,
+  toSignal,
+} from '@angular/core/rxjs-interop'
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
 import { ActivatedRoute, Router } from '@angular/router'
 import { WA_IS_MOBILE } from '@ng-web-apis/platform'
@@ -48,7 +52,7 @@ import {
   TuiSelect,
 } from '@taiga-ui/kit'
 import { TuiCardLarge, TuiForm, TuiHeader } from '@taiga-ui/layout'
-import { map, merge, startWith } from 'rxjs'
+import { combineLatest, map, merge, startWith } from 'rxjs'
 import {
   EXERCISE_WINDOW_HELP,
   ExerciseWindow,
@@ -60,6 +64,7 @@ import { engineValidator } from '../../components/validators'
 import { hasDistinctOptionLabels } from '../../components/select-labels'
 import { CapTableService } from '../../services/cap-table.service'
 import { DraftsService } from '../../services/drafts.service'
+import { SigningService } from '../../services/signing.service'
 import { newEntityId } from '../../services/entity-id'
 import { COMPENSATION_TYPES, DRAFT_KINDS, ISSUANCE_TYPES } from './labels'
 const TIMINGS = { POST_MONEY: 'Post-money', PRE_MONEY: 'Pre-money' }
@@ -452,6 +457,38 @@ const label =
         </fieldset>
       </ng-template>
 
+      @if (agreementIds().length > 1 || fields().agreement_id) {
+        <tui-textfield
+          tuiChevron
+          [stringify]="agreementName"
+          [tuiTextfieldCleaner]="false"
+        >
+          <label tuiLabel>Agreement to sign</label>
+          @let nativePicker =
+            isMobile && hasDistinctOptionLabels(agreementIds(), agreementName);
+          @if (nativePicker) {
+            <select
+              tuiSelect
+              formControlName="agreement_id"
+              [items]="agreementIds()"
+            ></select>
+          } @else {
+            <input tuiSelect formControlName="agreement_id" />
+          }
+          @if (!nativePicker) {
+            <tui-data-list-wrapper *tuiDropdown [items]="agreementIds()" />
+          }
+        </tui-textfield>
+        <div tuiNotification appearance="info">
+          @if (fields().agreement_id) {
+            The holder accepts by signing it. You’ll find the signing link on
+            the security’s page.
+          } @else {
+            The holder accepts without signing an agreement.
+          }
+        </div>
+      }
+
       @if (
         (form.pristine || saved?.current === false) && saved?.problem;
         as problem
@@ -533,6 +570,7 @@ export class DraftForm {
   private readonly router = inject(Router)
   private readonly fb = inject(NonNullableFormBuilder)
   private readonly drafts = inject(DraftsService)
+  private readonly signing = inject(SigningService)
   private readonly capTable = inject(CapTableService)
   private readonly params = inject(ActivatedRoute).snapshot.paramMap
   private readonly existing = this.drafts
@@ -611,8 +649,9 @@ export class DraftForm {
     timing: [this.initial.timing],
     mfn: [this.initial.mfn],
     seniority: [this.initial.seniority],
+    agreement_id: [this.initial.agreement_id ?? ''],
   })
-  private readonly fields = toSignal(
+  protected readonly fields = toSignal(
     this.form.valueChanges.pipe(
       startWith(null),
       map((): DraftValue => {
@@ -668,6 +707,33 @@ export class DraftForm {
           { emitEvent: false },
         )
       }
+    })
+  protected readonly agreementIds = computed(() => [
+    '',
+    ...(this.signing.agreements() ?? [])
+      .filter(agreement => agreement.securityKind === this.kind)
+      .map(agreement => agreement.id),
+  ])
+  protected readonly agreementName = (id: string) =>
+    id ? (this.signing.byId().get(id)?.name ?? 'Deleted agreement') : 'None'
+  private readonly planAgreement = combineLatest([
+    this.form.controls.stock_plan_id.valueChanges.pipe(
+      startWith(this.initial.stock_plan_id),
+    ),
+    toObservable(this.signing.plans),
+  ])
+    .pipe(takeUntilDestroyed())
+    .subscribe(([planId, plans]) => {
+      const { agreement_id } = this.form.controls
+      if (
+        !plans ||
+        agreement_id.dirty ||
+        this.initial.agreement_id ||
+        (this.saved && planId === this.initial.stock_plan_id)
+      )
+        return
+      const id = plans[planId]?.[this.kind] ?? ''
+      if (agreement_id.value !== id) agreement_id.setValue(id)
     })
   protected readonly suggestedId = computed(() => {
     const pkg = this.capTable.package()

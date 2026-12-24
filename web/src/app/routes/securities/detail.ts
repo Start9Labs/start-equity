@@ -56,6 +56,7 @@ import {
   type InfoGroup,
   type InfoRow,
 } from '../../components/info-card'
+import { AgreementStatus } from '../../components/agreement-status'
 import { Iso } from '../../components/iso'
 import { rightText } from '../../components/repurchase-right'
 import { REPURCHASE_TERMS } from '../../components/repurchase-terms'
@@ -71,6 +72,7 @@ import { ApiService } from '../../services/api.service'
 import { CapTableService, ledgerToday } from '../../services/cap-table.service'
 import { SessionService } from '../../services/session.service'
 import { ExercisesService } from '../../services/exercises.service'
+import { SigningService } from '../../services/signing.service'
 import { UsersService } from '../../services/users.service'
 import { COMPENSATION_TYPES, ISSUANCE_TYPES } from '../drafts/labels'
 import { INVITE } from '../users/invite'
@@ -240,7 +242,19 @@ const typeLabel = ({ kind, instrumentType }: SecurityView): string =>
                   Exercise
                 </button>
               }
-              @if (pending) {
+              @if (pending && toSign(); as agreement) {
+                @if (agreement.url; as url) {
+                  <a
+                    tuiButton
+                    size="s"
+                    target="_blank"
+                    rel="noopener"
+                    [href]="url"
+                  >
+                    Sign to accept
+                  </a>
+                }
+              } @else if (pending) {
                 <button tuiButton size="s" (click)="accept(security, basedOn)">
                   Accept
                 </button>
@@ -282,6 +296,22 @@ const typeLabel = ({ kind, instrumentType }: SecurityView): string =>
             {{ request.requestedAt.slice(0, 10) }}: {{ request.reason }}
           </div>
         }
+      }
+      @if (mine && pending && toSign(); as agreement) {
+        <div tuiNotification appearance="info">
+          @if (agreement.url) {
+            You accept this security by signing its agreement. It can take a
+            minute to show here once you’ve signed.
+          } @else {
+            Its agreement is being prepared. You can sign it here soon.
+          }
+        </div>
+      }
+      @if (admin && pending) {
+        <app-agreement-status
+          [securityId]="security.id"
+          [kind]="security.kind"
+        />
       }
       <section [appInfoCard]="info()"></section>
 
@@ -565,6 +595,7 @@ const typeLabel = ({ kind, instrumentType }: SecurityView): string =>
     }
   `,
   imports: [
+    AgreementStatus,
     Documents,
     Iso,
     TuiButton,
@@ -608,6 +639,18 @@ export default class SecurityDetail {
   protected readonly security = computed(() =>
     this.service.securities()?.get(this.id()),
   )
+  private readonly signing = inject(SigningService)
+  /** The holder's agreement to sign; an admin who is the holder finds it among them all. */
+  protected readonly toSign = computed(() => {
+    const open = this.signing
+      .documents()
+      .find(
+        d =>
+          d.securityId === this.id() &&
+          ['sending', 'pending', 'declined'].includes(d.state),
+      )
+    return open ? { url: open.holderLink } : this.service.toSign()[this.id()]
+  })
   protected readonly rightText = rightText
   protected readonly repurchase = computed(() => {
     const pkg = this.service.package()

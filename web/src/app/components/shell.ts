@@ -343,6 +343,7 @@ export default class Shell {
     ...(this.session.user()?.role === 'admin' && this.service.package()
       ? [
           { name: 'Drafts', icon: '@tui.file-pen', link: 'drafts' },
+          { name: 'Agreements', icon: '@tui.signature', link: 'agreements' },
           { name: 'Pro formas', icon: '@tui.calculator', link: 'rounds' },
         ]
       : []),
