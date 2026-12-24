@@ -37,11 +37,6 @@ type Row = ReturnType<DocumentSetsPage['rows']>[number]
 @Component({
   template: `
     @if (service.sets()) {
-      @if (!service.available()) {
-        <div tuiNotification appearance="warning">
-          This server can’t make documents.
-        </div>
-      }
       <div tuiCardLarge="compact" appearance="floating">
         <header tuiHeader="body-l">
           <tui-icon icon="@tui.library" />
@@ -120,16 +115,25 @@ type Row = ReturnType<DocumentSetsPage['rows']>[number]
           <tui-icon icon="@tui.braces" />
           <hgroup tuiTitle>
             <h3>Fields</h3>
-            <p tuiSubtitle>Type these in your own document.</p>
+            <p tuiSubtitle>What a document can name.</p>
           </hgroup>
         </header>
         <p>
-          For a value StartEquity doesn’t keep, name a field yourself, such as
-          <code>{{ example }}</code>
-          &ngsp;and each draft asks for it. Start from a sample:
+          Write your agreement in Word, LibreOffice or any other editor, type
+          fields where values go, and export it as a PDF. Start from a sample:
           <a tuiLink href="assets/templates/sample.docx" download>Word</a>
           or
           <a tuiLink href="assets/templates/sample.odt" download>LibreOffice</a>
+        </p>
+        <p>
+          A value gets the space its field takes up, and shrinks to fit. Widen a
+          field with underscores for long values:
+          <code>{{ wide }}</code>
+        </p>
+        <p>
+          For a value StartEquity doesn’t keep, name a field yourself, and each
+          draft asks for it:
+          <code>{{ example }}</code>
         </p>
         <label tuiLabel>
           Fields for
@@ -177,6 +181,10 @@ type Row = ReturnType<DocumentSetsPage['rows']>[number]
       gap: 1rem;
       max-inline-size: 56rem;
     }
+
+    p {
+      margin: 0;
+    }
   `,
   imports: [
     FormsModule,
@@ -207,6 +215,7 @@ export default class DocumentSetsPage {
   protected readonly service = inject(DocumentSetsService)
   protected readonly isMobile = inject(WA_IS_MOBILE)
   protected readonly example = '{{custom_job_title}}'
+  protected readonly wide = '{{holder_name____________}}'
   protected readonly kinds = Object.keys(DRAFT_KINDS) as SecurityKind[]
   protected readonly kindName = (kind: SecurityKind) => DRAFT_KINDS[kind]
   protected readonly kind = signal<SecurityKind>('equity_compensation')
@@ -219,7 +228,12 @@ export default class DocumentSetsPage {
       .map(set => ({
         set,
         kind: DRAFT_KINDS[set.kind],
-        files: set.files.map(file => file.name).join(', '),
+        files: set.files
+          .map(
+            ({ name, fields }) =>
+              `${name} (${fields.length || 'no'} field${fields.length === 1 ? '' : 's'})`,
+          )
+          .join(', '),
       }))
       .filter(row => matches(this.q(), row.set.name, row.kind, row.files)),
   )

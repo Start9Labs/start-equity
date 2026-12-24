@@ -26,7 +26,7 @@ import {
   type SecurityTransaction,
   type SecurityView,
 } from '@start-equity/engine'
-import { documentValues } from '@start-equity/engine/document-fields'
+import { outdatedDocuments } from '@start-equity/engine/document-fields'
 import { TuiTable } from '@taiga-ui/addon-table'
 import {
   TuiButton,
@@ -247,7 +247,7 @@ const typeLabel = ({ kind, instrumentType }: SecurityView): string =>
                   Exercise
                 </button>
               }
-              @if (pending) {
+              @if (pending && !blocked()) {
                 <button tuiButton size="s" (click)="accept(security, basedOn)">
                   Accept
                 </button>
@@ -290,6 +290,12 @@ const typeLabel = ({ kind, instrumentType }: SecurityView): string =>
           </div>
         }
       }
+      @if (mine && pending && blocked()) {
+        <div tuiNotification appearance="warning">
+          The company is updating this security’s documents. You can accept it
+          once they match.
+        </div>
+      }
       @if (documentsNotice(); as notice) {
         <div
           tuiNotification
@@ -298,7 +304,7 @@ const typeLabel = ({ kind, instrumentType }: SecurityView): string =>
           <div tuiTitle>
             {{
               notice.replaces
-                ? 'The security has changed since its documents were generated'
+                ? 'Its holder can’t accept until its documents are generated again'
                 : 'No documents are attached for the holder to accept'
             }}
             <span tuiSubtitle>
@@ -308,9 +314,7 @@ const typeLabel = ({ kind, instrumentType }: SecurityView): string =>
                 size="xs"
                 (click)="generate(notice)"
               >
-                {{
-                  notice.replaces ? 'Generate them again' : 'Generate documents'
-                }}
+                {{ 'Generate documents' }}
               </button>
             </span>
           </div>
@@ -648,34 +652,40 @@ export default class SecurityDetail {
       const security = this.security()
       const pkg = this.service.package()
       const issuance = pkg && issuanceOf(pkg, this.id())
-      if (!security?.awaitingAcceptance || !pkg || !issuance) return undefined
+      const basedOn = this.service.packageSeq()
+      const generated = this.sets.generated()
+      if (
+        !security?.awaitingAcceptance ||
+        !pkg ||
+        !issuance ||
+        basedOn == null ||
+        !generated
+      )
+        return undefined
       const { customId, kind } = security
-      const made = this.sets.generated()[this.id()]
-      const attached = new Set(
-        this.service.documents(this.documentTarget()).map(doc => doc.id),
-      )
-      const base = { securityId: this.id(), customId, kind }
-      if (!made?.documentIds.some(id => attached.has(id)))
-        return !attached.size && this.sets.sets()?.some(s => s.kind === kind)
-          ? {
-              ...base,
-              setId: made?.setId ?? '',
-              customFields: made?.customFields ?? {},
-              replaces: false,
-            }
-          : undefined
-      const now = documentValues(pkg, issuance, made.customFields)
-      return Object.entries(made.values).some(
-        ([name, value]) => now.get(name) !== value,
-      )
+      const made = generated[this.id()]
+      const replaces = !!made && outdatedDocuments(pkg, issuance, made)
+      const missing =
+        !this.service.documents(this.documentTarget()).length &&
+        this.sets.sets()?.some(set => set.kind === kind)
+      return replaces || missing
         ? {
-            ...base,
-            setId: made.setId ?? '',
-            customFields: made.customFields,
-            replaces: true,
+            basedOn,
+            securityId: this.id(),
+            customId,
+            kind,
+            setId: made?.setId ?? '',
+            customFields: made?.customFields ?? {},
+            replaces,
           }
         : undefined
     },
+  )
+  /** Its holder can't accept until its documents are made again. */
+  protected readonly blocked = computed(
+    () =>
+      !!this.documentsNotice()?.replaces ||
+      this.service.outdatedDocuments().has(this.id()),
   )
   protected readonly rightText = rightText
   protected readonly repurchase = computed(() => {

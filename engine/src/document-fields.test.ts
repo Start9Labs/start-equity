@@ -10,7 +10,9 @@ import {
 } from './document-fields.ts'
 import { draftIssuance, emptyDraft, type DraftValue } from './draft.ts'
 import { referenceCompany as pkg } from './fixture/reference-company.ts'
+import { warrantExerciseTriggers } from './issue.ts'
 import type { SecurityKind } from './ledger.ts'
+import type { EquityCompensationIssuance } from './ocf/index.ts'
 
 const holder = pkg.stakeholders[0]!
 const stockClass = pkg.stockClasses.find(c => c.class_type === 'COMMON')!
@@ -65,6 +67,19 @@ test('an option: plan, windows, term and early exercise', () => {
   assert.match(v.get('exercise_windows')!, /Voluntary: within 90 days/)
 })
 
+test('an imported option uses its recorded grant type', () => {
+  const award = pkg.transactions.find(
+    (tx): tx is EquityCompensationIssuance =>
+      tx.object_type === 'TX_EQUITY_COMPENSATION_ISSUANCE',
+  )!
+  const v = documentValues(pkg, {
+    ...award,
+    compensation_type: 'OPTION',
+    option_grant_type: 'ISO',
+  } as EquityCompensationIssuance)
+  assert.equal(v.get('award_type'), 'ISO')
+})
+
 test('a SAFE: an unset cap has no value rather than an invented one', () => {
   const v = values('convertible', { price: '50000', discount: '12.5' })
   assert.equal(v.get('investment_amount'), '$50,000.00')
@@ -87,6 +102,28 @@ test('a warrant names its class and purchase price', () => {
   assert.equal(v.get('total_exercise_price'), '$20.00')
   assert.equal(v.get('purchase_price'), '$1.00')
   assert.equal(v.has('expiration_date'), false)
+})
+
+test('a warrant with different exercise classes names no single stock class', () => {
+  const issuance = draftIssuance(pkg, 'warrant', {
+    ...emptyDraft('warrant', 'USD'),
+    stakeholder_id: holder.id,
+    custom_id: 'W-10',
+    date: '2026-03-01',
+    stock_class_id: stockClass.id,
+    quantity: '10',
+    price: '2',
+  })
+  assert.ok(issuance.object_type === 'TX_WARRANT_ISSUANCE')
+  const other = pkg.stockClasses.find(cls => cls.id !== stockClass.id)!
+  const v = documentValues(pkg, {
+    ...issuance,
+    exercise_triggers: [
+      ...issuance.exercise_triggers,
+      ...warrantExerciseTriggers('alternate', '10', other.id),
+    ],
+  })
+  assert.equal(v.has('stock_class'), false)
 })
 
 test('custom fields are trimmed, and a blank one has no value', () => {

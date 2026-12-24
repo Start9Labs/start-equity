@@ -125,6 +125,10 @@ export class CapTableService {
   })
 
   /** Acceptance tasks appear only in today's view. */
+  /** The holder's own securities the server won't let them accept yet. */
+  readonly outdatedDocuments = computed(
+    () => new Set(this.equity()?.outdatedDocuments),
+  )
   readonly awaitingAcceptance = computed(() => {
     const own = this.ownStakeholder()
     if (own === null || this.asOf() !== ledgerToday()) return []

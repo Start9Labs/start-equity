@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { documentValues } from './document-fields.ts'
 import { classSplit } from './events.ts'
 import { exercisable, exercise } from './exercise.ts'
 import { referenceCompany } from './fixture/reference-company.ts'
@@ -10,7 +11,7 @@ import { isEquityCompensationExercise, type VestingTerms } from './ocf/index.ts'
 import type { Package } from './package.ts'
 import { terminate } from './termination.ts'
 import { assertValidOcf } from './ocf/validate.testing.ts'
-import { EngineError, withTransactions } from './package.ts'
+import { EngineError, issuanceOf, withTransactions } from './package.ts'
 import {
   repurchase,
   transferStock,
@@ -234,6 +235,8 @@ describe('early exercise', () => {
     const stock = view.securities.find(s => s.id === stockOf(pkg, date))!
     assert.equal(stock.unvested, '10000')
     assert.equal(stock.vestingSchedule?.name, 'Fixed dates')
+    const issuance = issuanceOf(pkg, stock.id)!
+    assert.equal(documentValues(pkg, issuance).has('vesting_schedule'), false)
   })
 
   test('an acceleration of the grant vests the exercised shares first', () => {

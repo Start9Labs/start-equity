@@ -20,6 +20,7 @@ import {
 } from './document-set-fields'
 
 export interface GenerateDocumentsData {
+  basedOn: number
   securityId: string
   customId: string
   kind: SecurityKind
@@ -114,7 +115,12 @@ class GenerateDocumentsDialog {
     this.saving.set(true)
     this.error.set('')
     try {
-      await this.sets.generate(this.data.securityId, setId, custom)
+      await this.sets.generate(
+        this.data.securityId,
+        setId,
+        custom,
+        this.data.basedOn,
+      )
       this.context.$implicit.complete()
     } catch (error) {
       this.error.set((error as Error).message)

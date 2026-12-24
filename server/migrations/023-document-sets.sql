@@ -1,4 +1,4 @@
--- Templates issued together, for one kind of security. Files are JSON: name, MD5 in the document store, format, fields.
+-- PDFs issued together, for one kind of security. Files are JSON: name, MD5 in the document store, and the fields each names.
 CREATE TABLE document_set (
   id TEXT PRIMARY KEY,
   kind TEXT NOT NULL CHECK (kind IN ('stock', 'equity_compensation', 'convertible', 'warrant')),

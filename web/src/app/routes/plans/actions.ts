@@ -52,7 +52,7 @@ interface WindowsPreview {
         </button>
         <button tuiOption (click)="repurchaseTerms()">Repurchase terms</button>
         <button tuiOption (click)="optionTerms()">Option terms</button>
-        @if (sets.sets()?.length) {
+        @if (sets.plans() && sets.sets()?.length) {
           <button tuiOption (click)="documentSets()">Document sets</button>
         }
         @if (windowsPreview(); as preview) {
@@ -136,9 +136,11 @@ export class PlanActions {
   }
 
   protected documentSets() {
+    const basedOn = this.service.packageSeq()
+    if (basedOn == null || !this.sets.plans()) return
     this.dialogs
       .open(PLAN_DOCUMENT_SETS, {
-        data: { id: this.planId(), name: this.name() },
+        data: { id: this.planId(), name: this.name(), basedOn },
       })
       .subscribe()
   }

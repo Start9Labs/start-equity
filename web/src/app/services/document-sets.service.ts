@@ -39,15 +39,23 @@ export class DocumentSetsService {
     computation: (next, previous) => next ?? previous?.value,
   })
 
+  private readonly observed = computed(() => {
+    const data = this.data()
+    return this.session.user()?.role === 'admin' &&
+      data?.basedOn === this.capTable.packageSeq()
+      ? data
+      : undefined
+  })
+
   /** Undefined while loading. */
-  readonly sets = computed(() => this.data()?.sets)
+  readonly sets = computed(() =>
+    this.session.user()?.role === 'admin' ? this.data()?.sets : undefined,
+  )
   readonly byId = computed(
     () => new Map(this.sets()?.map(set => [set.id, set])),
   )
-  /** Whether the server can turn templates into documents. */
-  readonly available = computed(() => this.data()?.available ?? true)
-  readonly plans = computed(() => this.data()?.plans ?? {})
-  readonly generated = computed(() => this.data()?.generated ?? {})
+  readonly plans = computed(() => this.observed()?.plans)
+  readonly generated = computed(() => this.observed()?.generated)
   readonly error = computed(() => this.loaded.error()?.message ?? '')
 
   async save(edit: DocumentSetEdit): Promise<void> {
@@ -64,13 +72,9 @@ export class DocumentSetsService {
     planId: string,
     kind: 'stock' | 'equity_compensation',
     setId: string | null,
+    basedOn: number,
   ): Promise<void> {
-    await this.api.setPlanDocumentSet(
-      planId,
-      kind,
-      setId,
-      this.capTable.loadedLedger().seq,
-    )
+    await this.api.setPlanDocumentSet(planId, kind, setId, basedOn)
     this.loaded.reload()
   }
 
@@ -79,17 +83,18 @@ export class DocumentSetsService {
     securityId: string,
     setId: string,
     customFields: Record<string, string>,
+    basedOn: number,
   ): Promise<void> {
     const { package: pkg, seq } = await this.api.generateDocuments(
       securityId,
       setId,
       customFields,
-      this.capTable.loadedLedger().seq,
+      basedOn,
     )
     this.capTable.acceptPackage(pkg, seq)
   }
 
-  /** Downloads a template as a PDF with each field showing its label. */
+  /** Downloads a template filled with sample values. */
   async preview(
     kind: SecurityKind,
     file: { name: string; md5: string },

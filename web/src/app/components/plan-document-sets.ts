@@ -93,8 +93,10 @@ class PlanDocumentSetsDialog {
   private readonly sets = inject(DocumentSetsService)
 
   protected readonly context =
-    injectContext<TuiDialogContext<void, { id: string; name: string }>>()
-  private readonly current = this.sets.plans()[this.context.data.id] ?? {}
+    injectContext<
+      TuiDialogContext<void, { id: string; name: string; basedOn: number }>
+    >()
+  private readonly current = this.sets.plans()?.[this.context.data.id] ?? {}
 
   protected readonly isMobile = inject(WA_IS_MOBILE)
   protected readonly hasDistinctOptionLabels = hasDistinctOptionLabels
@@ -130,6 +132,7 @@ class PlanDocumentSetsDialog {
           this.context.data.id,
           kind,
           control.value || null,
+          this.context.data.basedOn,
         )
       }
       this.context.$implicit.complete()

@@ -28,6 +28,7 @@ import type {
   OptionTerms,
   OptionTermsBook,
 } from '@start-equity/engine/option-terms'
+import type { DocumentsSource } from '@start-equity/engine/document-fields'
 import type { RoundModel } from '@start-equity/engine/round'
 
 export type Role = 'admin' | 'viewer' | 'holder'
@@ -128,7 +129,7 @@ export interface IssuedDraft {
   documents: Document[]
 }
 
-/** Templates and PDFs issued together, for one kind of security. */
+/** PDFs issued together, for one kind of security. */
 export interface DocumentSet {
   id: string
   kind: SecurityKind
@@ -136,7 +137,6 @@ export interface DocumentSet {
   files: {
     name: string
     md5: string
-    format: 'docx' | 'odt' | 'pdf'
     /** The fields it names. */
     fields: string[]
   }[]
@@ -152,19 +152,14 @@ export interface DocumentSetEdit extends Pick<
   revision: number | null
 }
 
-/** What a security's documents were made from. */
-export interface GeneratedDocuments {
+export interface GeneratedDocuments extends DocumentsSource {
   /** Null once the set is deleted. */
   setId: string | null
-  customFields: Record<string, string>
-  /** The value each field had. */
-  values: Record<string, string>
-  documentIds: string[]
 }
 
 export interface DocumentSets {
-  /** Whether the server can turn templates into documents. */
-  available: boolean
+  /** Cap-table version used for plan defaults and generated documents. */
+  basedOn: number | null
   sets: DocumentSet[]
   /** Each plan's default sets, by kind of security. */
   plans: Record<string, Partial<Record<SecurityKind, string>>>
@@ -231,7 +226,11 @@ export type CapTable = {
 )
 
 /** A stakeholder's view at the ledger version that supplied it. */
-export type MyEquity = HolderEquity & { seq: number }
+export type MyEquity = HolderEquity & {
+  seq: number
+  /** Securities whose holder can't accept until the company remakes their documents. */
+  outdatedDocuments: string[]
+}
 
 export class ApiError extends Error {
   readonly status: number
@@ -366,7 +365,7 @@ export abstract class ApiService {
   abstract documentSets(): Promise<DocumentSets>
   abstract saveDocumentSet(edit: DocumentSetEdit): Promise<DocumentSet>
   abstract deleteDocumentSet(id: string, revision: number): Promise<void>
-  /** An uploaded template as a PDF, each field showing its label. */
+  /** An uploaded template filled with sample values. */
   abstract previewTemplate(
     kind: SecurityKind,
     file: { name: string; md5: string },

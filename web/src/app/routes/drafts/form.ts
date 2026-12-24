@@ -1,6 +1,10 @@
 import { NgTemplateOutlet } from '@angular/common'
 import { Component, computed, inject, signal } from '@angular/core'
-import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop'
+import {
+  takeUntilDestroyed,
+  toObservable,
+  toSignal,
+} from '@angular/core/rxjs-interop'
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
 import { ActivatedRoute, Router } from '@angular/router'
 import { WA_IS_MOBILE } from '@ng-web-apis/platform'
@@ -56,7 +60,7 @@ import {
   TuiSelect,
 } from '@taiga-ui/kit'
 import { TuiCardLarge, TuiForm, TuiHeader } from '@taiga-ui/layout'
-import { map, merge, startWith } from 'rxjs'
+import { combineLatest, map, merge, startWith } from 'rxjs'
 import {
   customFieldsOf,
   documentSetControls,
@@ -705,12 +709,24 @@ export class DraftForm {
         )
       }
     })
-  private readonly planDocuments = this.form.controls.stock_plan_id.valueChanges
+  private readonly planDocuments = combineLatest([
+    this.form.controls.stock_plan_id.valueChanges.pipe(
+      startWith(this.initial.stock_plan_id),
+    ),
+    toObservable(this.sets.plans),
+  ])
     .pipe(takeUntilDestroyed())
-    .subscribe(planId => {
+    .subscribe(([planId, plans]) => {
       const { document_set_id } = this.form.controls
-      if (document_set_id.dirty || this.initial.document_set_id) return
-      document_set_id.setValue(this.sets.plans()[planId]?.[this.kind] ?? '')
+      if (
+        !plans ||
+        document_set_id.dirty ||
+        this.initial.document_set_id ||
+        (this.saved && planId === this.initial.stock_plan_id)
+      )
+        return
+      const setId = plans[planId]?.[this.kind] ?? ''
+      if (document_set_id.value !== setId) document_set_id.setValue(setId)
     })
   /** The set's fields this draft leaves without a value, once the draft itself is complete. */
   protected readonly documentsProblem = computed(() => {

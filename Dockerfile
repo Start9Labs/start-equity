@@ -19,19 +19,11 @@ WORKDIR /app/server
 COPY server/package.json server/package-lock.json ./
 RUN npm ci
 COPY server ./
-RUN npm run build && npm prune --omit=dev
+# The server loads pdf-lib's ES modules; its other builds are 25 MB of copies.
+RUN npm run build && npm prune --omit=dev \
+  && cd node_modules/@cantoo/pdf-lib && rm -rf cjs src ts3.4 dist/*.js dist/*.map
 
-FROM node:24-slim
-# LibreOffice turns filled templates into PDFs; Carlito and Caladea stand in for Word's Calibri and Cambria.
-RUN apt-get update \
-  && apt-get install -y --no-install-recommends \
-    fontconfig \
-    fonts-crosextra-caladea \
-    fonts-crosextra-carlito \
-    fonts-dejavu-core \
-    fonts-liberation \
-    libreoffice-writer-nogui \
-  && rm -rf /var/lib/apt/lists/*
+FROM node:24-alpine
 ENV NODE_ENV=production DATA_DIR=/data
 RUN mkdir /data && chown node:node /data
 WORKDIR /app/server
@@ -43,6 +35,7 @@ COPY --from=server /app/server/package.json ./
 COPY --from=server /app/server/node_modules ./node_modules
 COPY --from=server /app/server/build ./build
 COPY --from=server /app/server/migrations ./migrations
+COPY --from=server /app/server/fonts ./fonts
 COPY --from=web /app/web/dist/web/browser /app/web/dist/web/browser
 USER node
 EXPOSE 3000

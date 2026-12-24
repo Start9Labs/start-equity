@@ -11,20 +11,20 @@ import {
   type Package,
 } from '@start-equity/engine'
 import { referenceCompany } from '@start-equity/engine/fixture/reference-company'
-import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
+import { PDFDocument } from '@cantoo/pdf-lib'
 import { createApp } from './app.ts'
 import { setUser } from './auth.ts'
 import { openDatabase } from './db.ts'
 import type { DocumentSet, GeneratedDocuments } from './document-sets.ts'
+import { fillPdf } from './fill-pdf.ts'
+import { pageText } from './pdf-text.ts'
 
 const PASSWORD = 'correct horse battery'
-const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
-const template = (text: string) =>
-  zipSync({
-    'word/document.xml': strToU8(
-      `<w:document xmlns:w="${W}"><w:body><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:body></w:document>`,
-    ),
-  })
+const template = async (text: string) => {
+  const document = await PDFDocument.create()
+  document.addPage([900, 400]).drawText(text, { size: 12, x: 20, y: 300 })
+  return document.save()
+}
 
 let whileConverting = async () => {}
 const db = openDatabase(':memory:')
@@ -33,13 +33,9 @@ setUser(db, 'viewer', PASSWORD, 'viewer')
 const data = mkdtempSync(join(tmpdir(), 'start-equity-'))
 const app = createApp(db, {
   files: join(data, 'documents'),
-  pdf: {
-    async convert({ bytes }) {
-      await whileConverting()
-      const xml = strFromU8(unzipSync(bytes)['word/document.xml']!)
-      return Buffer.from(`%PDF-${xml.replace(/<[^>]+>/g, '')}`)
-    },
-    undrawable: async text => [...text].filter(c => c === '株'),
+  async fill(bytes, values) {
+    await whileConverting()
+    return fillPdf(bytes, values)
   },
 }).listen(0)
 after(() => {
@@ -90,8 +86,15 @@ const errorOf = async (response: Response, status: number) => {
   assert.equal(response.status, status, error)
   return error
 }
+const textOf = async (response: Response) => {
+  const document = await PDFDocument.load(await response.arrayBuffer())
+  return pageText(document.getPage(0))
+    .glyphs.sort((a, b) => a.x - b.x)
+    .map(glyph => glyph.text)
+    .join('')
+}
 const fileText = async (id: string) =>
-  (await call('GET', `/documents/${id}/file`, undefined, admin)).text()
+  textOf(await call('GET', `/documents/${id}/file`, undefined, admin))
 
 const draft = (fields: Partial<DraftValue> = {}): DraftValue => ({
   ...emptyDraft('stock', 'USD'),
@@ -119,26 +122,30 @@ await call(
   admin,
 )
 const agreement = {
-  name: 'Agreement.docx',
-  md5: await upload(template('{{quantity}} to a {{custom_title}}')),
+  name: 'Agreement.pdf',
+  md5: await upload(
+    await template(
+      '{{quantity}} to a {{custom_title}} by {{holder_name_________________}}',
+    ),
+  ),
 }
-const plan = { name: 'Plan.pdf', md5: await upload(strToU8('%PDF-plan')) }
+const plan = { name: 'Plan.pdf', md5: await upload(await template('The plan')) }
 const set = { kind: 'stock', name: 'US stock', files: [agreement, plan] }
 
 test('an admin saves a set once its files are readable and name known fields', async () => {
   assert.equal((await save('set', set)).status, 200)
   assert.deepEqual((await sets()).sets[0]!.files, [
-    { ...agreement, format: 'docx', fields: ['quantity', 'custom_title'] },
-    { ...plan, format: 'pdf', fields: [] },
+    { ...agreement, fields: ['quantity', 'custom_title', 'holder_name'] },
+    { ...plan, fields: [] },
   ])
   assert.equal((await save('set', set)).status, 409)
-  const unknown = await upload(template('{{shares}}'))
+  const unknown = await upload(await template('{{shares}}'))
   assert.match(
     await errorOf(
-      await save('bad', { ...set, files: [{ name: 'A.docx', md5: unknown }] }),
+      await save('bad', { ...set, files: [{ name: 'A.pdf', md5: unknown }] }),
       422,
     ),
-    /A\.docx: \{\{shares\}\} is not a field/,
+    /A\.pdf: \{\{shares\}\} is not a field/,
   )
   assert.match(
     await errorOf(
@@ -157,7 +164,7 @@ test('an admin saves a set once its files are readable and name known fields', a
   )
 })
 
-test('a template previews with each field’s label', async () => {
+test('a template previews with sample values', async () => {
   const response = await call(
     'POST',
     '/document-sets/preview',
@@ -165,7 +172,10 @@ test('a template previews with each field’s label', async () => {
     admin,
   )
   assert.equal(response.headers.get('content-type'), 'application/pdf')
-  assert.equal(await response.text(), '%PDF-[Quantity] to a [Title]')
+  assert.equal(
+    await textOf(response),
+    '10,000,000 to a Sample title by Alexandria Montgomery-Featherstone',
+  )
 })
 
 test('issuing generates the set and attaches it in the same version', async () => {
@@ -175,10 +185,14 @@ test('issuing generates the set and attaches it in the same version', async () =
   const { package: pkg, seq } = await latest()
   assert.equal(seq, before.seq + 1)
   const { documentIds, values } = (await sets()).generated['sec-a']!
-  assert.deepEqual(values, { quantity: '1,000', custom_title: 'Engineer' })
+  assert.deepEqual(values, {
+    quantity: '1,000',
+    custom_title: 'Engineer',
+    holder_name: 'Dev Patel',
+  })
   assert.deepEqual(await Promise.all(documentIds.map(fileText)), [
-    '%PDF-1,000 to a Engineer',
-    '%PDF-plan',
+    '1,000 to a Engineer by Dev Patel',
+    'The plan',
   ])
   const doc = pkg.documents.find(d => d.id === documentIds[0])!
   assert.match(doc.path!, /\/Agreement\.pdf$/)
@@ -198,7 +212,7 @@ test('nothing is issued when a field has no value or can’t be printed', async 
       await issue('sec-b', draft({ custom_fields: { custom_title: '株' } })),
       422,
     ),
-    /Agreement\.docx: No font on this server can print “株”/,
+    /Agreement\.pdf: \{\{custom_title\}\} can't be printed.*“株”/,
   )
   assert.match(
     await errorOf(await issue('sec-b', draft({ document_set_id: 'x' })), 422),
@@ -225,6 +239,109 @@ test('a change to the cap table while documents are made stops the issuance', as
   assert.equal((await sets()).generated['sec-other'], undefined)
 })
 
+test('template edits during conversion roll back the issuance', async () => {
+  assert.equal((await save('racing-set', set)).status, 200)
+  const { seq } = await latest()
+  whileConverting = async () => {
+    whileConverting = async () => {}
+    assert.equal(
+      (await save('racing-set', { ...set, name: 'New edition' }, 1)).status,
+      200,
+    )
+  }
+  assert.match(
+    await errorOf(
+      await issue('sec-racing', draft({ document_set_id: 'racing-set' })),
+      409,
+    ),
+    /document set has changed/,
+  )
+  assert.equal((await latest()).seq, seq)
+  assert.equal((await sets()).generated['sec-racing'], undefined)
+  assert.equal(
+    (await call('DELETE', '/document-sets/racing-set', { revision: 2 }, admin))
+      .status,
+    204,
+  )
+})
+
+test('deleting a set during regeneration leaves the old attachments in place', async () => {
+  assert.equal((await save('fleeting-set', set)).status, 200)
+  const { seq } = await latest()
+  const before = (await sets()).generated['sec-a']
+  whileConverting = async () => {
+    whileConverting = async () => {}
+    assert.equal(
+      (
+        await call(
+          'DELETE',
+          '/document-sets/fleeting-set',
+          { revision: 1 },
+          admin,
+        )
+      ).status,
+      204,
+    )
+  }
+  const result = await call(
+    'POST',
+    '/securities/sec-a/documents',
+    {
+      basedOn: seq,
+      setId: 'fleeting-set',
+      customFields: { custom_title: 'Designer' },
+    },
+    admin,
+  )
+  assert.match(await errorOf(result, 409), /document set has changed/)
+  assert.equal((await latest()).seq, seq)
+  assert.deepEqual((await sets()).generated['sec-a'], before)
+})
+
+test('reassigning an issuance removes the previous holder’s generated files', async () => {
+  assert.equal((await issue('sec-moved', draft())).status, 200)
+  const { documentIds } = (await sets()).generated['sec-moved']!
+  const manual = {
+    id: 'manual-sec-moved',
+    object_type: 'DOCUMENT',
+    path: 'Manual note.pdf',
+    md5: plan.md5,
+    related_objects: [
+      { object_type: 'TX_STOCK_ISSUANCE', object_id: 'tx-sec-moved' },
+    ],
+  }
+  const attached = await call(
+    'POST',
+    '/documents',
+    { basedOn: (await latest()).seq, documents: [manual] },
+    admin,
+  )
+  assert.equal(attached.status, 200)
+  const response = await call(
+    'PUT',
+    '/securities/sec-moved',
+    {
+      basedOn: (await latest()).seq,
+      changes: { stakeholder_id: 'sh-eve' },
+      reason: 'clerical',
+    },
+    admin,
+  )
+  assert.equal(response.status, 200)
+  const { package: pkg } = await latest()
+  assert.equal(
+    pkg.documents.some(doc => documentIds.includes(doc.id!)),
+    false,
+  )
+  assert.ok(pkg.documents.some(doc => doc.id === manual.id))
+  assert.deepEqual((await sets()).generated['sec-moved'], {
+    setId: 'set',
+    customFields: {},
+    values: {},
+    documentIds: [],
+  })
+})
+
 test('documents can be made again until the holder accepts', async () => {
   const old = (await sets()).generated['sec-a']!
   const regenerate = async (title: string) =>
@@ -240,7 +357,10 @@ test('documents can be made again until the holder accepts', async () => {
     )
   assert.equal((await regenerate('Designer')).status, 200)
   const { documentIds } = (await sets()).generated['sec-a']!
-  assert.equal(await fileText(documentIds[0]!), '%PDF-1,000 to a Designer')
+  assert.equal(
+    await fileText(documentIds[0]!),
+    '1,000 to a Designer by Dev Patel',
+  )
   const { package: pkg, seq } = await latest()
   assert.equal(
     pkg.documents.some(d => old.documentIds.includes(d.id!)),
@@ -263,6 +383,57 @@ test('documents can be made again until the holder accepts', async () => {
     await errorOf(await regenerate('Manager'), 409),
     /no longer awaiting acceptance/,
   )
+})
+
+test('changing a security remakes its documents, and its holder accepts only what they say', async () => {
+  db.prepare(
+    `INSERT INTO user (username, role, password_hash, stakeholder_id, stakeholder_lineage)
+     SELECT 'dev', 'holder', password_hash, 'sh-dev', 1 FROM user WHERE username = 'admin'`,
+  ).run()
+  const dev = await signIn('dev')
+  assert.equal((await issue('sec-b', draft())).status, 200)
+  const modify = async (changes: Record<string, string>) =>
+    call(
+      'PUT',
+      '/securities/sec-b',
+      { basedOn: (await latest()).seq, changes, reason: 'clerical' },
+      admin,
+    )
+  const accept = async () =>
+    call(
+      'POST',
+      '/my-equity/acceptances',
+      { basedOn: (await latest()).seq, securityId: 'sec-b' },
+      dev,
+    )
+  const outdated = async () =>
+    (
+      (await (
+        await call('GET', '/my-equity?asOf=2026-01-01', undefined, dev)
+      ).json()) as { outdatedDocuments: string[] }
+    ).outdatedDocuments
+  const before = await latest()
+
+  assert.equal((await modify({ quantity: '2000' })).status, 200)
+  assert.equal((await latest()).seq, before.seq + 1)
+  const { documentIds } = (await sets()).generated['sec-b']!
+  assert.equal(
+    await fileText(documentIds[0]!),
+    '2,000 to a Engineer by Dev Patel',
+  )
+  assert.deepEqual(await outdated(), [])
+
+  // Too long for its field: the change is kept, but the documents can't follow it.
+  assert.equal((await modify({ quantity: '2000.0123456789' })).status, 200)
+  assert.deepEqual(await outdated(), ['sec-b'])
+  assert.match(
+    await errorOf(await accept(), 409),
+    /company is updating this security’s documents/,
+  )
+
+  assert.equal((await modify({ quantity: '3000' })).status, 200)
+  assert.deepEqual(await outdated(), [])
+  assert.equal((await accept()).status, 200)
 })
 
 test('a plan’s default is a set of the same kind, and goes with the set', async () => {

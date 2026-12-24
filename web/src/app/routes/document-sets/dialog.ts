@@ -46,8 +46,8 @@ import { DRAFT_KINDS } from '../drafts/labels'
           @if (existing) {
             Changes apply to documents generated from now on.
           } @else {
-            Word and LibreOffice files are filled in for each security. PDFs are
-            attached as they are.
+            Fields in a PDF are filled in for each security. A PDF without
+            fields is attached as it is.
           }
         </p>
       </hgroup>
@@ -114,7 +114,7 @@ import { DRAFT_KINDS } from '../drafts/labels'
           #picker="ngModel"
           tuiInputFiles
           multiple
-          accept=".docx,.odt,.pdf"
+          accept=".pdf"
           [disabled]="!!busy()"
           [maxFileSize]="maxFileSize"
           [ngModel]="null"
@@ -128,7 +128,7 @@ import { DRAFT_KINDS } from '../drafts/labels'
           {{
             busy() === 'uploading'
               ? 'Uploading…'
-              : 'Drop .docx, .odt or .pdf files here, or choose them'
+              : 'Drop PDFs here, or choose them'
           }}
         </ng-template>
       </label>

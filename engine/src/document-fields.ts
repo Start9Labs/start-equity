@@ -1,10 +1,18 @@
 import { dec } from './decimal.ts'
 import { AWARD_TYPE_LABELS, CONVERTIBLE_TERM_LABELS } from './labels.ts'
-import { issuanceKind, optionStockClass, type SecurityKind } from './ledger.ts'
+import {
+  issuanceKind,
+  optionStockClass,
+  snapshot,
+  type SecurityKind,
+} from './ledger.ts'
 import { formatExact, formatMoney } from './money.ts'
 import {
+  effectiveVestingTermsId,
   exercisePriceKey,
+  explicitVestings,
   isAwardIssuance,
+  isEquityCompensationExercise,
   isOptionType,
   type IsoDate,
   type Monetary,
@@ -22,6 +30,8 @@ export interface DocumentField {
   name: string
   label: string
   kinds: readonly SecurityKind[]
+  /** An invented value on the long side, for previews. */
+  sample: string
 }
 
 const ALL = ['stock', 'equity_compensation', 'convertible', 'warrant'] as const
@@ -34,50 +44,142 @@ const SAFES = ['convertible'] as const
 const WARRANTS = ['warrant'] as const
 
 export const DOCUMENT_FIELDS: readonly DocumentField[] = [
-  { name: 'company_name', label: 'Company’s legal name', kinds: ALL },
-  { name: 'holder_name', label: 'Holder’s legal name', kinds: ALL },
-  { name: 'holder_email', label: 'Holder’s email', kinds: ALL },
-  { name: 'holder_address', label: 'Holder’s address', kinds: ALL },
-  { name: 'security_id', label: 'Security ID', kinds: ALL },
-  { name: 'issue_date', label: 'Issue date', kinds: ALL },
-  { name: 'quantity', label: 'Quantity', kinds: SHARES },
-  { name: 'stock_class', label: 'Stock class', kinds: SHARES },
-  { name: 'plan_name', label: 'Plan', kinds: PLANNED },
-  { name: 'vesting_schedule', label: 'Vesting', kinds: PLANNED },
-  { name: 'price_per_share', label: 'Price per share', kinds: STOCK },
-  { name: 'total_price', label: 'Quantity × price', kinds: STOCK },
-  { name: 'award_type', label: 'Type, such as ISO', kinds: AWARDS },
+  {
+    name: 'company_name',
+    label: 'Company’s legal name',
+    kinds: ALL,
+    sample: 'Example Robotics International, Inc.',
+  },
+  {
+    name: 'holder_name',
+    label: 'Holder’s legal name',
+    kinds: ALL,
+    sample: 'Alexandria Montgomery-Featherstone',
+  },
+  {
+    name: 'holder_email',
+    label: 'Holder’s email',
+    kinds: ALL,
+    sample: 'alexandria.montgomery@example.com',
+  },
+  {
+    name: 'holder_address',
+    label: 'Holder’s address',
+    kinds: ALL,
+    sample: '1234 Example Boulevard, Suite 567, San Francisco, CA 94104, US',
+  },
+  { name: 'security_id', label: 'Security ID', kinds: ALL, sample: 'OPT-1234' },
+  {
+    name: 'issue_date',
+    label: 'Issue date',
+    kinds: ALL,
+    sample: 'September 30, 2026',
+  },
+  { name: 'quantity', label: 'Quantity', kinds: SHARES, sample: '10,000,000' },
+  {
+    name: 'stock_class',
+    label: 'Stock class',
+    kinds: SHARES,
+    sample: 'Series Seed-1 Preferred Stock',
+  },
+  {
+    name: 'plan_name',
+    label: 'Plan',
+    kinds: PLANNED,
+    sample: '2026 Equity Incentive Plan',
+  },
+  {
+    name: 'vesting_schedule',
+    label: 'Vesting',
+    kinds: PLANNED,
+    sample:
+      '25% after 12 months, then 75% in 36 equal installments over 36 months.',
+  },
+  {
+    name: 'price_per_share',
+    label: 'Price per share',
+    kinds: STOCK,
+    sample: '$12.3456',
+  },
+  {
+    name: 'total_price',
+    label: 'Quantity × price',
+    kinds: STOCK,
+    sample: '$123,456,000.00',
+  },
+  {
+    name: 'award_type',
+    label: 'Type, such as ISO',
+    kinds: AWARDS,
+    sample: 'ISO',
+  },
   {
     name: 'exercise_price',
     label: 'Exercise or base price',
     kinds: EXERCISED,
+    sample: '$12.3456',
   },
   {
     name: 'total_exercise_price',
     label: 'Quantity × exercise price',
     kinds: EXERCISED,
+    sample: '$123,456,000.00',
   },
-  { name: 'expiration_date', label: 'Expires', kinds: EXERCISED },
+  {
+    name: 'expiration_date',
+    label: 'Expires',
+    kinds: EXERCISED,
+    sample: 'September 29, 2036',
+  },
   {
     name: 'exercise_windows',
     label: 'Exercise after termination',
     kinds: AWARDS,
+    sample:
+      'Voluntary: within 90 days; Retirement: within 90 days; Involuntary: within 90 days; Death: within 12 months; Disability: within 12 months; For cause: through the termination date',
   },
   {
     name: 'early_exercisable',
     label: 'Early exercisable, Yes or No',
     kinds: AWARDS,
+    sample: 'Yes',
   },
-  { name: 'investment_amount', label: 'Investment', kinds: SAFES },
-  { name: 'safe_type', label: 'Post-money or pre-money SAFE', kinds: SAFES },
-  { name: 'valuation_cap', label: 'Valuation cap', kinds: SAFES },
-  { name: 'discount', label: 'Discount, as a percentage', kinds: SAFES },
+  {
+    name: 'investment_amount',
+    label: 'Investment',
+    kinds: SAFES,
+    sample: '$10,000,000.00',
+  },
+  {
+    name: 'safe_type',
+    label: 'Post-money or pre-money SAFE',
+    kinds: SAFES,
+    sample: 'Post-money SAFE',
+  },
+  {
+    name: 'valuation_cap',
+    label: 'Valuation cap',
+    kinds: SAFES,
+    sample: '$100,000,000.00',
+  },
+  {
+    name: 'discount',
+    label: 'Discount, as a percentage',
+    kinds: SAFES,
+    sample: '12.5%',
+  },
   {
     name: 'most_favored_nation',
     label: 'Most favored nation, Yes or No',
     kinds: SAFES,
+    sample: 'Yes',
   },
-  { name: 'purchase_price', label: 'Purchase price', kinds: WARRANTS },
+  {
+    name: 'purchase_price',
+    label: 'Purchase price',
+    kinds: WARRANTS,
+    sample: '$10,000.00',
+  },
 ]
 
 const FIELDS = new Map(DOCUMENT_FIELDS.map(field => [field.name, field]))
@@ -94,6 +196,10 @@ export const customFieldLabel = (name: string): string => {
     .trim()
   return words.replace(/^./, c => c.toUpperCase()) || name
 }
+
+/** What a field shows in a template's preview. */
+export const sampleValue = (name: string): string =>
+  FIELDS.get(name)?.sample ?? `Sample ${customFieldLabel(name).toLowerCase()}`
 
 /** Why a template for this kind of security can't name the field. */
 export function templateFieldProblem(
@@ -151,16 +257,28 @@ function addressOf({ addresses }: Stakeholder): string | undefined {
 }
 
 function vestingOf(pkg: Package, issuance: SecurityIssuance) {
-  if ('vestings' in issuance && issuance.vestings?.length) {
-    return issuance.vestings
+  const vestings = explicitVestings(issuance)
+  if (vestings) {
+    return vestings
       .map(({ amount, date: day }) => `${quantity(amount)} on ${date(day)}`)
       .join('; ')
   }
-  const id =
-    'vesting_terms_id' in issuance ? issuance.vesting_terms_id : undefined
-  if (!id) return 'Fully vested on the issue date.'
-  const terms = pkg.vestingTerms.find(t => t.id === id)
-  return terms && describeVestingTerms(terms)
+  const id = effectiveVestingTermsId(issuance)
+  if (id) {
+    const terms = pkg.vestingTerms.find(t => t.id === id)
+    return terms && describeVestingTerms(terms)
+  }
+  if (
+    issuance.object_type === 'TX_STOCK_ISSUANCE' &&
+    pkg.transactions.some(
+      tx =>
+        isEquityCompensationExercise(tx) &&
+        tx.resulting_security_ids.includes(issuance.security_id),
+    ) &&
+    snapshot(pkg, issuance.date).securities.get(issuance.security_id)?.vestsWith
+  )
+    return undefined
+  return 'Fully vested on the issue date.'
 }
 
 function kindValues(
@@ -188,7 +306,10 @@ function kindValues(
           stockPlanId: issuance.stock_plan_id,
         }),
       ),
-      award_type: AWARD_TYPE_LABELS[type],
+      award_type:
+        type === 'OPTION'
+          ? (issuance.option_grant_type ?? AWARD_TYPE_LABELS[type])
+          : AWARD_TYPE_LABELS[type],
       exercise_price: money(price),
       total_exercise_price: product(issuance.quantity, price),
       expiration_date: date(issuance.expiration_date),
@@ -213,15 +334,16 @@ function kindValues(
       most_favored_nation: mechanism && yesNo(mechanism.conversion_mfn),
     }
   }
-  const [trigger] = issuance.exercise_triggers
-  const right = trigger?.conversion_right
-  return {
-    quantity: issuance.quantity && quantity(issuance.quantity),
-    stock_class: className(
-      right && 'converts_to_stock_class_id' in right
+  const classes = new Set(
+    issuance.exercise_triggers.map(({ conversion_right: right }) =>
+      'converts_to_stock_class_id' in right
         ? right.converts_to_stock_class_id
         : undefined,
     ),
+  )
+  return {
+    quantity: issuance.quantity && quantity(issuance.quantity),
+    stock_class: classes.size === 1 ? className([...classes][0]) : undefined,
     exercise_price: money(issuance.exercise_price),
     total_exercise_price:
       issuance.quantity && product(issuance.quantity, issuance.exercise_price),
@@ -284,4 +406,29 @@ export function missingFieldsProblem(
       : (FIELDS.get(name)?.label ?? name),
   )
   return `The documents need a value for: ${labels.join(', ')}`
+}
+
+/** What a security's documents were made from. */
+export interface DocumentsSource {
+  customFields: Record<string, string>
+  /** The value of each field its templates name. */
+  values: Record<string, string>
+  /** Empty when they were withdrawn from a holder who no longer has the security. */
+  documentIds: string[]
+}
+
+/**
+ * Whether a security's documents must be made again before its holder accepts: they were
+ * withdrawn, or one is still attached and a value it shows has changed.
+ */
+export function outdatedDocuments(
+  pkg: Package,
+  issuance: SecurityIssuance,
+  { customFields, values, documentIds }: DocumentsSource,
+): boolean {
+  if (!documentIds.length) return true
+  if (!pkg.documents.some(({ id }) => id && documentIds.includes(id)))
+    return false
+  const now = documentValues(pkg, issuance, customFields)
+  return Object.entries(values).some(([name, value]) => now.get(name) !== value)
 }

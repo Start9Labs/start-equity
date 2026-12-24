@@ -9,28 +9,20 @@ import {
   type SecurityKind,
 } from '@start-equity/engine'
 import {
-  DOCUMENT_FIELDS,
-  customFieldLabel,
   documentValues,
-  isCustomField,
   missingFields,
   missingFieldsProblem,
+  sampleValue,
   templateFieldProblem,
+  type DocumentsSource,
 } from '@start-equity/engine/document-fields'
 import type { fileStore } from './files.ts'
-import { PdfError, type PdfConverter } from './pdf.ts'
-import {
-  fillTemplate,
-  readTemplate,
-  TemplateError,
-  type TemplateFormat,
-} from './templates.ts'
+import { fillPdf, readFields, TemplateError } from './fill-pdf.ts'
 
-/** A template to fill, or a PDF attached as it is. */
+/** A PDF, attached as it is when it names no fields. */
 export interface DocumentSetFile {
   name: string
   md5: string
-  format: TemplateFormat | 'pdf'
   fields: string[]
 }
 
@@ -43,24 +35,22 @@ export interface DocumentSet {
 }
 
 /** What a security's documents were made from. */
-export interface GeneratedDocuments {
+export interface GeneratedDocuments extends DocumentsSource {
   setId: string | null
-  customFields: Record<string, string>
-  /** The value of each field its templates name. */
-  values: Record<string, string>
-  documentIds: string[]
 }
 
 type Files = ReturnType<typeof fileStore>
+export type Fill = typeof fillPdf
 
 /** Why a set can't be saved or its documents made, in words for the admin. */
 export class DocumentSetError extends Error {}
+export class DocumentSetConflict extends Error {}
 
 const own = <T>(entries: Iterable<readonly [string, T]>): Record<string, T> =>
   Object.assign(Object.create(null), Object.fromEntries(entries))
 
 const named = (name: string, error: unknown): never => {
-  if (error instanceof TemplateError || error instanceof PdfError)
+  if (error instanceof TemplateError)
     throw new DocumentSetError(`${name}: ${error.message}`)
   throw error
 }
@@ -74,43 +64,42 @@ const bytesOf = (
   return readFileSync(path)
 }
 
-/** Reads the uploaded file: its format, and the fields it names for this kind of security. */
-export function inspectFile(
+/** Reads the uploaded PDF and the fields it names for this kind of security. */
+export async function inspectFile(
   files: Files,
   kind: SecurityKind,
-  file: { name: string; md5: string },
-): DocumentSetFile {
-  const bytes = bytesOf(files, file)
-  if (bytes.subarray(0, 5).toString('latin1') === '%PDF-')
-    return { name: file.name, md5: file.md5, format: 'pdf', fields: [] }
+  { name, md5 }: { name: string; md5: string },
+): Promise<DocumentSetFile> {
+  const bytes = bytesOf(files, { name, md5 })
   try {
-    const { format, fields } = readTemplate(bytes)
+    const fields = await readFields(bytes)
     const problem = fields
       .map(field => templateFieldProblem(kind, field))
       .find(Boolean)
     if (problem) throw new TemplateError(problem)
-    return { name: file.name, md5: file.md5, format, fields }
+    return { name, md5, fields }
   } catch (error) {
-    return named(file.name, error)
+    return named(name, error)
   }
 }
 
 /** The set an admin sent, with its files read, or an error naming what is wrong. */
-export function readDocumentSet(
+export async function readDocumentSet(
   files: Files,
   input: unknown,
-): Pick<DocumentSet, 'kind' | 'name' | 'files'> {
+): Promise<Pick<DocumentSet, 'kind' | 'name' | 'files'>> {
   const { kind, name, files: listed } = (input ?? {}) as Record<string, unknown>
   if (!isDraftKind(kind) || typeof name !== 'string' || !Array.isArray(listed))
     throw new DocumentSetError('Expected a type of security, a name and files')
   if (!name.trim()) throw new DocumentSetError('Name is required')
   if (!listed.length) throw new DocumentSetError('Files are required')
-  const read = listed.map((file: unknown) => {
+  const read: DocumentSetFile[] = []
+  for (const file of listed as unknown[]) {
     const { name, md5 } = (file ?? {}) as Record<string, unknown>
     if (typeof name !== 'string' || !name.trim() || typeof md5 !== 'string')
       throw new DocumentSetError('Expected each file’s name and checksum')
-    return inspectFile(files, kind, { name: name.trim(), md5 })
-  })
+    read.push(await inspectFile(files, kind, { name: name.trim(), md5 }))
+  }
   const paths = read.map(({ name }) => pdfName(name).toLowerCase())
   const repeated = read.find((_, i) => paths.indexOf(paths[i]!) !== i)
   if (repeated)
@@ -121,65 +110,53 @@ export function readDocumentSet(
 }
 
 const pdfName = (name: string) =>
-  `${name.replace(/\.(docx|odt|pdf)$/i, '').replace(/[\\/:\p{Cc}]/gu, '-')}.pdf`
+  `${name.replace(/\.pdf$/i, '').replace(/[\\/:\p{Cc}]/gu, '-')}.pdf`
 
 async function pdfOf(
   files: Files,
-  pdf: PdfConverter,
   file: DocumentSetFile,
   values: ReadonlyMap<string, string>,
+  fill: Fill = fillPdf,
 ): Promise<Buffer> {
   const bytes = bytesOf(files, file)
-  if (file.format === 'pdf') return bytes
+  if (!file.fields.length) return bytes
   try {
-    const text = file.fields.map(field => values.get(field) ?? '').join('')
-    const undrawable = await pdf.undrawable(text)
-    if (undrawable.length)
-      throw new PdfError(
-        `No font on this server can print ${undrawable.map(c => `“${c}”`).join(', ')}`,
-      )
-    return await pdf.convert(fillTemplate(bytes, values))
+    return await fill(bytes, values)
   } catch (error) {
     return named(file.name, error)
   }
 }
 
-/** A template as a PDF with each field showing its label. */
+/** A template filled with sample values on the long side, to show what is tight. */
 export const previewTemplate = (
   files: Files,
-  pdf: PdfConverter,
   file: DocumentSetFile,
-): Promise<Buffer> => {
-  const labels = new Map(DOCUMENT_FIELDS.map(f => [f.name, f.label]))
-  return pdfOf(
+): Promise<Buffer> =>
+  pdfOf(
     files,
-    pdf,
     file,
-    new Map(
-      file.fields.map(field => [
-        field,
-        `[${isCustomField(field) ? customFieldLabel(field) : labels.get(field)}]`,
-      ]),
-    ),
+    new Map(file.fields.map(field => [field, sampleValue(field)])),
   )
-}
 
 /** The set's documents for one security, stored as PDFs and ready to attach to its issuance. */
 export async function generateDocuments(
   files: Files,
-  pdf: PdfConverter,
   set: DocumentSet,
   pkg: Package,
   issuance: SecurityIssuance,
   customFields: Record<string, string>,
-): Promise<{ documents: Document[]; generated: GeneratedDocuments }> {
+  fill?: Fill,
+): Promise<{
+  documents: Document[]
+  generated: Omit<GeneratedDocuments, 'setId'>
+}> {
   const values = documentValues(pkg, issuance, customFields)
   const fields = [...new Set(set.files.flatMap(file => file.fields))]
   const problem = missingFieldsProblem(missingFields(fields, values))
   if (problem) throw new DocumentSetError(problem)
   const documents: Document[] = []
   for (const file of set.files) {
-    const { md5 } = files.put(await pdfOf(files, pdf, file, values))
+    const { md5 } = files.put(await pdfOf(files, file, values, fill))
     documents.push({
       id: randomUUID(),
       object_type: 'DOCUMENT',
@@ -193,12 +170,24 @@ export async function generateDocuments(
   return {
     documents,
     generated: {
-      setId: set.id,
       customFields,
       values: own(fields.map(field => [field, values.get(field)!] as const)),
       documentIds: documents.map(({ id }) => id!),
     },
   }
+}
+
+export function detachGeneratedDocuments(
+  pkg: Package,
+  generated: GeneratedDocuments | undefined,
+): { pkg: Package; removed: Document[] } {
+  if (!generated) return { pkg, removed: [] }
+  const ids = new Set(generated.documentIds)
+  const documents: Document[] = []
+  const removed: Document[] = []
+  for (const doc of pkg.documents)
+    (ids.has(String(doc.id)) ? removed : documents).push(doc)
+  return { pkg: { ...pkg, documents }, removed }
 }
 
 interface SetRow {
@@ -208,6 +197,25 @@ interface SetRow {
   files: string
   revision: number
 }
+
+interface GeneratedRow {
+  securityId: string
+  setId: string | null
+  customFields: string
+  values: string
+  documentIds: string
+}
+
+const SELECT_GENERATED = `SELECT security_id AS securityId, set_id AS setId, custom_fields AS customFields,
+  field_values AS "values", document_ids AS documentIds
+  FROM generated_documents WHERE lineage = ?`
+
+const generatedOf = (row: GeneratedRow): GeneratedDocuments => ({
+  setId: row.setId,
+  customFields: JSON.parse(row.customFields),
+  values: JSON.parse(row.values),
+  documentIds: JSON.parse(row.documentIds),
+})
 
 const SET_COLUMNS = 'id, kind, name, files, revision'
 const setOf = ({ files, ...row }: SetRow): DocumentSet => ({
@@ -295,34 +303,42 @@ export function documentSetStore(db: DatabaseSync) {
     },
     generated(lineage: number): Record<string, GeneratedDocuments> {
       const rows = db
-        .prepare(
-          `SELECT security_id AS securityId, set_id AS setId, custom_fields AS customFields,
-               field_values AS "values", document_ids AS documentIds
-           FROM generated_documents WHERE lineage = ?`,
-        )
-        .all(lineage) as unknown as Record<
-        'securityId' | 'customFields' | 'values' | 'documentIds',
-        string
-      >[]
-      return own(
-        rows.map(
-          ({ securityId, customFields, values, documentIds, ...row }) => [
-            securityId,
-            {
-              setId: (row as { setId?: string | null }).setId ?? null,
-              customFields: JSON.parse(customFields),
-              values: JSON.parse(values),
-              documentIds: JSON.parse(documentIds),
-            } as GeneratedDocuments,
-          ],
-        ),
-      )
+        .prepare(SELECT_GENERATED)
+        .all(lineage) as unknown as GeneratedRow[]
+      return own(rows.map(row => [row.securityId, generatedOf(row)] as const))
     },
+    findGenerated(lineage: number, securityId: string) {
+      const row = db
+        .prepare(`${SELECT_GENERATED} AND security_id = ?`)
+        .get(lineage, securityId) as unknown as GeneratedRow | undefined
+      return row && generatedOf(row)
+    },
+    /** Forgets what the documents said, but not that the security needs them made again. */
+    withdrawGenerated(lineage: number, securityId: string) {
+      db.prepare(
+        `UPDATE generated_documents SET custom_fields = '{}', field_values = '{}', document_ids = '[]'
+         WHERE lineage = ? AND security_id = ?`,
+      ).run(lineage, securityId)
+    },
+    /** The caller saves the ledger version and generation provenance in one transaction. */
     recordGenerated(
       lineage: number,
       securityId: string,
-      { setId, customFields, values, documentIds }: GeneratedDocuments,
+      set: DocumentSet,
+      { customFields, values, documentIds }: Omit<GeneratedDocuments, 'setId'>,
     ) {
+      const current = db
+        .prepare(
+          'SELECT 1 FROM document_set WHERE id = ? AND revision = ? AND kind = ? AND name = ? AND files = ?',
+        )
+        .get(
+          set.id,
+          set.revision,
+          set.kind,
+          set.name,
+          JSON.stringify(set.files),
+        )
+      if (!current) throw new DocumentSetConflict()
       db.prepare(
         `INSERT INTO generated_documents
              (lineage, security_id, set_id, custom_fields, field_values, document_ids)
@@ -333,7 +349,7 @@ export function documentSetStore(db: DatabaseSync) {
       ).run(
         lineage,
         securityId,
-        setId,
+        set.id,
         JSON.stringify(customFields),
         JSON.stringify(values),
         JSON.stringify(documentIds),

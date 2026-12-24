@@ -64,6 +64,7 @@ import {
   optionWindowsKey,
   recordedOptionTerms,
 } from '@start-equity/engine/option-terms'
+import { outdatedDocuments } from '@start-equity/engine/document-fields'
 import { isRoundModel } from '@start-equity/engine/round'
 import {
   isClosingInput,
@@ -121,13 +122,15 @@ import {
 import { auditLog, userSubject, type AuditRecord } from './audit.ts'
 import { amendedIsoGrantTerms, shortenedExpirations } from './db.ts'
 import {
+  detachGeneratedDocuments,
+  DocumentSetConflict,
   DocumentSetError,
   documentSetStore,
   generateDocuments,
   inspectFile,
   previewTemplate,
   readDocumentSet,
-  type GeneratedDocuments,
+  type Fill,
 } from './document-sets.ts'
 import { draftStore, isDraftRevision } from './drafts.ts'
 import { optionTermsStore } from './option-terms.ts'
@@ -136,7 +139,6 @@ import { exerciseStore } from './exercises.ts'
 import { roundStore } from './rounds.ts'
 import { fileStore } from './files.ts'
 import type { Mailer } from './mail.ts'
-import type { PdfConverter } from './pdf.ts'
 import type { Sso, SsoPending, SsoSettings } from './sso.ts'
 import {
   SSO_PENDING_MS,
@@ -401,14 +403,15 @@ export function createApp(
     mailer,
     publicOrigin,
     files: documentsDir,
-    pdf,
+    fill,
     sso,
   }: {
     web?: string
     mailer?: Mailer
     publicOrigin?: string
     files?: string
-    pdf?: PdfConverter
+    /** Fills a template's fields; tests change things while it runs. */
+    fill?: Fill
     sso?: { settings: SsoSettings; client: Sso }
   } = {},
 ) {
@@ -618,48 +621,56 @@ export function createApp(
     return undefined
   }
 
-  const documentTools = (res: Response) => {
-    if (files && pdf) return { files, pdf }
-    res.status(503).json({ error: 'This server can’t make documents' })
-    return undefined
+  const documentFiles = (res: Response) => {
+    if (!files)
+      res.status(503).json({ error: 'Documents are not stored on this server' })
+    return files
   }
 
-  /** The package with a security's documents attached, or a response saying why not. */
-  const attachGenerated = async (
-    res: Response,
+  /** The package with a security's documents attached, or why they can't be made. */
+  const makeDocuments = async (
     base: Package,
     issuance: SecurityIssuance,
     setId: string,
     customFields: Record<string, string>,
   ) => {
-    const tools = documentTools(res)
-    if (!tools) return undefined
+    if (!files) return { problem: 'Documents are not stored on this server' }
     const set = documentSets.find(setId)
-    if (!set || set.kind !== issuanceKind(issuance)) {
-      res.status(422).json({ error: 'The document set no longer exists' })
-      return undefined
-    }
-    const made = await withDocuments(res, () =>
-      generateDocuments(
-        tools.files,
-        tools.pdf,
+    if (!set || set.kind !== issuanceKind(issuance))
+      return { problem: 'The document set no longer exists' }
+    try {
+      const { documents, generated } = await generateDocuments(
+        files,
         set,
         base,
         issuance,
         customFields,
-      ),
+        fill,
+      )
+      const attached = prepareDocuments(base, documents)
+      return attached.problem === undefined
+        ? { pkg: attached.pkg, added: attached.added, generated, set }
+        : { problem: attached.problem }
+    } catch (error) {
+      if (error instanceof DocumentSetError) return { problem: error.message }
+      throw error
+    }
+  }
+  type MadeDocuments = Extract<
+    Awaited<ReturnType<typeof makeDocuments>>,
+    { pkg: Package }
+  >
+
+  /** Whether a security's generated documents say something its terms no longer do. */
+  const documentsOutdated = (
+    row: NonNullable<ReturnType<typeof latest>>,
+    securityId: string,
+  ) => {
+    const made = documentSets.findGenerated(row.lineage, securityId)
+    const issuance = issuanceOf(row.package, securityId)
+    return (
+      !!made && !!issuance && outdatedDocuments(row.package, issuance, made)
     )
-    if (!made) return undefined
-    const attached = prepareDocuments(base, made.done.documents)
-    if (attached.problem !== undefined) {
-      res.status(422).json({ error: attached.problem })
-      return undefined
-    }
-    return {
-      pkg: attached.pkg,
-      added: attached.added,
-      generated: made.done.generated,
-    }
   }
 
   const users = () =>
@@ -795,17 +806,31 @@ export function createApp(
         .run(JSON.stringify(pkg), note, user, Number(replaces)).lastInsertRowid,
     )
 
-  /** Logs the documents made for a security and what they were made from. */
+  const recordDocumentRemovals = (
+    record: AuditRecord,
+    user: User,
+    removed: readonly Document[],
+    packageSeq: number,
+  ) => {
+    for (const doc of removed) {
+      record(user, {
+        action: 'document.removed',
+        subject: String(doc.id),
+        label: documentName(doc),
+        packageSeq,
+      })
+    }
+  }
+
   const recordGenerated = (
+    record: AuditRecord,
     user: User,
     lineage: number,
     securityId: string,
-    added: readonly Document[],
-    generated: GeneratedDocuments,
+    { added, generated, set }: MadeDocuments,
     packageSeq: number,
-    record: AuditRecord,
   ) => {
-    documentSets.recordGenerated(lineage, securityId, generated)
+    documentSets.recordGenerated(lineage, securityId, set, generated)
     for (const doc of added) {
       record(user, {
         action: 'document.generated',
@@ -1396,9 +1421,19 @@ export function createApp(
         const own = row && ownStakeholder(user, row.lineage)
         const view =
           row && own != null ? holderEquity(row.package, own, asOf) : null
-        res
-          .set('Cache-Control', 'no-store')
-          .json(row && view ? { ...view, seq: row.seq } : null)
+        res.set('Cache-Control', 'no-store').json(
+          row && view
+            ? {
+                ...view,
+                seq: row.seq,
+                outdatedDocuments: view.securities
+                  .filter(
+                    s => s.awaitingAcceptance && documentsOutdated(row, s.id),
+                  )
+                  .map(s => s.id),
+              }
+            : null,
+        )
       } catch {
         res
           .status(422)
@@ -1482,6 +1517,13 @@ export function createApp(
       }
       if (!awaitingAcceptanceIds(row.package, securities).has(security.id)) {
         nothingToAccept(res)
+        return
+      }
+      if (documentsOutdated(row, security.id)) {
+        res.status(409).json({
+          error:
+            'The company is updating this security’s documents. You can accept it once they match.',
+        })
         return
       }
       const transactions = [acceptance(security, randomUUID(), today)]
@@ -1733,7 +1775,7 @@ export function createApp(
       }
       res.status(204).end()
     })
-    .put('/_api/securities/:id', authenticate, admin, (req, res) => {
+    .put('/_api/securities/:id', authenticate, admin, async (req, res) => {
       const today = utcToday()
       const {
         basedOn,
@@ -1781,9 +1823,38 @@ export function createApp(
       const label = modified.after.custom_id
       const note = inputNote.trim()
       const summary = `Modified ${label} (${MODIFICATION_REASONS[reason]})`
+      const previous = unaccepted(row.package).some(tx => tx.security_id === id)
+        ? documentSets.findGenerated(row.lineage, id)
+        : undefined
+      const outdated =
+        !!previous &&
+        outdatedDocuments(modified.package, modified.after, previous)
+      // A new holder must not read the last one's details, whether or not theirs can be made.
+      const reassigned =
+        !!previous &&
+        modified.before.stakeholder_id !== modified.after.stakeholder_id
+      const detached = detachGeneratedDocuments(modified.package, previous)
+      const made =
+        outdated && !reassigned && previous.setId
+          ? await makeDocuments(
+              detached.pkg,
+              modified.after,
+              previous.setId,
+              previous.customFields,
+            )
+          : undefined
+      const remade = made?.pkg ? made : undefined
+      const { pkg, removed } =
+        remade || reassigned
+          ? { pkg: remade?.pkg ?? detached.pkg, removed: detached.removed }
+          : { pkg: modified.package, removed: [] }
+      if (latest()?.seq !== row.seq) {
+        capTableConflict(res)
+        return
+      }
       const seq = audit.write(record => {
         const seq = saveVersion(
-          modified.package,
+          pkg,
           note ? `${summary}: ${note}` : summary,
           user.id,
           false,
@@ -1801,9 +1872,12 @@ export function createApp(
           after: modified.after,
           packageSeq: seq,
         })
+        recordDocumentRemovals(record, user, removed, seq)
+        if (remade) recordGenerated(record, user, row.lineage, id, remade, seq)
+        else if (reassigned) documentSets.withdrawGenerated(row.lineage, id)
         return seq
       })
-      res.json({ seq, package: modified.package })
+      res.json({ seq, package: pkg })
     })
     .post(
       '/_api/securities/:id/acceptance-reminder',
@@ -1821,6 +1895,13 @@ export function createApp(
         }
         if (!awaitingAcceptanceIds(row.package, securities).has(id)) {
           nothingToAccept(res)
+          return
+        }
+        if (documentsOutdated(row, id)) {
+          res.status(409).json({
+            error:
+              'Its documents no longer match its terms. Generate them again first.',
+          })
           return
         }
         const account = linkedAccount(row.lineage, security.stakeholderId)
@@ -2233,12 +2314,7 @@ export function createApp(
             user.id,
             false,
           )
-          record(user, {
-            action: 'document.removed',
-            subject: id,
-            label: documentName(doc),
-            packageSeq: seq,
-          })
+          recordDocumentRemovals(record, user, [doc], seq)
           return seq
         }),
       })
@@ -2518,15 +2594,17 @@ export function createApp(
       }
       const setId = edit.fields.document_set_id
       const attached = setId
-        ? await attachGenerated(
-            res,
+        ? await makeDocuments(
             prepared.pkg,
             prepared.issuance,
             setId,
             edit.fields.custom_fields ?? {},
           )
         : undefined
-      if (setId && !attached) return
+      if (attached && 'problem' in attached) {
+        res.status(422).json({ error: attached.problem })
+        return
+      }
       const next = attached?.pkg ?? prepared.pkg
       if (latest()?.seq !== row.seq) {
         capTableConflict(res)
@@ -2557,15 +2635,7 @@ export function createApp(
           packageSeq: seq,
         })
         if (attached)
-          recordGenerated(
-            user,
-            row.lineage,
-            edit.id,
-            attached.added,
-            attached.generated,
-            seq,
-            record,
-          )
+          recordGenerated(record, user, row.lineage, edit.id, attached, seq)
         return {
           seq,
           package: next,
@@ -2583,24 +2653,24 @@ export function createApp(
       })
     })
     .get('/_api/document-sets', authenticate, admin, (_req, res) => {
-      const lineage = lineageStart()
+      const row = latest()
       res.set('Cache-Control', 'no-store').json({
-        available: !!(files && pdf),
+        basedOn: row?.seq ?? null,
         sets: documentSets.list(),
-        plans: documentSets.planDefaults(lineage),
-        generated: documentSets.generated(lineage),
+        plans: row ? documentSets.planDefaults(row.lineage) : {},
+        generated: row ? documentSets.generated(row.lineage) : {},
       })
     })
     .put('/_api/document-sets/:id', authenticate, admin, async (req, res) => {
-      const tools = documentTools(res)
-      if (!tools) return
+      const stored = documentFiles(res)
+      if (!stored) return
       const revision: unknown = req.body?.revision
       if (revision !== null && !isDraftRevision(revision)) {
         res.status(400).json({ error: 'Expected the document set’s revision' })
         return
       }
       const read = await withDocuments(res, () =>
-        readDocumentSet(tools.files, req.body),
+        readDocumentSet(stored, req.body),
       )
       if (!read) return
       const id = String(req.params['id'])
@@ -2654,8 +2724,8 @@ export function createApp(
       authenticate,
       admin,
       async (req, res) => {
-        const tools = documentTools(res)
-        if (!tools) return
+        const stored = documentFiles(res)
+        if (!stored) return
         const { kind, name, md5 } = req.body ?? {}
         if (
           !isDraftKind(kind) ||
@@ -2666,10 +2736,8 @@ export function createApp(
           return
         }
         const made = await withDocuments(res, () =>
-          previewTemplate(
-            tools.files,
-            tools.pdf,
-            inspectFile(tools.files, kind, { name, md5 }),
+          inspectFile(stored, kind, { name, md5 }).then(file =>
+            previewTemplate(stored, file),
           ),
         )
         if (!made) return
@@ -2747,22 +2815,20 @@ export function createApp(
           })
           return
         }
-        const previous = documentSets.generated(row.lineage)[id]
-        const replaced = new Set(previous?.documentIds)
-        const base = {
-          ...row.package,
-          documents: row.package.documents.filter(
-            doc => !replaced.has(String(doc.id)),
-          ),
-        }
-        const attached = await attachGenerated(
-          res,
+        const { pkg: base, removed } = detachGeneratedDocuments(
+          row.package,
+          documentSets.findGenerated(row.lineage, id),
+        )
+        const attached = await makeDocuments(
           base,
           issuance,
           setId,
           customFields,
         )
-        if (!attached) return
+        if ('problem' in attached) {
+          res.status(422).json({ error: attached.problem })
+          return
+        }
         const { user } = req as Authed
         const seq = audit.write(record => {
           if (latest()?.seq !== row.seq) return undefined
@@ -2772,24 +2838,8 @@ export function createApp(
             user.id,
             false,
           )
-          for (const doc of row.package.documents) {
-            if (!replaced.has(String(doc.id))) continue
-            record(user, {
-              action: 'document.removed',
-              subject: String(doc.id),
-              label: documentName(doc),
-              packageSeq: seq,
-            })
-          }
-          recordGenerated(
-            user,
-            row.lineage,
-            id,
-            attached.added,
-            attached.generated,
-            seq,
-            record,
-          )
+          recordDocumentRemovals(record, user, removed, seq)
+          recordGenerated(record, user, row.lineage, id, attached, seq)
           return seq
         })
         if (seq === undefined) {
@@ -3342,6 +3392,13 @@ export function createApp(
     })
     .use('/_api', (_req, res) => {
       res.sendStatus(404)
+    })
+    .use((error: unknown, _req: Request, res: Response, next: NextFunction) => {
+      if (error instanceof DocumentSetConflict) {
+        setConflict(res)
+        return
+      }
+      next(error)
     })
 
   if (web) {
