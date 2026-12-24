@@ -52,7 +52,7 @@ interface WindowsPreview {
         </button>
         <button tuiOption (click)="repurchaseTerms()">Repurchase terms</button>
         <button tuiOption (click)="optionTerms()">Option terms</button>
-        @if (signing.agreements()?.length) {
+        @if (signing.plans() && signing.agreements()?.length) {
           <button tuiOption (click)="agreements()">Agreements</button>
         }
         @if (windowsPreview(); as preview) {
@@ -137,10 +137,12 @@ export class PlanActions {
 
   protected agreements() {
     const basedOn = this.service.packageSeq()
-    if (basedOn == null) return
+    const plans = this.signing.plans()
+    if (basedOn == null || !plans) return
+    const id = this.planId()
     this.dialogs
       .open(PLAN_AGREEMENTS, {
-        data: { id: this.planId(), name: this.name(), basedOn },
+        data: { id, name: this.name(), basedOn, current: plans[id] ?? {} },
       })
       .subscribe()
   }

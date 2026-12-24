@@ -127,21 +127,20 @@ import { repurchaseTermsStore } from './repurchase-terms.ts'
 import { exerciseStore } from './exercises.ts'
 import { roundStore } from './rounds.ts'
 import { fileStore } from './files.ts'
-import { SigningError, templateProblem } from './signing/service.ts'
+import {
+  SigningError,
+  templateProblem,
+  type SigningService,
+} from './signing/service.ts'
 import {
   connect as connectService,
   isServiceKind,
   signingStore,
   type Agreement,
   type Connect,
-  type ServiceSettings,
   type SigningDocument,
 } from './signing/store.ts'
-import {
-  agreementContents,
-  currentSigningLinks,
-  signingSync,
-} from './signing/sync.ts'
+import { agreementContents, signingSync, signingView } from './signing/sync.ts'
 import type { Mailer } from './mail.ts'
 import type { Sso, SsoPending, SsoSettings } from './sso.ts'
 import {
@@ -296,14 +295,6 @@ const agreementConflict = (res: Response) =>
   res
     .status(409)
     .json({ error: 'The agreement has changed. Reload and try again.' })
-
-const sameSigningService = (
-  before: ServiceSettings | undefined,
-  now: ServiceSettings | undefined,
-) =>
-  before?.kind === now?.kind &&
-  before?.address === now?.address &&
-  before?.apiKey === now?.apiKey
 
 const signingServiceConflict = (res: Response) =>
   res
@@ -900,13 +891,12 @@ export function createApp(
   const readAgreement = async (
     req: Request,
     res: Response,
+    service: SigningService,
   ): Promise<Agreement | undefined> => {
     const refuse = (error: string) => {
       res.status(422).json({ error })
       return undefined
     }
-    const service = connectedService(res)
-    if (!service) return undefined
     const { securityKind, name, templateId, holderSigner, signers, fields } =
       req.body ?? {}
     const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -2704,16 +2694,19 @@ export function createApp(
     .get('/_api/signing', authenticate, admin, (_req, res) => {
       const service = signing.service()
       const row = latest()
-      const linksFor = currentSigningLinks(row, utcToday())
+      const viewFor = signingView(row, utcToday())
       res.set('Cache-Control', 'no-store').json({
-        service: service && { kind: service.kind, address: service.address },
+        service: service && {
+          kind: service.kind,
+          address: service.address,
+          revision: service.revision,
+        },
         agreements: signing.agreements(),
         plans: signing.planDefaults(row?.lineage ?? 0),
         documents: row
           ? signing.documents(row.lineage).map(document => {
-              const { id, securityId, state, documentId, template, problem } =
-                document
-              const links = linksFor(document)
+              const { id, securityId, documentId, template, problem } = document
+              const { state, links } = viewFor(document)
               return {
                 id,
                 securityId,
@@ -2775,12 +2768,13 @@ export function createApp(
         return
       }
       if (!(await askService(res, () => connect(settings).templates()))) return
-      if (!sameSigningService(before, signing.service())) {
+      if (before?.revision !== signing.service()?.revision) {
         signingServiceConflict(res)
         return
       }
       if (!canMove()) return
       audit.write(record => {
+        if (moved) signing.disconnect()
         signing.connect(settings)
         record((req as Authed).user, {
           action: 'signing_service.connected',
@@ -2793,7 +2787,7 @@ export function createApp(
       if (hasSigningWork()) {
         res.status(409).json({
           error:
-            'Some agreements are waiting to be signed. Stop them first, or wait until they are.',
+            'Some securities still need a signing agreement. Stop their agreements first or wait for signing to finish.',
         })
         return
       }
@@ -2832,10 +2826,14 @@ export function createApp(
         res.status(400).json({ error: 'Expected the agreement’s revision' })
         return
       }
-      const before = signing.service()
-      const agreement = await readAgreement(req, res)
+      const connection = signing.service()
+      if (!connection || connection.revision !== req.body?.connectionRevision) {
+        signingServiceConflict(res)
+        return
+      }
+      const agreement = await readAgreement(req, res, connect(connection))
       if (!agreement) return
-      if (!sameSigningService(before, signing.service())) {
+      if (connection.revision !== signing.service()?.revision) {
         signingServiceConflict(res)
         return
       }
@@ -2933,12 +2931,12 @@ export function createApp(
         return
       }
       const document = signing.current(row.lineage, id)
-      const links = document && currentSigningLinks(row, utcToday())(document)
+      const view = document && signingView(row, utcToday())(document)
       res.set('Cache-Control', 'no-store').json(
-        document
+        document && view
           ? {
-              state: document.state,
-              url: links?.[document.template.holderSigner] ?? null,
+              state: view.state,
+              url: view.links?.[document.template.holderSigner] ?? null,
             }
           : null,
       )

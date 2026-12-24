@@ -431,9 +431,12 @@ issue.ts)
 signing the current attempt, on terms that still match the security. Changing
 or deleting a reusable agreement does not change a security's chosen template
 and field mappings. If the holder or values change, the attempt is replaced,
-never accepted. The acceptance is dated the day the last signer signed, or the
-issue date if later. An acceptance an admin records is unaffected, and ends
-the agreement. (`signingSync`, server/src/signing/sync.ts;
+never accepted. A removal suspends signing while the security is not outstanding;
+reversing it restores the agreement requirement unless an admin stopped it or
+disconnected the signing service.
+The acceptance is dated the day the last signer signed, or the issue date if
+later. An acceptance an admin records is unaffected, and ends the agreement.
+(`signingSync`, server/src/signing/sync.ts;
 `acceptSigned`, server/src/app.ts)
 
 ## 11. Terminations (TERM)

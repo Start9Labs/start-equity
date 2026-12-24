@@ -29,6 +29,7 @@ const STATES: Record<string, string> = {
   sending: 'Being sent to the signing service.',
   pending: 'Waiting for signatures.',
   declined: 'A signer declined it, or the signing service stopped it.',
+  suspended: 'Signing is paused while the security isn’t outstanding.',
 }
 
 /** For admins: where an unaccepted security's agreement stands, its signing links, and what to do next. */
@@ -42,8 +43,10 @@ const STATES: Record<string, string> = {
         <span tuiSubtitle>
           @if (open(); as document) {
             {{ states[document.state] }}
-          } @else {
+          } @else if (canSend()) {
             None. The holder accepts without signing.
+          } @else {
+            No agreement to sign.
           }
         </span>
       </h3>
@@ -68,24 +71,26 @@ const STATES: Record<string, string> = {
             Stop
           </button>
         }
-        <button
-          tuiButton
-          appearance="secondary"
-          size="s"
-          tuiDropdown
-          tuiDropdownAlign="end"
-          tuiDropdownAuto
-          [disabled]="busy()"
-        >
-          {{ open() ? 'Send again' : 'Send to sign' }}
-          <tui-data-list *tuiDropdown="let close" (click)="close()">
-            @for (agreement of choices(); track agreement.id) {
-              <button tuiOption (click)="send(agreement.id)">
-                {{ agreement.name }}
-              </button>
-            }
-          </tui-data-list>
-        </button>
+        @if (choices().length) {
+          <button
+            tuiButton
+            appearance="secondary"
+            size="s"
+            tuiDropdown
+            tuiDropdownAlign="end"
+            tuiDropdownAuto
+            [disabled]="busy()"
+          >
+            {{ open() ? 'Send again' : 'Send to sign' }}
+            <tui-data-list *tuiDropdown="let close" (click)="close()">
+              @for (agreement of choices(); track agreement.id) {
+                <button tuiOption (click)="send(agreement.id)">
+                  {{ agreement.name }}
+                </button>
+              }
+            </tui-data-list>
+          </button>
+        }
       </aside>
     </header>
     @for (document of problems(); track document.id) {
@@ -148,18 +153,23 @@ export class AgreementStatus {
     this.signing.documents().filter(d => d.securityId === this.securityId()),
   )
   protected readonly open = computed(() =>
-    this.documents().find(d => d.state in STATES),
+    this.documents().find(
+      d => d.state === 'suspended' || (this.canSend() && d.state in STATES),
+    ),
   )
   protected readonly problems = computed(() =>
     this.documents().filter(d => d.problem),
   )
   protected readonly choices = computed(() =>
-    (this.signing.agreements() ?? []).filter(
-      agreement => agreement.securityKind === this.kind(),
-    ),
+    this.canSend() && this.open()?.state !== 'suspended'
+      ? (this.signing.agreements() ?? []).filter(
+          agreement => agreement.securityKind === this.kind(),
+        )
+      : [],
   )
   public readonly securityId = input.required<string>()
   public readonly kind = input.required<SecurityKind>()
+  public readonly canSend = input.required<boolean>()
   public readonly changed = output<void>()
 
   /** A signature changes the cap table too, so the whole page looks again. */

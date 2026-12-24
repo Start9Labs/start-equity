@@ -267,6 +267,7 @@ const guess = (kind: SecurityKind, name: string): string =>
 class AgreementDialog {
   private readonly api = inject(ApiService)
   private readonly signing = inject(SigningService)
+  private readonly connectionRevision = this.signing.service()?.revision
 
   protected readonly context =
     injectContext<TuiDialogContext<void, { agreement?: Agreement }>>()
@@ -369,13 +370,21 @@ class AgreementDialog {
   protected async submit() {
     const template = this.template()
     const holderSigner = this.holder()
-    if (this.saving() || !template || holderSigner === undefined) return
+    const connectionRevision = this.connectionRevision
+    if (
+      this.saving() ||
+      !template ||
+      holderSigner === undefined ||
+      !connectionRevision
+    )
+      return
     this.saving.set(true)
     this.error.set('')
     try {
       await this.signing.save({
         id: this.existing?.id ?? newEntityId(),
         revision: this.existing?.revision ?? null,
+        connectionRevision,
         securityKind: this.kind(),
         name: this.name().trim() || template.name,
         templateId: template.id,

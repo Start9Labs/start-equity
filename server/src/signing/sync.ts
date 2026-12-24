@@ -1,7 +1,7 @@
 import {
   awaitingAcceptanceIds,
-  issuanceOf,
   snapshot,
+  unaccepted,
   type Package,
   type SecurityIssuance,
 } from '@start-equity/engine'
@@ -63,11 +63,17 @@ interface Ledger {
 }
 
 const signingTargets = (ledger: Ledger | undefined, today: string) => {
+  let unresolved: Map<string, SecurityIssuance> | undefined
   const waitingByDay = new Map<string, ReadonlySet<string>>()
   return (document: SigningDocument) => {
     if (!ledger || ledger.lineage !== document.lineage) return undefined
     const pkg = ledger.package
-    const issuance = issuanceOf(pkg, document.securityId)
+    unresolved ??= new Map(
+      unaccepted(pkg).map(
+        issuance => [issuance.security_id, issuance] as const,
+      ),
+    )
+    const issuance = unresolved.get(document.securityId)
     if (!issuance) return undefined
     const asOf = issuance.date > today ? issuance.date : today
     let waiting = waitingByDay.get(asOf)
@@ -75,8 +81,10 @@ const signingTargets = (ledger: Ledger | undefined, today: string) => {
       waiting = awaitingAcceptanceIds(pkg, snapshot(pkg, asOf).securities)
       waitingByDay.set(asOf, waiting)
     }
-    if (!waiting.has(document.securityId)) return undefined
+    if (!waiting.has(document.securityId))
+      return { state: 'suspended' as const }
     return {
+      state: 'eligible' as const,
       pkg,
       issuance,
       contents: agreementContents(pkg, issuance, document.template),
@@ -84,16 +92,22 @@ const signingTargets = (ledger: Ledger | undefined, today: string) => {
   }
 }
 
-/** Links are available only while the document matches the current security. */
-export const currentSigningLinks = (
-  ledger: Ledger | undefined,
-  today: string,
-) => {
+/** A suspended request keeps its agreement without offering a signing link. */
+export const signingView = (ledger: Ledger | undefined, today: string) => {
   const target = signingTargets(ledger, today)
   return (document: SigningDocument) => {
-    if (document.state !== 'pending') return null
+    const { state } = document
+    if (state !== 'sending' && state !== 'pending' && state !== 'declined')
+      return { state, links: null }
     const want = target(document)
-    return want && matches(want.contents, document.sent) ? document.links : null
+    if (want?.state === 'suspended') return { state: want.state, links: null }
+    return {
+      state,
+      links:
+        state === 'pending' && want && matches(want.contents, document.sent)
+          ? document.links
+          : null,
+    }
   }
 }
 
@@ -131,12 +145,19 @@ export function signingSync({
   const targetNow = (document: SigningDocument) =>
     signingTargets(latest(), today())(document)
 
+  const isCurrent = ({ id, lineage, securityId, state }: SigningDocument) => {
+    const current = store.current(lineage, securityId)
+    return current?.id === id && current.state === state
+  }
+
   const send = async (signing: SigningService, document: SigningDocument) => {
+    if (!isCurrent(document)) return
     const want = targetNow(document)
     if (!want) {
       store.finish(document.id, 'cancelled')
       return
     }
+    if (want.state === 'suspended') return
     const { contents, issuance } = want
     if ('problem' in contents) throw new SigningError(contents.problem)
     const { templateId, holderSigner, signers } = document.template
@@ -164,11 +185,11 @@ export function signingSync({
   }
 
   const reconcile = (document: SigningDocument) => {
-    const { id, lineage, securityId, template } = document
-    const current = store.current(lineage, securityId)
-    if (current?.id !== id || current.state !== 'pending') return undefined
+    if (!isCurrent(document)) return undefined
+    const { lineage, securityId, template } = document
     const want = targetNow(document)
-    if (want && matches(want.contents, document.sent)) return want
+    if (want?.state === 'eligible' && matches(want.contents, document.sent))
+      return want
     transact(() => {
       store.withdraw(lineage, securityId)
       if (want) store.request(lineage, securityId, template)
@@ -204,25 +225,26 @@ export function signingSync({
     if (!signing) return
     // What a run withdraws or replaces is new work for the same run.
     const tried = new Set<string>()
-    for (;;) {
-      const document = store
-        .unfinished()
-        .find(d => !tried.has(`${d.id}:${d.state}`))
-      if (!document) return
-      tried.add(`${document.id}:${document.state}`)
-      try {
-        if (document.state === 'sending') await send(signing, document)
-        else if (document.state === 'cancelling')
-          await cancel(signing, document)
-        else await check(signing, document)
-      } catch (error) {
-        store.setProblem(
-          document,
-          error instanceof SigningError
-            ? error.message
-            : 'Something went wrong. StartEquity will try again.',
-        )
-        if (!(error instanceof SigningError)) console.error(error)
+    const key = ({ id, state }: SigningDocument) => `${id}:${state}`
+    const remaining = () =>
+      store.unfinished().filter(document => !tried.has(key(document)))
+    for (let batch = remaining(); batch.length; batch = remaining()) {
+      for (const document of batch) {
+        tried.add(key(document))
+        try {
+          if (document.state === 'sending') await send(signing, document)
+          else if (document.state === 'cancelling')
+            await cancel(signing, document)
+          else await check(signing, document)
+        } catch (error) {
+          store.setProblem(
+            document,
+            error instanceof SigningError
+              ? error.message
+              : 'Something went wrong. StartEquity will try again.',
+          )
+          if (!(error instanceof SigningError)) console.error(error)
+        }
       }
     }
   }
@@ -245,5 +267,13 @@ export function signingSync({
     })
     return running
   }
-  return { run, hasWork: () => running !== undefined || store.hasUnfinished() }
+  /** Whether the service has, or is about to have, a document to sign or stop. */
+  const hasWork = () => {
+    if (running) return true
+    const view = signingView(latest(), today())
+    return store
+      .unfinished()
+      .some(document => view(document).state !== 'suspended')
+  }
+  return { run, hasWork }
 }

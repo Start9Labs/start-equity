@@ -3,7 +3,8 @@ CREATE TABLE signing_service (
   singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
   kind TEXT NOT NULL CHECK (kind IN ('documenso', 'docuseal')),
   address TEXT NOT NULL,
-  api_key TEXT NOT NULL
+  api_key TEXT NOT NULL,
+  revision TEXT NOT NULL
 );
 
 -- A template in that service and what it is for: which signer is the holder, who else signs, and

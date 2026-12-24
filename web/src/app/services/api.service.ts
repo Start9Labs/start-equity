@@ -188,7 +188,7 @@ export type CapTable = {
 export type MyEquity = HolderEquity & { seq: number }
 
 export type OwnAgreement = {
-  state: 'sending' | 'pending' | 'declined'
+  state: 'sending' | 'pending' | 'declined' | 'suspended'
   url: string | null
 }
 
@@ -210,6 +210,7 @@ export interface Agreement {
 export type AgreementEdit = Omit<Agreement, 'revision'> & {
   /** Null for a new agreement. */
   revision: number | null
+  connectionRevision: string
 }
 
 export interface SigningTemplate {
@@ -222,13 +223,19 @@ export interface SigningTemplate {
 export interface SigningDocument {
   id: number
   securityId: string
-  state: 'sending' | 'pending' | 'cancelling' | 'declined' | 'cancelled'
+  state:
+    | 'sending'
+    | 'pending'
+    | 'cancelling'
+    | 'declined'
+    | 'cancelled'
+    | 'suspended'
   links: { id: string; name: string; url: string }[]
   problem: string | null
 }
 
 export interface Signing {
-  service?: { kind: SigningServiceKind; address: string }
+  service?: { kind: SigningServiceKind; address: string; revision: string }
   agreements: Agreement[]
   /** Each plan's default agreements, by kind of security. */
   plans: Record<string, Partial<Record<SecurityKind, string>>>

@@ -315,10 +315,11 @@ const typeLabel = ({ kind, instrumentType }: SecurityView): string =>
           <tui-loader size="s" />
         }
       }
-      @if (admin && pending) {
+      @if (admin) {
         <app-agreement-status
           [securityId]="security.id"
           [kind]="security.kind"
+          [canSend]="pending"
           (changed)="toSign.reload()"
         />
       }

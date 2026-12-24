@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type { SecurityKind } from '@start-equity/engine'
 import { docuseal } from './docuseal.ts'
@@ -94,18 +95,25 @@ export function signingStore(db: DatabaseSync) {
   return {
     service: () =>
       db
-        .prepare('SELECT kind, address, api_key AS apiKey FROM signing_service')
-        .get() as unknown as ServiceSettings | undefined,
+        .prepare(
+          'SELECT kind, address, api_key AS apiKey, revision FROM signing_service',
+        )
+        .get() as unknown as
+        (ServiceSettings & { revision: string }) | undefined,
     connect({ kind, address, apiKey }: ServiceSettings) {
       db.prepare(
-        `INSERT INTO signing_service (singleton, kind, address, api_key) VALUES (1, ?, ?, ?)
+        `INSERT INTO signing_service (singleton, kind, address, api_key, revision) VALUES (1, ?, ?, ?, ?)
          ON CONFLICT (singleton) DO UPDATE SET
-           kind = excluded.kind, address = excluded.address, api_key = excluded.api_key`,
-      ).run(kind, address, apiKey)
+           kind = excluded.kind, address = excluded.address, api_key = excluded.api_key, revision = excluded.revision`,
+      ).run(kind, address, apiKey, randomUUID())
     },
-    /** Forgets the service and the agreements that name its templates. */
+    /** Forgets the service and what names its templates, paused requests included. */
     disconnect() {
-      db.exec('DELETE FROM agreement; DELETE FROM signing_service')
+      db.exec(
+        `UPDATE signing_document SET state = 'cancelled' WHERE state = 'sending';
+         DELETE FROM agreement;
+         DELETE FROM signing_service`,
+      )
     },
 
     agreements: () =>
@@ -200,7 +208,7 @@ export function signingStore(db: DatabaseSync) {
         .get(),
     /** Documents the service still has to be asked about. */
     unfinished: () => documents(`WHERE ${UNFINISHED} ORDER BY id`),
-    /** The document a security's holder is to sign, or was asked to and declined. */
+    /** The selected agreement survives a suspension of signing. */
     current: (lineage: number, securityId: string) =>
       documents(
         `WHERE lineage = ? AND security_id = ? AND state IN ('sending', 'pending', 'declined')`,

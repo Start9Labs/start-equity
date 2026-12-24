@@ -17,6 +17,7 @@ import {
 } from '@taiga-ui/kit'
 import { TuiForm, TuiHeader } from '@taiga-ui/layout'
 import { injectContext, PolymorpheusComponent } from '@taiga-ui/polymorpheus'
+import type { Signing } from '../services/api.service'
 import { SigningService } from '../services/signing.service'
 import { hasDistinctOptionLabels } from './select-labels'
 
@@ -93,11 +94,18 @@ const KINDS = [
 class PlanAgreementsDialog {
   private readonly signing = inject(SigningService)
 
-  protected readonly context =
-    injectContext<
-      TuiDialogContext<void, { id: string; name: string; basedOn: number }>
-    >()
-  private readonly current = this.signing.plans()?.[this.context.data.id] ?? {}
+  protected readonly context = injectContext<
+    TuiDialogContext<
+      void,
+      {
+        id: string
+        name: string
+        basedOn: number
+        current: Signing['plans'][string]
+      }
+    >
+  >()
+  private readonly current = this.context.data.current
 
   protected readonly isMobile = inject(WA_IS_MOBILE)
   protected readonly hasDistinctOptionLabels = hasDistinctOptionLabels
