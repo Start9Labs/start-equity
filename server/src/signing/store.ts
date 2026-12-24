@@ -16,6 +16,24 @@ export interface ServiceSettings {
   apiKey: string
 }
 
+/** The service run beside StartEquity, when it is configured with one. */
+export type ProvidedService = Pick<ServiceSettings, 'kind' | 'address'>
+export function providedService(
+  env: Record<string, string | undefined>,
+): ProvidedService | undefined {
+  const kind = env['SIGNING_SERVICE']
+  const address = env['SIGNING_ADDRESS']
+  if (!kind && !address) return undefined
+  if (
+    !isServiceKind(kind) ||
+    !['http:', 'https:'].includes(URL.parse(address ?? '')?.protocol ?? '')
+  )
+    throw new Error(
+      'SIGNING_SERVICE must be documenso or docuseal, and SIGNING_ADDRESS its HTTP or HTTPS address',
+    )
+  return { kind, address: address! }
+}
+
 export type Connect = (settings: ServiceSettings) => SigningService
 export const connect: Connect = ({ kind, address, apiKey }) =>
   SERVICES[kind](address, apiKey)
@@ -23,6 +41,8 @@ export const connect: Connect = ({ kind, address, apiKey }) =>
 /** The connected service. */
 export interface Connection extends ServiceSettings {
   id: string
+  /** Whether the address comes from the configuration; it is empty while that names no such service. */
+  provided: boolean
 }
 
 /** Names a template with the connection it came from, so it can't be taken for another service's. */
@@ -78,7 +98,7 @@ const documentOf = (row: {
     links: row.links && JSON.parse(row.links),
   }) as unknown as SigningDocument
 
-export function signingStore(db: DatabaseSync) {
+export function signingStore(db: DatabaseSync, provided?: ProvidedService) {
   const documents = (where: string, ...bindings: (string | number)[]) =>
     (
       db
@@ -87,13 +107,31 @@ export function signingStore(db: DatabaseSync) {
     ).map(documentOf)
 
   return {
-    connection: () =>
-      db
+    connection(): Connection | undefined {
+      const row = db
         .prepare(
           'SELECT id, kind, address, api_key AS apiKey FROM signing_service',
         )
-        .get() as unknown as Connection | undefined,
-    connect({ kind, address, apiKey }: ServiceSettings) {
+        .get() as unknown as
+        | (Omit<Connection, 'address' | 'provided'> & {
+            address: string | null
+          })
+        | undefined
+      return (
+        row && {
+          ...row,
+          address:
+            row.address ??
+            (row.kind === provided?.kind ? provided.address : ''),
+          provided: row.address === null,
+        }
+      )
+    },
+    connect({
+      kind,
+      address,
+      apiKey,
+    }: Omit<ServiceSettings, 'address'> & { address: string | null }) {
       db.prepare(
         'INSERT INTO signing_service (singleton, id, kind, address, api_key) VALUES (1, ?, ?, ?, ?)',
       ).run(randomUUID(), kind, address, apiKey)

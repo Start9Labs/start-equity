@@ -46,14 +46,13 @@ import { CONNECT, SERVICE_NAMES } from './connect'
           <hgroup tuiTitle>
             <h3>{{ names[service.kind] }}</h3>
             <p tuiSubtitle>
-              <a
-                tuiLink
-                target="_blank"
-                rel="noopener"
-                [href]="service.address"
-              >
-                {{ service.address }}
-              </a>
+              @if (service.address; as address) {
+                <a tuiLink target="_blank" rel="noopener" [href]="address">
+                  {{ address }}
+                </a>
+              } @else {
+                Running beside StartEquity
+              }
             </p>
           </hgroup>
           <aside tuiAccessories>
@@ -141,16 +140,20 @@ import { CONNECT, SERVICE_NAMES } from './connect'
         </ul>
       </div>
     } @else if (signing.service() === null) {
+      @let provided = signing.provided();
       <tui-block-status size="l">
         <tui-icon tuiSlot="top" icon="@tui.signature" />
         <h2>Have holders sign their agreements</h2>
         <span>
-          Connect your own Documenso or DocuSeal. When you issue a security,
-          StartEquity fills in its agreement there and the holder accepts by
-          signing it. Without one, holders accept in StartEquity and you attach
-          agreements yourself.
+          Connect your own
+          {{ provided ? names[provided] : 'Documenso or DocuSeal' }}. When you
+          issue a security, StartEquity fills in its agreement there and the
+          holder accepts by signing it. Without one, holders accept in
+          StartEquity and you attach agreements yourself.
         </span>
-        <button tuiButton (click)="connect()">Connect a service</button>
+        <button tuiButton (click)="connect()">
+          Connect {{ provided ? names[provided] : 'a service' }}
+        </button>
       </tui-block-status>
     } @else if (signing.error(); as error) {
       <tui-block-status size="l">

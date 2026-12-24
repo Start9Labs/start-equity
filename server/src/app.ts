@@ -134,6 +134,7 @@ import {
   templateIdIn,
   templateRef,
   type Connect,
+  type ProvidedService,
   type SigningDocument,
 } from './signing/store.ts'
 import {
@@ -388,6 +389,7 @@ export function createApp(
     files: documentsDir,
     sso,
     connect = connectService,
+    signingService,
     signingInterval = 60_000,
   }: {
     web?: string
@@ -396,6 +398,7 @@ export function createApp(
     files?: string
     sso?: { settings: SsoSettings; client: Sso }
     connect?: Connect
+    signingService?: ProvidedService | undefined
     /** How often to ask the signing service about unsigned documents, in milliseconds. */
     signingInterval?: number
   } = {},
@@ -403,7 +406,7 @@ export function createApp(
   const files = documentsDir === undefined ? undefined : fileStore(documentsDir)
   const attempts = new Map<string, { count: number; reset: number }>()
   const drafts = draftStore(db)
-  const signing = signingStore(db)
+  const signing = signingStore(db, signingService)
   const repurchaseTerms = repurchaseTermsStore(db)
   const optionTerms = optionTermsStore(db)
   const rounds = roundStore(db)
@@ -2603,8 +2606,9 @@ export function createApp(
       res.set('Cache-Control', 'no-store').json({
         service: connection && {
           kind: connection.kind,
-          address: connection.address,
+          address: connection.provided ? null : connection.address,
         },
+        provided: signingService?.kind,
         plans: signing.planDefaults(row?.lineage ?? 0),
         documents: row
           ? signing.documents(row.lineage).map(document => {
@@ -2617,7 +2621,13 @@ export function createApp(
     })
     .put('/_api/signing/service', authenticate, admin, async (req, res) => {
       const { kind, address, apiKey } = req.body ?? {}
-      const url = URL.parse(String(address ?? ''))
+      // No address asks for the service StartEquity is configured with.
+      const provided = address === null
+      const url = URL.parse(
+        provided && signingService?.kind === kind
+          ? signingService!.address
+          : String(address ?? ''),
+      )
       if (
         !isServiceKind(kind) ||
         !url ||
@@ -2641,7 +2651,9 @@ export function createApp(
       }
       const isElsewhere = (current: ReturnType<typeof signing.connection>) =>
         current &&
-        (current.kind !== kind || current.address !== settings.address)
+        (current.kind !== kind ||
+          current.provided !== provided ||
+          (!provided && current.address !== settings.address))
       const before = signing.connection()
       if (isElsewhere(before)) {
         res.status(409).json({ error: 'Disconnect the current service first' })
@@ -2654,11 +2666,14 @@ export function createApp(
         } else if (signing.connection()) {
           return false
         } else {
-          signing.connect(settings)
+          signing.connect({
+            ...settings,
+            address: provided ? null : settings.address,
+          })
         }
         record((req as Authed).user, {
           action: 'signing_service.connected',
-          label: settings.address,
+          label: provided ? kind : settings.address,
         })
         return true
       })
@@ -2679,7 +2694,8 @@ export function createApp(
         return
       }
       audit.write(record => {
-        const label = signing.connection()?.address
+        const current = signing.connection()
+        const label = current?.provided ? current.kind : current?.address
         signing.disconnect()
         record((req as Authed).user, {
           action: 'signing_service.disconnected',

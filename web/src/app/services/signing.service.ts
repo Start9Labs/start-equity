@@ -37,6 +37,7 @@ export class SigningService {
     const data = this.data()
     return data && (data.service ?? null)
   })
+  readonly provided = computed(() => this.data()?.provided)
   readonly plans = computed(() =>
     this.loaded.hasValue() ? this.loaded.value().plans : undefined,
   )
@@ -50,7 +51,7 @@ export class SigningService {
   /** The service's templates as they are now, for as long as the caller lives. */
   templates() {
     return resource({
-      params: () => this.service()?.address,
+      params: () => this.service()?.kind,
       loader: () => this.api.signingTemplates(),
     })
   }

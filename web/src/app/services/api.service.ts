@@ -227,7 +227,10 @@ export interface SigningDocument {
 }
 
 export interface Signing {
-  service?: { kind: SigningServiceKind; address: string }
+  /** Its address is null when StartEquity is configured with it. */
+  service?: { kind: SigningServiceKind; address: string | null }
+  /** The service StartEquity is configured with, connected or not. */
+  provided?: SigningServiceKind
   /** Each plan's default templates, by kind of security. */
   plans: Record<string, Partial<Record<SecurityKind, string>>>
   documents: SigningDocument[]
@@ -372,7 +375,7 @@ export abstract class ApiService {
   /** For the service already connected, replaces its key. */
   abstract connectSigning(
     kind: SigningServiceKind,
-    address: string,
+    address: string | null,
     apiKey: string,
   ): Promise<void>
   abstract disconnectSigning(): Promise<void>
@@ -728,7 +731,7 @@ export class LiveApiService implements ApiService {
 
   connectSigning(
     kind: SigningServiceKind,
-    address: string,
+    address: string | null,
     apiKey: string,
   ): Promise<void> {
     return this.call('PUT', '/_api/signing/service', { kind, address, apiKey })

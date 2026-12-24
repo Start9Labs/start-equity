@@ -1,9 +1,10 @@
 -- The service that collects signatures, if one is connected. Its ID is new with every connection.
+-- No address means the service StartEquity is configured with, wherever that is now.
 CREATE TABLE signing_service (
   singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
   id TEXT NOT NULL,
   kind TEXT NOT NULL CHECK (kind IN ('documenso', 'docuseal')),
-  address TEXT NOT NULL,
+  address TEXT,
   api_key TEXT NOT NULL
 );
 
