@@ -227,8 +227,14 @@ export interface SigningDocument {
 }
 
 export interface Signing {
-  /** Its address is null when StartEquity is configured with it. */
-  service?: { kind: SigningServiceKind; address: string | null }
+  service?: {
+    id: string
+    kind: SigningServiceKind
+    /** Null follows the host's address for this provider. */
+    address: string | null
+    /** Whether the server has an address for this connection. */
+    configured: boolean
+  }
   /** The service StartEquity is configured with, connected or not. */
   provided?: SigningServiceKind
   /** Each plan's default templates, by kind of security. */
@@ -372,7 +378,7 @@ export abstract class ApiService {
     basedOn: number,
     signal: AbortSignal,
   ): Promise<OwnAgreement | null>
-  /** For the service already connected, replaces its key. */
+  /** A null address connects to the host-configured provider. */
   abstract connectSigning(
     kind: SigningServiceKind,
     address: string | null,

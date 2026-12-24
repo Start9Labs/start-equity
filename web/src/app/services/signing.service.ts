@@ -51,7 +51,10 @@ export class SigningService {
   /** The service's templates as they are now, for as long as the caller lives. */
   templates() {
     return resource({
-      params: () => this.service()?.kind,
+      params: () => {
+        const service = this.service()
+        return service?.configured ? service.id : undefined
+      },
       loader: () => this.api.signingTemplates(),
     })
   }

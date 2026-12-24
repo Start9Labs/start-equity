@@ -21,6 +21,8 @@ Members of the admin and viewer groups sign in with that role; the provider then
 
 To have holders sign agreements, run Documenso or DocuSeal and connect it on the Agreements page with its address and an API key. Make a template there for each agreement, with a text field for each value, named as that page lists them, and a signature for each signer. Name the holder's signer “Holder”, and give every other signer an email address. Whoever runs StartEquity can name the service in `SIGNING_SERVICE` and `SIGNING_ADDRESS` instead (`.env.sample`), leaving admins only the API key to enter. StartEquity must be able to reach that address, and signers must be able to reach the one the service puts in its links. In Documenso, set each text field's overflow to Auto, so a long value isn't cut off.
 
+When changing `SIGNING_ADDRESS`, keep the same signing installation and its data. StartEquity reuses its template and document IDs, and keeps the signing links it received when each agreement was sent. Keep the public address in those links reachable until the agreements finish. To switch installations, finish or stop open agreements and disconnect before changing the configuration.
+
 ## Develop
 
 See [AGENTS.md](AGENTS.md).

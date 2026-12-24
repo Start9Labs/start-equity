@@ -10,39 +10,56 @@ export type ServiceKind = keyof typeof SERVICES
 export const isServiceKind = (kind: unknown): kind is ServiceKind =>
   typeof kind === 'string' && Object.hasOwn(SERVICES, kind)
 
+export function signingAddress(value: unknown): string | undefined {
+  const url = typeof value === 'string' && URL.parse(value)
+  if (
+    !url ||
+    !['http:', 'https:'].includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    url.href.includes('?') ||
+    url.href.includes('#')
+  )
+    return undefined
+  return url.href.replace(/\/+$/, '')
+}
+
 export interface ServiceSettings {
   kind: ServiceKind
   address: string
   apiKey: string
 }
 
-/** The service run beside StartEquity, when it is configured with one. */
+/** Address changes must keep the same signing installation and data. */
 export type ProvidedService = Pick<ServiceSettings, 'kind' | 'address'>
 export function providedService(
   env: Record<string, string | undefined>,
 ): ProvidedService | undefined {
   const kind = env['SIGNING_SERVICE']
-  const address = env['SIGNING_ADDRESS']
-  if (!kind && !address) return undefined
-  if (
-    !isServiceKind(kind) ||
-    !['http:', 'https:'].includes(URL.parse(address ?? '')?.protocol ?? '')
-  )
+  const configured = env['SIGNING_ADDRESS']
+  if (!kind && !configured) return undefined
+  const address = signingAddress(configured)
+  if (!isServiceKind(kind) || !address)
     throw new Error(
-      'SIGNING_SERVICE must be documenso or docuseal, and SIGNING_ADDRESS its HTTP or HTTPS address',
+      'SIGNING_SERVICE must be documenso or docuseal, and SIGNING_ADDRESS its HTTP or HTTPS address without credentials, a query, or a fragment',
     )
-  return { kind, address: address! }
+  return { kind, address }
 }
 
 export type Connect = (settings: ServiceSettings) => SigningService
 export const connect: Connect = ({ kind, address, apiKey }) =>
   SERVICES[kind](address, apiKey)
 
-/** The connected service. */
+type StoredConnection = Omit<ServiceSettings, 'address'> & {
+  id: string
+  address: string | null
+}
+
+/** The connected service. Its effective address is empty when it is no longer configured. */
 export interface Connection extends ServiceSettings {
   id: string
-  /** Whether the address comes from the configuration; it is empty while that names no such service. */
-  provided: boolean
+  /** Null follows the host configuration for the stored kind. */
+  storedAddress: string | null
 }
 
 /** Names a template with the connection it came from, so it can't be taken for another service's. */
@@ -99,6 +116,12 @@ const documentOf = (row: {
   }) as unknown as SigningDocument
 
 export function signingStore(db: DatabaseSync, provided?: ProvidedService) {
+  const addressOf = ({
+    kind,
+    address,
+  }: Pick<StoredConnection, 'kind' | 'address'>) =>
+    address ?? (kind === provided?.kind ? provided.address : undefined)
+
   const documents = (where: string, ...bindings: (string | number)[]) =>
     (
       db
@@ -107,31 +130,22 @@ export function signingStore(db: DatabaseSync, provided?: ProvidedService) {
     ).map(documentOf)
 
   return {
+    addressOf,
     connection(): Connection | undefined {
       const row = db
         .prepare(
           'SELECT id, kind, address, api_key AS apiKey FROM signing_service',
         )
-        .get() as unknown as
-        | (Omit<Connection, 'address' | 'provided'> & {
-            address: string | null
-          })
-        | undefined
+        .get() as unknown as StoredConnection | undefined
       return (
         row && {
           ...row,
-          address:
-            row.address ??
-            (row.kind === provided?.kind ? provided.address : ''),
-          provided: row.address === null,
+          storedAddress: row.address,
+          address: addressOf(row) ?? '',
         }
       )
     },
-    connect({
-      kind,
-      address,
-      apiKey,
-    }: Omit<ServiceSettings, 'address'> & { address: string | null }) {
+    connect({ kind, address, apiKey }: Omit<StoredConnection, 'id'>) {
       db.prepare(
         'INSERT INTO signing_service (singleton, id, kind, address, api_key) VALUES (1, ?, ?, ?, ?)',
       ).run(randomUUID(), kind, address, apiKey)

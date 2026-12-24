@@ -50,20 +50,24 @@ import { CONNECT, SERVICE_NAMES } from './connect'
                 <a tuiLink target="_blank" rel="noopener" [href]="address">
                   {{ address }}
                 </a>
+              } @else if (!service.configured) {
+                No longer configured by the host
               } @else {
                 Running beside StartEquity
               }
             </p>
           </hgroup>
           <aside tuiAccessories>
-            <button
-              tuiButton
-              appearance="secondary"
-              size="s"
-              (click)="connect()"
-            >
-              Replace key
-            </button>
+            @if (service.configured) {
+              <button
+                tuiButton
+                appearance="secondary"
+                size="s"
+                (click)="connect()"
+              >
+                Replace key
+              </button>
+            }
             <button
               tuiButton
               appearance="flat-destructive"

@@ -130,6 +130,7 @@ import { SigningError } from './signing/service.ts'
 import {
   connect as connectService,
   isServiceKind,
+  signingAddress,
   signingStore,
   templateIdIn,
   templateRef,
@@ -2605,8 +2606,10 @@ export function createApp(
       const viewFor = signingView(row, utcToday())
       res.set('Cache-Control', 'no-store').json({
         service: connection && {
+          id: connection.id,
           kind: connection.kind,
-          address: connection.provided ? null : connection.address,
+          address: connection.storedAddress,
+          configured: !!connection.address,
         },
         provided: signingService?.kind,
         plans: signing.planDefaults(row?.lineage ?? 0),
@@ -2621,21 +2624,10 @@ export function createApp(
     })
     .put('/_api/signing/service', authenticate, admin, async (req, res) => {
       const { kind, address, apiKey } = req.body ?? {}
-      // No address asks for the service StartEquity is configured with.
-      const provided = address === null
-      const url = URL.parse(
-        provided && signingService?.kind === kind
-          ? signingService!.address
-          : String(address ?? ''),
-      )
+      const storedAddress = address === null ? null : signingAddress(address)
       if (
         !isServiceKind(kind) ||
-        !url ||
-        !['http:', 'https:'].includes(url.protocol) ||
-        url.username ||
-        url.password ||
-        url.search ||
-        url.hash ||
+        storedAddress === undefined ||
         typeof apiKey !== 'string' ||
         !apiKey.trim()
       ) {
@@ -2644,36 +2636,39 @@ export function createApp(
         })
         return
       }
-      const settings = {
-        kind,
-        address: url.href.replace(/\/+$/, ''),
-        apiKey: apiKey.trim(),
+      const settings = { kind, address: storedAddress, apiKey: apiKey.trim() }
+      const at = signing.addressOf(settings)
+      if (!at) {
+        res
+          .status(400)
+          .json({ error: 'The host has not configured that signing service' })
+        return
       }
-      const isElsewhere = (current: ReturnType<typeof signing.connection>) =>
-        current &&
-        (current.kind !== kind ||
-          current.provided !== provided ||
-          (!provided && current.address !== settings.address))
       const before = signing.connection()
-      if (isElsewhere(before)) {
+      if (
+        before &&
+        (before.kind !== kind || before.storedAddress !== storedAddress)
+      ) {
         res.status(409).json({ error: 'Disconnect the current service first' })
         return
       }
-      if (!(await askService(res, () => connect(settings).templates()))) return
+      if (
+        !(await askService(res, () =>
+          connect({ ...settings, address: at }).templates(),
+        ))
+      )
+        return
       const saved = audit.write(record => {
         if (before) {
           if (!signing.setKey(before, settings.apiKey)) return false
         } else if (signing.connection()) {
           return false
         } else {
-          signing.connect({
-            ...settings,
-            address: provided ? null : settings.address,
-          })
+          signing.connect(settings)
         }
         record((req as Authed).user, {
           action: 'signing_service.connected',
-          label: provided ? kind : settings.address,
+          label: storedAddress ?? kind,
         })
         return true
       })
@@ -2695,11 +2690,10 @@ export function createApp(
       }
       audit.write(record => {
         const current = signing.connection()
-        const label = current?.provided ? current.kind : current?.address
         signing.disconnect()
         record((req as Authed).user, {
           action: 'signing_service.disconnected',
-          label,
+          label: current?.storedAddress ?? current?.kind,
         })
       })
       res.sendStatus(204)
