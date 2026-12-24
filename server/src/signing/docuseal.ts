@@ -2,8 +2,6 @@ import {
   client,
   list,
   object,
-  SigningError,
-  templateProblem,
   text,
   type DocumentStatus,
   type SigningService,
@@ -34,10 +32,10 @@ export function docuseal(address: string, apiKey: string): SigningService {
       id,
       name: text(found['name']),
       fields: list(found['fields']).flatMap(field => {
-        const role = roles.get(text(field['submitter_uuid']))
+        const signerId = roles.get(text(field['submitter_uuid']))
         const name = text(field['name'])
-        return field['type'] === 'text' && name && role
-          ? [{ id: name, name, crops: false, role }]
+        return field['type'] === 'text' && name && signerId
+          ? [{ id: name, name, crops: false, signerId }]
           : []
       }),
       signers: submitters.map(submitter => ({
@@ -88,17 +86,11 @@ export function docuseal(address: string, apiKey: string): SigningService {
       return found
     },
 
-    async send({ templateId, reference, signers, values }) {
-      const found = await template(templateId)
-      const problem = templateProblem(
-        found,
-        signers.map(signer => signer.id),
-        Object.keys(values),
-      )
-      if (problem) throw new SigningError(problem)
-      const fieldsOf = (role: string) =>
-        found.fields.flatMap(field =>
-          field.role === role && Object.hasOwn(values, field.id)
+    async send({ template, reference, signers, values }) {
+      // DocuSeal refuses a value sent with a signer whose fields don't include it.
+      const fieldsOf = (signerId: string) =>
+        template.fields.flatMap(field =>
+          field.signerId === signerId && Object.hasOwn(values, field.id)
             ? [
                 {
                   name: field.name,
@@ -109,7 +101,7 @@ export function docuseal(address: string, apiKey: string): SigningService {
             : [],
         )
       const answer = await api.json('POST', '/api/submissions', {
-        template_id: Number(templateId),
+        template_id: Number(template.id),
         send_email: false,
         submitters: signers.map(({ id, name, email }) => ({
           role: id,

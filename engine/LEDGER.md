@@ -428,10 +428,9 @@ issue.ts)
 (`modifyIssuance`, modify.ts)
 
 **R-ACCEPT-7.** While a security has an agreement to sign, its holder accepts by
-signing the current attempt, on terms that still match the security. Changing
-or deleting a reusable agreement does not change a security's chosen template
-and field mappings. If the holder or values change, the attempt is replaced,
-never accepted. A removal suspends signing while the security is not outstanding;
+signing the current attempt, on terms that still match the security. If the
+holder or a value it shows changes, the attempt is replaced from the same
+template, never accepted. A removal suspends signing while the security is not outstanding;
 reversing it restores the agreement requirement unless an admin stopped it or
 disconnected the signing service.
 The acceptance is dated the day the last signer signed, or the issue date if

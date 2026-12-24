@@ -1,26 +1,41 @@
-import { Component, computed, inject, input } from '@angular/core'
-import { TuiTable } from '@taiga-ui/addon-table'
+import { Component, computed, inject, signal } from '@angular/core'
+import { FormControl, FormsModule } from '@angular/forms'
+import { WA_IS_MOBILE } from '@ng-web-apis/platform'
+import type { SecurityKind } from '@start-equity/engine'
+import {
+  AGREEMENT_FIELDS,
+  agreementFieldLabel,
+} from '@start-equity/engine/agreement-fields'
 import {
   TuiButton,
   TuiDialogService,
   TuiIcon,
+  TuiLabel,
   TuiLink,
   TuiLoader,
   TuiNotificationService,
+  TuiTextfield,
   TuiTitle,
 } from '@taiga-ui/core'
-import { TUI_CONFIRM, TuiFade } from '@taiga-ui/kit'
-import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
+import {
+  TUI_CONFIRM,
+  TuiChevron,
+  TuiDataListWrapper,
+  TuiSelect,
+} from '@taiga-ui/kit'
+import {
+  TuiBlockStatus,
+  TuiCardLarge,
+  TuiForm,
+  TuiHeader,
+  TuiList,
+} from '@taiga-ui/layout'
 import { filter } from 'rxjs'
-import { matches, Search, searchText } from '../../components/search'
-import { SortBy } from '../../components/sort'
-import { ApiService, type Agreement } from '../../services/api.service'
+import { TemplatePicker } from '../../components/template-picker'
+import { ApiService } from '../../services/api.service'
 import { SigningService } from '../../services/signing.service'
 import { DRAFT_KINDS } from '../drafts/labels'
 import { CONNECT, SERVICE_NAMES } from './connect'
-import { AGREEMENT } from './dialog'
-
-type Row = ReturnType<Agreements['rows']>[number]
 
 @Component({
   template: `
@@ -48,7 +63,7 @@ type Row = ReturnType<Agreements['rows']>[number]
               size="s"
               (click)="connect()"
             >
-              Change
+              Replace key
             </button>
             <button
               tuiButton
@@ -65,68 +80,65 @@ type Row = ReturnType<Agreements['rows']>[number]
         <header tuiHeader="body-l">
           <tui-icon icon="@tui.signature" />
           <hgroup tuiTitle>
-            <h3>Agreements</h3>
-            <p tuiSubtitle>What holders sign to accept their securities.</p>
+            <h3>Templates</h3>
+            <p tuiSubtitle>
+              Make one in {{ names[service.kind] }} for each agreement holders
+              sign: upload it, place text fields for the terms, and add each
+              signer’s signature.
+            </p>
           </hgroup>
-          <aside tuiAccessories>
-            <app-search [q]="q()" />
-            <button
-              tuiButton
-              appearance="secondary"
-              size="s"
-              iconStart="@tui.plus"
-              (click)="edit()"
-            >
-              Add agreement
-            </button>
-          </aside>
         </header>
-        <table tuiTable class="g-table">
-          <thead>
-            <tr>
-              <th tuiTh [sorter]="byName | sortBy">Name</th>
-              <th tuiTh [sorter]="byKind | sortBy">For</th>
-              <th tuiTh></th>
-            </tr>
-          </thead>
-          <tbody>
-            @for (row of rows() | tuiTableSort; track row.agreement.id) {
-              <tr>
-                <td tuiTd>
-                  <span tuiFade>{{ row.agreement.name }}</span>
-                </td>
-                <td tuiTd data-label="For">{{ row.kind }}</td>
-                <td tuiTd class="g-num">
-                  <button
-                    tuiButton
-                    appearance="flat"
-                    size="xs"
-                    (click)="edit(row.agreement)"
-                  >
-                    Edit
-                  </button>
-                  <button
-                    tuiIconButton
-                    appearance="flat-grayscale"
-                    size="xs"
-                    iconStart="@tui.trash"
-                    (click)="remove(row.agreement)"
-                  >
-                    Delete
-                  </button>
-                </td>
-              </tr>
-            } @empty {
-              <tr>
-                <td tuiTd colspan="3">
-                  <tui-block-status>
-                    {{ q().trim() ? 'No matches.' : 'No agreements yet.' }}
-                  </tui-block-status>
-                </td>
-              </tr>
+        <ul tuiList="s">
+          <li>
+            Name each text field after a value below. StartEquity fills it in
+            and signers can’t change it. Any other text field is left for the
+            signers.
+          </li>
+          <li>Name the signer who receives the security “Holder”.</li>
+          <li>
+            Give every other signer, such as the company, an email address in
+            the template.
+          </li>
+          @if (service.kind === 'documenso') {
+            <li>
+              Set each text field’s overflow to Auto in its advanced settings,
+              so a long value isn’t cut off.
+            </li>
+          }
+        </ul>
+        <form tuiForm="m">
+          <tui-textfield
+            tuiChevron
+            [stringify]="kindName"
+            [tuiTextfieldCleaner]="false"
+          >
+            <label tuiLabel>For</label>
+            @if (isMobile) {
+              <select
+                tuiSelect
+                name="kind"
+                [items]="kinds"
+                [(ngModel)]="kind"
+              ></select>
+            } @else {
+              <input tuiSelect name="kind" [(ngModel)]="kind" />
             }
-          </tbody>
-        </table>
+            @if (!isMobile) {
+              <tui-data-list-wrapper *tuiDropdown [items]="kinds" />
+            }
+          </tui-textfield>
+          <app-template-picker
+            label="Check a template"
+            [control]="template"
+            [kind]="kind()"
+          />
+        </form>
+        <h3 tuiHeader="body-l">Values</h3>
+        <ul tuiList="s">
+          @for (field of fields(); track field) {
+            <li>{{ field }}</li>
+          }
+        </ul>
       </div>
     } @else if (signing.service() === null) {
       <tui-block-status size="l">
@@ -158,17 +170,22 @@ type Row = ReturnType<Agreements['rows']>[number]
     }
   `,
   imports: [
-    Search,
-    SortBy,
+    FormsModule,
+    TemplatePicker,
     TuiBlockStatus,
     TuiButton,
     TuiCardLarge,
-    TuiFade,
+    TuiChevron,
+    TuiDataListWrapper,
+    TuiForm,
     TuiHeader,
     TuiIcon,
+    TuiLabel,
     TuiLink,
+    TuiList,
     TuiLoader,
-    TuiTable,
+    TuiSelect,
+    TuiTextfield,
     TuiTitle,
   ],
 })
@@ -179,72 +196,44 @@ export default class Agreements {
 
   protected readonly signing = inject(SigningService)
   protected readonly names = SERVICE_NAMES
-  protected readonly rows = computed(() =>
-    (this.signing.agreements() ?? [])
-      .map(agreement => ({
-        agreement,
-        kind: DRAFT_KINDS[agreement.securityKind],
-      }))
-      .filter(row => matches(this.q(), row.agreement.name, row.kind)),
+  protected readonly isMobile = inject(WA_IS_MOBILE)
+  protected readonly kinds = Object.keys(DRAFT_KINDS) as SecurityKind[]
+  protected readonly kindName = (kind: SecurityKind) => DRAFT_KINDS[kind]
+  protected readonly kind = signal<SecurityKind>('equity_compensation')
+  protected readonly template = new FormControl('', { nonNullable: true })
+  protected readonly fields = computed(() =>
+    AGREEMENT_FIELDS.filter(({ kinds }) => kinds.includes(this.kind())).map(
+      ({ name }) => agreementFieldLabel(name),
+    ),
   )
-  protected readonly byName = (r: Row) => r.agreement.name
-  protected readonly byKind = (r: Row) => r.kind
 
   protected connect() {
     this.dialogs.open(CONNECT).subscribe()
   }
 
-  protected edit(agreement?: Agreement) {
-    this.dialogs.open(AGREEMENT, { data: { agreement } }).subscribe()
-  }
-
   protected disconnect() {
-    this.confirm(
-      'Disconnect the signing service?',
-      'Agreements set up here are removed. The service keeps its templates and documents, and signed copies stay attached.',
-      'Disconnect',
-      async () => {
-        await this.api.disconnectSigning()
-        this.signing.refresh()
-      },
-    )
-  }
-
-  protected remove({ id, revision }: Agreement) {
-    this.confirm(
-      'Delete this agreement?',
-      'Ones already sent can still be signed. The template stays in your signing service.',
-      'Delete',
-      () => this.signing.remove(id, revision),
-    )
-  }
-
-  private confirm(
-    label: string,
-    content: string,
-    yes: string,
-    action: () => Promise<void>,
-  ) {
     this.dialogs
       .open<boolean>(TUI_CONFIRM, {
-        label,
+        label: 'Disconnect the signing service?',
         size: 's',
         data: {
-          content,
-          yes,
+          content:
+            'Plans and drafts forget their templates. The service keeps its templates and documents, and signed copies stay attached.',
+          yes: 'Disconnect',
           no: 'Cancel',
           appearance: ['primary-destructive', 'flat'],
         },
       })
       .pipe(filter(Boolean))
       .subscribe(() =>
-        action().catch((error: Error) =>
-          this.notifications
-            .open(error.message, { appearance: 'negative', label: 'Failed' })
-            .subscribe(),
-        ),
+        this.api
+          .disconnectSigning()
+          .then(() => this.signing.refresh())
+          .catch((error: Error) =>
+            this.notifications
+              .open(error.message, { appearance: 'negative', label: 'Failed' })
+              .subscribe(),
+          ),
       )
   }
-
-  public readonly q = input('', { transform: searchText })
 }

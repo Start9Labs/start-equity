@@ -68,13 +68,13 @@ export interface DraftValue {
   timing: 'POST_MONEY' | 'PRE_MONEY'
   mfn: boolean
   seniority: string
-  /** The agreement to send for signing once issued, or empty for none. Absent on older drafts. */
-  agreement_id?: string
+  /** The signing service's template to send once issued, or empty for none. Absent on older drafts. */
+  agreement_template?: string
 }
 
 const ADDED_FIELDS: ReadonlySet<string> = new Set([
   'early_exercisable',
-  'agreement_id',
+  'agreement_template',
 ] satisfies (keyof DraftValue)[])
 
 export const emptyDraft = (
@@ -102,7 +102,7 @@ export const emptyDraft = (
   timing: 'POST_MONEY',
   mfn: false,
   seniority: '1',
-  agreement_id: '',
+  agreement_template: '',
 })
 
 export const isDraftKind = (kind: unknown): kind is SecurityKind =>

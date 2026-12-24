@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   AGREEMENT_FIELDS,
+  agreementFieldLabel,
+  agreementFieldNamed,
   agreementValues,
   isAgreementField,
 } from './agreement-fields.ts'
@@ -126,4 +128,22 @@ test('a field belongs only to the kinds of security that have it', () => {
   assert.equal(isAgreementField('stock', 'constructor'), false)
   const names = AGREEMENT_FIELDS.map(field => field.name)
   assert.equal(new Set(names).size, names.length)
+})
+
+test('a template’s field is recognized by its name, however it is written', () => {
+  for (const text of [
+    'Holder name',
+    'holder_name',
+    'HOLDER-NAME',
+    'Holder’s name',
+  ])
+    assert.equal(agreementFieldNamed('stock', text), 'holder_name')
+  assert.equal(agreementFieldNamed('stock', 'Quantiy'), undefined)
+  assert.equal(agreementFieldNamed('stock', 'Valuation cap'), undefined)
+  assert.equal(agreementFieldNamed('stock', ''), undefined)
+  for (const { name, kinds } of AGREEMENT_FIELDS)
+    for (const kind of kinds) {
+      assert.equal(agreementFieldNamed(kind, name), name)
+      assert.equal(agreementFieldNamed(kind, agreementFieldLabel(name)), name)
+    }
 })

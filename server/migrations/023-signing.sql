@@ -1,35 +1,22 @@
--- The service that collects signatures, if one is connected.
+-- The service that collects signatures, if one is connected. Its ID is new with every connection.
 CREATE TABLE signing_service (
   singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+  id TEXT NOT NULL,
   kind TEXT NOT NULL CHECK (kind IN ('documenso', 'docuseal')),
   address TEXT NOT NULL,
-  api_key TEXT NOT NULL,
-  revision TEXT NOT NULL
+  api_key TEXT NOT NULL
 );
 
--- A template in that service and what it is for: which signer is the holder, who else signs, and
--- which of StartEquity's fields each template field shows, as JSON.
-CREATE TABLE agreement (
-  id TEXT PRIMARY KEY,
-  security_kind TEXT NOT NULL CHECK (security_kind IN ('stock', 'equity_compensation', 'convertible', 'warrant')),
-  name TEXT NOT NULL,
-  template_id TEXT NOT NULL,
-  holder_signer TEXT NOT NULL,
-  signers TEXT NOT NULL,
-  fields TEXT NOT NULL,
-  revision INTEGER NOT NULL DEFAULT 1
-);
-
--- The agreement a plan's new drafts start with, bound to the cap table the plan belongs to.
+-- The template a plan's new drafts start with. A template is `<signing_service.id>:<its own ID>`.
 CREATE TABLE plan_agreement (
   lineage INTEGER NOT NULL REFERENCES package_version (seq),
   plan_id TEXT NOT NULL,
   security_kind TEXT NOT NULL CHECK (security_kind IN ('stock', 'equity_compensation')),
-  agreement_id TEXT NOT NULL REFERENCES agreement (id) ON DELETE CASCADE,
+  template TEXT NOT NULL,
   PRIMARY KEY (lineage, plan_id, security_kind)
 );
 
--- An issued document keeps its template settings independently of the reusable agreement.
+-- One document sent, or to send, for a security. `sent` keeps the holder and values it shows.
 CREATE TABLE signing_document (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   lineage INTEGER NOT NULL REFERENCES package_version (seq),

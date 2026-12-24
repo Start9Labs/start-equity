@@ -28,7 +28,6 @@ import { describeWindows } from './windows.ts'
 /** What an agreement can show, and the kinds of security that have it. */
 export interface AgreementField {
   name: string
-  label: string
   kinds: readonly SecurityKind[]
 }
 
@@ -44,114 +43,92 @@ const WARRANTS = ['warrant'] as const
 export const AGREEMENT_FIELDS: readonly AgreementField[] = [
   {
     name: 'company_name',
-    label: 'Company’s legal name',
     kinds: ALL,
   },
   {
     name: 'holder_name',
-    label: 'Holder’s legal name',
     kinds: ALL,
   },
   {
     name: 'holder_email',
-    label: 'Holder’s email',
     kinds: ALL,
   },
   {
     name: 'holder_address',
-    label: 'Holder’s address',
     kinds: ALL,
   },
-  { name: 'security_id', label: 'Security ID', kinds: ALL },
+  { name: 'security_id', kinds: ALL },
   {
     name: 'issue_date',
-    label: 'Issue date',
     kinds: ALL,
   },
-  { name: 'quantity', label: 'Quantity', kinds: SHARES },
+  { name: 'quantity', kinds: SHARES },
   {
     name: 'stock_class',
-    label: 'Stock class',
     kinds: SHARES,
   },
   {
     name: 'plan_name',
-    label: 'Plan',
     kinds: PLANNED,
   },
   {
     name: 'vesting_schedule',
-    label: 'Vesting',
     kinds: PLANNED,
   },
   {
     name: 'price_per_share',
-    label: 'Price per share',
     kinds: STOCK,
   },
   {
     name: 'total_price',
-    label: 'Quantity × price',
     kinds: STOCK,
   },
   {
     name: 'award_type',
-    label: 'Type, such as ISO',
     kinds: AWARDS,
   },
   {
     name: 'exercise_price',
-    label: 'Exercise or base price',
     kinds: EXERCISED,
   },
   {
     name: 'total_exercise_price',
-    label: 'Quantity × exercise price',
     kinds: EXERCISED,
   },
   {
     name: 'expiration_date',
-    label: 'Expires',
     kinds: EXERCISED,
   },
   {
     name: 'exercise_windows',
-    label: 'Exercise after termination',
     kinds: AWARDS,
   },
   {
     name: 'early_exercisable',
-    label: 'Early exercisable, Yes or No',
     kinds: AWARDS,
   },
   {
     name: 'investment_amount',
-    label: 'Investment',
     kinds: SAFES,
   },
   {
     name: 'safe_type',
-    label: 'Post-money or pre-money SAFE',
     kinds: SAFES,
   },
   {
     name: 'valuation_cap',
-    label: 'Valuation cap',
     kinds: SAFES,
   },
   {
     name: 'discount',
-    label: 'Discount, as a percentage',
     kinds: SAFES,
   },
   {
     name: 'most_favored_nation',
-    label: 'Most favored nation, Yes or No',
     kinds: SAFES,
   },
   {
     name: 'purchase_price',
-    label: 'Purchase price',
     kinds: WARRANTS,
   },
 ]
@@ -161,8 +138,26 @@ const FIELDS = new Map(AGREEMENT_FIELDS.map(field => [field.name, field]))
 export const isAgreementField = (kind: SecurityKind, name: string): boolean =>
   FIELDS.get(name)?.kinds.includes(kind) ?? false
 
+/** The field a template's own field is named after, however it is spaced or capitalized. */
+export const agreementFieldNamed = (
+  kind: SecurityKind,
+  text: string,
+): string | undefined => {
+  const name = text
+    .toLowerCase()
+    .replace(/[’']s\b/g, '')
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+    .join('_')
+  return isAgreementField(kind, name) ? name : undefined
+}
+
+/** What people call the field, and can name a template's field. */
 export const agreementFieldLabel = (name: string): string =>
-  FIELDS.get(name)?.label ?? name
+  name
+    .replaceAll('_', ' ')
+    .replace(/^./, first => first.toUpperCase())
+    .replace(/ id$/, ' ID')
 
 const longDate = new Intl.DateTimeFormat('en-US', {
   dateStyle: 'long',

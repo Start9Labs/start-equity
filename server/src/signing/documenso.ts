@@ -3,7 +3,6 @@ import {
   list,
   object,
   SigningError,
-  templateProblem,
   text,
   type DocumentStatus,
   type SigningService,
@@ -48,6 +47,7 @@ export function documenso(address: string, apiKey: string): SigningService {
           return {
             id: text(field['id']),
             name: text(meta['label']) || `Text field ${text(field['id'])}`,
+            signerId: text(field['recipientId']),
             // Documenso crops unless a field says otherwise.
             crops: !['auto', 'horizontal', 'vertical'].includes(
               text(meta['overflow']),
@@ -96,18 +96,12 @@ export function documenso(address: string, apiKey: string): SigningService {
       return found
     },
 
-    async send({ templateId, reference, signers, values }) {
-      const problem = templateProblem(
-        await template(templateId),
-        signers.map(signer => signer.id),
-        Object.keys(values),
-      )
-      if (problem) throw new SigningError(problem)
+    async send({ template, reference, signers, values }) {
       const form = new FormData()
       form.append(
         'payload',
         JSON.stringify({
-          envelopeId: templateId,
+          envelopeId: template.id,
           externalId: reference,
           recipients: signers.map(({ id, name, email }) => ({
             id: Number(id),

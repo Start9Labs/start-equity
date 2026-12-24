@@ -20,66 +20,60 @@ export type Connect = (settings: ServiceSettings) => SigningService
 export const connect: Connect = ({ kind, address, apiKey }) =>
   SERVICES[kind](address, apiKey)
 
-export interface AgreementTemplate {
-  templateId: string
-  /** The template's signer who is the holder. */
-  holderSigner: string
-  /** The template's other signers, by ID. */
-  signers: Record<string, { name: string; email: string }>
-  /** StartEquity's field for each template field it fills, by the template field's ID. */
-  fields: Record<string, string>
-}
-
-export interface Agreement extends AgreementTemplate {
+/** The connected service. */
+export interface Connection extends ServiceSettings {
   id: string
-  securityKind: SecurityKind
-  name: string
-  revision: number
 }
 
-/** What a document was made with. */
+/** Names a template with the connection it came from, so it can't be taken for another service's. */
+export const templateRef = (connectionId: string, templateId: string) =>
+  `${connectionId}:${templateId}`
+
+/** The template's own ID, or undefined when it came from another connection. */
+export const templateIdIn = (
+  connection: Connection | undefined,
+  ref: string,
+): string | undefined => {
+  const prefix = connection && templateRef(connection.id, '')
+  return prefix && ref.startsWith(prefix) ? ref.slice(prefix.length) : undefined
+}
+
+/** What a document shows. */
 export interface Sent {
   stakeholderId: string
   holder: { name: string; email: string }
-  /** By the template's field IDs. */
+  /** By StartEquity's field name. */
   values: Record<string, string>
+}
+
+export interface SigningLink {
+  name: string
+  url: string
+  holder: boolean
 }
 
 export interface SigningDocument {
   id: number
   lineage: number
   securityId: string
-  template: AgreementTemplate
+  template: string
   state:
     'sending' | 'pending' | 'cancelling' | 'signed' | 'declined' | 'cancelled'
   documentId: string | null
   sent: Sent | null
-  /** Where each signer signs, by the template's signer IDs. */
-  links: Record<string, string> | null
+  links: SigningLink[] | null
   problem: string | null
 }
-
-type Row<T, K extends keyof T> = Omit<T, K> & Record<K, string>
-
-const AGREEMENT = `SELECT id, security_kind AS securityKind, name, template_id AS templateId,
-  holder_signer AS holderSigner, signers, fields, revision FROM agreement`
-const agreementOf = (row: Row<Agreement, 'signers' | 'fields'>): Agreement => ({
-  ...row,
-  signers: JSON.parse(row.signers),
-  fields: JSON.parse(row.fields),
-})
 
 const DOCUMENT = `SELECT id, lineage, security_id AS securityId, template, state,
   document_id AS documentId, sent, links, problem FROM signing_document`
 const UNFINISHED = "state IN ('sending', 'pending', 'cancelling')"
 const documentOf = (row: {
-  template: string
   sent: string | null
   links: string | null
 }): SigningDocument =>
   ({
     ...row,
-    template: JSON.parse(row.template),
     sent: row.sent && JSON.parse(row.sent),
     links: row.links && JSON.parse(row.links),
   }) as unknown as SigningDocument
@@ -93,113 +87,63 @@ export function signingStore(db: DatabaseSync) {
     ).map(documentOf)
 
   return {
-    service: () =>
+    connection: () =>
       db
         .prepare(
-          'SELECT kind, address, api_key AS apiKey, revision FROM signing_service',
+          'SELECT id, kind, address, api_key AS apiKey FROM signing_service',
         )
-        .get() as unknown as
-        (ServiceSettings & { revision: string }) | undefined,
+        .get() as unknown as Connection | undefined,
     connect({ kind, address, apiKey }: ServiceSettings) {
       db.prepare(
-        `INSERT INTO signing_service (singleton, kind, address, api_key, revision) VALUES (1, ?, ?, ?, ?)
-         ON CONFLICT (singleton) DO UPDATE SET
-           kind = excluded.kind, address = excluded.address, api_key = excluded.api_key, revision = excluded.revision`,
-      ).run(kind, address, apiKey, randomUUID())
+        'INSERT INTO signing_service (singleton, id, kind, address, api_key) VALUES (1, ?, ?, ?, ?)',
+      ).run(randomUUID(), kind, address, apiKey)
     },
-    /** Forgets the service and what names its templates, paused requests included. */
+    setKey(id: string, apiKey: string) {
+      return db
+        .prepare('UPDATE signing_service SET api_key = ? WHERE id = ?')
+        .run(apiKey, id).changes
+    },
+    /** Forgets the service, its templates, and requests it holds no open document for. */
     disconnect() {
       db.exec(
-        `UPDATE signing_document SET state = 'cancelled' WHERE state = 'sending';
-         DELETE FROM agreement;
+        `UPDATE signing_document SET state = 'cancelled' WHERE state IN ('sending', 'declined');
+         DELETE FROM plan_agreement;
          DELETE FROM signing_service`,
       )
     },
 
-    agreements: () =>
-      (
-        db
-          .prepare(`${AGREEMENT} ORDER BY name COLLATE NOCASE`)
-          .all() as unknown as Parameters<typeof agreementOf>[0][]
-      ).map(agreementOf),
-    agreement(id: string) {
-      const row = db.prepare(`${AGREEMENT} WHERE id = ?`).get(id) as unknown as
-        Parameters<typeof agreementOf>[0] | undefined
-      return row && agreementOf(row)
-    },
-    saveAgreement(agreement: Agreement, revision: number | null) {
-      const { id, securityKind, name, templateId, holderSigner } = agreement
-      const signers = JSON.stringify(agreement.signers)
-      const fields = JSON.stringify(agreement.fields)
-      return revision === null
-        ? db
-            .prepare(
-              `INSERT INTO agreement (id, security_kind, name, template_id, holder_signer, signers, fields)
-               VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
-            )
-            .run(
-              id,
-              securityKind,
-              name,
-              templateId,
-              holderSigner,
-              signers,
-              fields,
-            ).changes
-        : db
-            .prepare(
-              `UPDATE agreement SET name = ?, template_id = ?, holder_signer = ?, signers = ?,
-                 fields = ?, revision = revision + 1
-               WHERE id = ? AND security_kind = ? AND revision = ?`,
-            )
-            .run(
-              name,
-              templateId,
-              holderSigner,
-              signers,
-              fields,
-              id,
-              securityKind,
-              revision,
-            ).changes
-    },
-    removeAgreement: (id: string, revision: number) =>
-      db
-        .prepare('DELETE FROM agreement WHERE id = ? AND revision = ?')
-        .run(id, revision).changes,
-
-    /** Each plan's default agreement by kind of security. */
+    /** Each plan's default template by kind of security. */
     planDefaults(lineage: number) {
       const plans: Record<
         string,
         Partial<Record<SecurityKind, string>>
       > = Object.create(null)
-      for (const { planId, kind, agreementId } of db
+      for (const { planId, kind, template } of db
         .prepare(
-          `SELECT plan_id AS planId, security_kind AS kind, agreement_id AS agreementId
+          `SELECT plan_id AS planId, security_kind AS kind, template
            FROM plan_agreement WHERE lineage = ?`,
         )
         .all(lineage) as unknown as {
         planId: string
         kind: SecurityKind
-        agreementId: string
+        template: string
       }[])
-        (plans[planId] ??= {})[kind] = agreementId
+        (plans[planId] ??= {})[kind] = template
       return plans
     },
     setPlanDefault(
       lineage: number,
       planId: string,
       kind: SecurityKind,
-      agreementId: string | null,
+      template: string | null,
     ) {
       db.prepare(
         'DELETE FROM plan_agreement WHERE lineage = ? AND plan_id = ? AND security_kind = ?',
       ).run(lineage, planId, kind)
-      if (agreementId !== null)
+      if (template !== null)
         db.prepare(
-          'INSERT INTO plan_agreement (lineage, plan_id, security_kind, agreement_id) VALUES (?, ?, ?, ?)',
-        ).run(lineage, planId, kind, agreementId)
+          'INSERT INTO plan_agreement (lineage, plan_id, security_kind, template) VALUES (?, ?, ?, ?)',
+        ).run(lineage, planId, kind, template)
     },
 
     hasUnfinished: () =>
@@ -208,7 +152,7 @@ export function signingStore(db: DatabaseSync) {
         .get(),
     /** Documents the service still has to be asked about. */
     unfinished: () => documents(`WHERE ${UNFINISHED} ORDER BY id`),
-    /** The selected agreement survives a suspension of signing. */
+    /** The chosen template survives a suspension of signing. */
     current: (lineage: number, securityId: string) =>
       documents(
         `WHERE lineage = ? AND security_id = ? AND state IN ('sending', 'pending', 'declined')`,
@@ -220,19 +164,11 @@ export function signingStore(db: DatabaseSync) {
         `WHERE lineage = ? AND (state IN ('sending', 'pending', 'declined') OR problem IS NOT NULL) ORDER BY id`,
         lineage,
       ),
-    /** Changes to the reusable agreement do not affect this security's documents. */
-    request(
-      lineage: number,
-      securityId: string,
-      { templateId, holderSigner, signers, fields }: AgreementTemplate,
-    ) {
+    /** Asks for a document; the next sync sends it. */
+    request(lineage: number, securityId: string, template: string) {
       db.prepare(
         "INSERT INTO signing_document (lineage, security_id, template, state) VALUES (?, ?, ?, 'sending')",
-      ).run(
-        lineage,
-        securityId,
-        JSON.stringify({ templateId, holderSigner, signers, fields }),
-      )
+      ).run(lineage, securityId, template)
     },
     /** Stops the document a holder is to sign; the next sync tells the service. */
     withdraw(lineage: number, securityId: string) {
@@ -243,12 +179,7 @@ export function signingStore(db: DatabaseSync) {
       ).run(lineage, securityId)
     },
     /** Records a document the service made, unless it was withdrawn meanwhile. */
-    sent(
-      id: number,
-      documentId: string,
-      sent: Sent,
-      links: Record<string, string>,
-    ) {
+    sent(id: number, documentId: string, sent: Sent, links: SigningLink[]) {
       db.prepare(
         `UPDATE signing_document SET document_id = ?, sent = ?, links = ?, problem = NULL,
            state = CASE WHEN state = 'sending' THEN 'pending' ELSE 'cancelling' END

@@ -11,6 +11,7 @@ import { WA_IS_MOBILE } from '@ng-web-apis/platform'
 import {
   defaultDraftWindows,
   draftFieldProblems,
+  draftIssuance,
   draftPriceLabel,
   emptyDraft,
   isIsoDate,
@@ -21,6 +22,7 @@ import {
   windowProblemText,
   type SecurityKind,
 } from '@start-equity/engine'
+import { agreementValues } from '@start-equity/engine/agreement-fields'
 import {
   optionExpiration,
   recordedOptionTerms,
@@ -60,6 +62,7 @@ import {
   windowRows,
   windowsForm,
 } from '../../components/exercise-windows'
+import { TemplatePicker } from '../../components/template-picker'
 import { engineValidator } from '../../components/validators'
 import { hasDistinctOptionLabels } from '../../components/select-labels'
 import { CapTableService } from '../../services/cap-table.service'
@@ -457,30 +460,14 @@ const label =
         </fieldset>
       </ng-template>
 
-      @if (agreementIds().length > 1 || fields().agreement_id) {
-        <tui-textfield
-          tuiChevron
-          [stringify]="agreementName"
-          [tuiTextfieldCleaner]="false"
-        >
-          <label tuiLabel>Agreement to sign</label>
-          @let nativePicker =
-            isMobile && hasDistinctOptionLabels(agreementIds(), agreementName);
-          @if (nativePicker) {
-            <select
-              tuiSelect
-              formControlName="agreement_id"
-              [items]="agreementIds()"
-            ></select>
-          } @else {
-            <input tuiSelect formControlName="agreement_id" />
-          }
-          @if (!nativePicker) {
-            <tui-data-list-wrapper *tuiDropdown [items]="agreementIds()" />
-          }
-        </tui-textfield>
+      @if (signing.service() || fields().agreement_template) {
+        <app-template-picker
+          [control]="form.controls.agreement_template"
+          [kind]="kind"
+          [values]="agreementValues()"
+        />
         <div tuiNotification appearance="info">
-          @if (fields().agreement_id) {
+          @if (fields().agreement_template) {
             The holder accepts by signing it. You’ll find the signing link on
             the security’s page.
           } @else {
@@ -552,6 +539,7 @@ const label =
     ExerciseWindow,
     NgTemplateOutlet,
     ReactiveFormsModule,
+    TemplatePicker,
     TuiButton,
     TuiButtonLoading,
     TuiCardLarge,
@@ -658,7 +646,7 @@ export class DraftForm {
     timing: [this.initial.timing],
     mfn: [this.initial.mfn],
     seniority: [this.initial.seniority],
-    agreement_id: [this.initial.agreement_id ?? ''],
+    agreement_template: [this.initial.agreement_template ?? ''],
   })
   protected readonly fields = toSignal(
     this.form.valueChanges.pipe(
@@ -717,14 +705,21 @@ export class DraftForm {
         )
       }
     })
-  protected readonly agreementIds = computed(() => [
-    '',
-    ...(this.signing.agreements() ?? [])
-      .filter(agreement => agreement.securityKind === this.kind)
-      .map(agreement => agreement.id),
-  ])
-  protected readonly agreementName = (id: string) =>
-    id ? (this.signing.byId().get(id)?.name ?? 'Deleted agreement') : 'None'
+  protected readonly agreementValues = computed(() => {
+    const pkg = this.capTable.package()
+    const fields = this.fields()
+    if (
+      !pkg ||
+      !fields.agreement_template ||
+      Object.keys(this.problems()).length
+    )
+      return undefined
+    try {
+      return agreementValues(pkg, draftIssuance(pkg, this.securityId, fields))
+    } catch {
+      return undefined
+    }
+  })
   protected readonly planAgreementReady = signal(false)
   private readonly planAgreement = combineLatest([
     this.form.controls.stock_plan_id.valueChanges.pipe(
@@ -734,16 +729,16 @@ export class DraftForm {
   ])
     .pipe(takeUntilDestroyed())
     .subscribe(([planId, plans]) => {
-      const { agreement_id } = this.form.controls
+      const { agreement_template } = this.form.controls
       const usesDefault =
         !!planId &&
         (this.kind === 'stock' || this.kind === 'equity_compensation') &&
-        !agreement_id.dirty &&
-        !this.initial.agreement_id &&
+        !agreement_template.dirty &&
+        !this.initial.agreement_template &&
         (!this.saved || planId !== this.initial.stock_plan_id)
       if (usesDefault && plans) {
         const id = plans[planId]?.[this.kind] ?? ''
-        if (agreement_id.value !== id) agreement_id.setValue(id)
+        if (agreement_template.value !== id) agreement_template.setValue(id)
       }
       this.planAgreementReady.set(!usesDefault || plans !== undefined)
     })

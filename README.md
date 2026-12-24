@@ -19,7 +19,7 @@ For single sign-on through an OpenID Connect provider, set `OIDC_*` from [`.env.
 
 Members of the admin and viewer groups sign in with that role; the provider then manages their role, email and password, and everyone else, such as outside investors, signs in by email or password. To move someone back to a password, turn off single sign-on from Users; if the provider is gone, `admin.js` with their sign-in name resets an admin or viewer.
 
-To have holders sign agreements, run Documenso or DocuSeal, make a template there with a text field for each value and a signature for each signer, and connect it on the Agreements page with its address and an API key. StartEquity must be able to reach that address, and signers must be able to reach the one the service puts in its links. In Documenso, set each text field's overflow to Auto, so a long value isn't cut off.
+To have holders sign agreements, run Documenso or DocuSeal and connect it on the Agreements page with its address and an API key. Make a template there for each agreement, with a text field for each value, named as that page lists them, and a signature for each signer. Name the holder's signer “Holder”, and give every other signer an email address. StartEquity must be able to reach that address, and signers must be able to reach the one the service puts in its links. In Documenso, set each text field's overflow to Auto, so a long value isn't cut off.
 
 ## Develop
 

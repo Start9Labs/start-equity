@@ -5,11 +5,11 @@ import {
   resource,
   Service,
 } from '@angular/core'
-import { ApiService, type AgreementEdit, type Signing } from './api.service'
+import { ApiService, type Signing, type SigningTemplate } from './api.service'
 import { CapTableService } from './cap-table.service'
 import { SessionService } from './session.service'
 
-/** The connected signing service, the agreements made from its templates, and what waits to be signed. */
+/** The connected signing service, each plan's default templates, and what waits to be signed. */
 @Service()
 export class SigningService {
   private readonly api = inject(ApiService)
@@ -37,10 +37,6 @@ export class SigningService {
     const data = this.data()
     return data && (data.service ?? null)
   })
-  readonly agreements = computed(() => this.data()?.agreements)
-  readonly byId = computed(
-    () => new Map(this.agreements()?.map(a => [a.id, a])),
-  )
   readonly plans = computed(() =>
     this.loaded.hasValue() ? this.loaded.value().plans : undefined,
   )
@@ -51,30 +47,31 @@ export class SigningService {
     this.loaded.reload()
   }
 
-  async save(edit: AgreementEdit): Promise<void> {
-    await this.api.saveAgreement(edit)
-    this.refresh()
-  }
-
-  async remove(id: string, revision: number): Promise<void> {
-    await this.api.deleteAgreement(id, revision)
-    this.refresh()
+  /** The service's templates as they are now, for as long as the caller lives. */
+  templates() {
+    return resource({
+      params: () => this.service()?.address,
+      loader: () => this.api.signingTemplates(),
+    })
   }
 
   async setPlanAgreement(
     planId: string,
     kind: 'stock' | 'equity_compensation',
-    agreementId: string | null,
+    template: SigningTemplate | null,
     basedOn: number,
   ): Promise<void> {
-    await this.api.setPlanAgreement(planId, kind, agreementId, basedOn)
+    await this.api.setPlanAgreement(planId, kind, template, basedOn)
     this.refresh()
   }
 
-  async send(securityId: string, agreementId: string | null): Promise<void> {
+  async send(
+    securityId: string,
+    template: SigningTemplate | null,
+  ): Promise<void> {
     await this.api.sendAgreement(
       securityId,
-      agreementId,
+      template,
       this.capTable.loadedLedger().seq,
     )
     this.refresh()

@@ -1,32 +1,24 @@
-import { Component, computed, inject, signal } from '@angular/core'
+import { Component, inject, signal, viewChildren } from '@angular/core'
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
-import { WA_IS_MOBILE } from '@ng-web-apis/platform'
 import {
   TuiButton,
   type TuiDialogContext,
-  TuiLabel,
   TuiNotification,
-  TuiTextfield,
   TuiTitle,
 } from '@taiga-ui/core'
-import {
-  TuiButtonLoading,
-  TuiChevron,
-  TuiDataListWrapper,
-  TuiSelect,
-} from '@taiga-ui/kit'
+import { TuiButtonLoading } from '@taiga-ui/kit'
 import { TuiForm, TuiHeader } from '@taiga-ui/layout'
 import { injectContext, PolymorpheusComponent } from '@taiga-ui/polymorpheus'
 import type { Signing } from '../services/api.service'
 import { SigningService } from '../services/signing.service'
-import { hasDistinctOptionLabels } from './select-labels'
+import { TemplatePicker } from './template-picker'
 
 const KINDS = [
   { kind: 'equity_compensation', label: 'Equity awards' },
   { kind: 'stock', label: 'Stock' },
 ] as const
 
-/** Sets the agreement a plan's new drafts start with, for awards and for stock. */
+/** Sets the template a plan's new drafts start with, for awards and for stock. */
 @Component({
   template: `
     <header tuiHeader>
@@ -37,28 +29,11 @@ const KINDS = [
     </header>
     <form tuiForm="m" [formGroup]="form" (submit.prevent)="submit()">
       @for (item of kinds; track item.kind) {
-        @let ids = options()[item.kind];
-        @let nativePicker =
-          isMobile && hasDistinctOptionLabels(ids, agreementName);
-        <tui-textfield
-          tuiChevron
-          [stringify]="agreementName"
-          [tuiTextfieldCleaner]="false"
-        >
-          <label tuiLabel>{{ item.label }}</label>
-          @if (nativePicker) {
-            <select
-              tuiSelect
-              [formControlName]="item.kind"
-              [items]="ids"
-            ></select>
-          } @else {
-            <input tuiSelect [formControlName]="item.kind" />
-          }
-          @if (!nativePicker) {
-            <tui-data-list-wrapper *tuiDropdown [items]="ids" />
-          }
-        </tui-textfield>
+        <app-template-picker
+          [control]="form.controls[item.kind]"
+          [kind]="item.kind"
+          [label]="item.label"
+        />
       }
       @if (error(); as error) {
         <div tuiNotification appearance="negative">{{ error }}</div>
@@ -78,16 +53,12 @@ const KINDS = [
   `,
   imports: [
     ReactiveFormsModule,
+    TemplatePicker,
     TuiButton,
     TuiButtonLoading,
-    TuiChevron,
-    TuiDataListWrapper,
     TuiForm,
     TuiHeader,
-    TuiLabel,
     TuiNotification,
-    TuiSelect,
-    TuiTextfield,
     TuiTitle,
   ],
 })
@@ -107,8 +78,7 @@ class PlanAgreementsDialog {
   >()
   private readonly current = this.context.data.current
 
-  protected readonly isMobile = inject(WA_IS_MOBILE)
-  protected readonly hasDistinctOptionLabels = hasDistinctOptionLabels
+  private readonly pickers = viewChildren(TemplatePicker)
   protected readonly kinds = KINDS
   protected readonly saving = signal(false)
   protected readonly error = signal('')
@@ -116,33 +86,25 @@ class PlanAgreementsDialog {
     equity_compensation: [this.current.equity_compensation ?? ''],
     stock: [this.current.stock ?? ''],
   })
-  protected readonly options = computed(() => {
-    const ids = (kind: string) => [
-      '',
-      ...(this.signing.agreements() ?? [])
-        .filter(s => s.securityKind === kind)
-        .map(s => s.id),
-    ]
-    return {
-      equity_compensation: ids('equity_compensation'),
-      stock: ids('stock'),
-    }
-  })
-  protected readonly agreementName = (id: string) =>
-    id ? (this.signing.byId().get(id)?.name ?? id) : 'None'
-
   protected async submit() {
     if (this.saving()) return
+    const changes = KINDS.flatMap(({ kind }) => {
+      const { value } = this.form.controls[kind]
+      const template = this.pickers()
+        .find(picker => picker.kind() === kind)
+        ?.template()
+      return value === (this.current[kind] ?? '') || (value && !template)
+        ? []
+        : [{ kind, template: template ?? null }]
+    })
     this.saving.set(true)
     this.error.set('')
     try {
-      for (const { kind } of KINDS) {
-        const control = this.form.controls[kind]
-        if (control.value === (this.current[kind] ?? '')) continue
+      for (const { kind, template } of changes) {
         await this.signing.setPlanAgreement(
           this.context.data.id,
           kind,
-          control.value || null,
+          template,
           this.context.data.basedOn,
         )
       }

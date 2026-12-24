@@ -57,9 +57,10 @@ describe('documenso', () => {
         {
           id: 1,
           type: 'TEXT',
+          recipientId: 1,
           fieldMeta: { label: 'Holder', overflow: 'auto' },
         },
-        { id: 2, type: 'TEXT', fieldMeta: { label: 'Shares' } },
+        { id: 2, type: 'TEXT', recipientId: 1, fieldMeta: { label: 'Shares' } },
         { id: 3, type: 'SIGNATURE', fieldMeta: null },
       ],
       recipients: [
@@ -77,8 +78,8 @@ describe('documenso', () => {
       id: 'envelope_t',
       name: 'Options',
       fields: [
-        { id: '1', name: 'Holder', crops: false },
-        { id: '2', name: 'Shares', crops: true },
+        { id: '1', name: 'Holder', signerId: '1', crops: false },
+        { id: '2', name: 'Shares', signerId: '1', crops: true },
       ],
       signers: [
         { id: '1', name: 'Holder', email: null },
@@ -107,7 +108,7 @@ describe('documenso', () => {
       ],
     }
     const sent = await signing().send({
-      templateId: 'envelope_t',
+      template: await signing().template('envelope_t'),
       reference: 'OPT-1',
       signers,
       values: { 1: 'Dev Patel' },
@@ -121,23 +122,6 @@ describe('documenso', () => {
       /"prefillFields":\[\{"id":1,"type":"text","value":"Dev Patel"\}\]/,
     )
     assert.match(asked[2]!.body, /"distributionMethod":"NONE"/)
-  })
-
-  test('refuses to send if a mapped field now truncates the value', async () => {
-    answers['GET /api/v2/envelope/envelope_t'] = {
-      ...sendTemplate,
-      fields: [{ id: 1, type: 'TEXT', fieldMeta: {} }],
-    }
-    await assert.rejects(
-      signing().send({
-        templateId: 'envelope_t',
-        reference: 'OPT-1',
-        signers,
-        values: { 1: 'Dev Patel' },
-      }),
-      /would cut off a long value/,
-    )
-    assert.ok(asked.every(({ route }) => route.startsWith('GET')))
   })
 
   test('cancelling says when it was signed first, and does nothing twice', async () => {
@@ -180,7 +164,7 @@ describe('docuseal', () => {
       { submission_id: 4, role: 'Company', embed_src: 'https://s/c' },
     ]
     const sent = await signing().send({
-      templateId: '1',
+      template: await signing().template('1'),
       reference: 'OPT-1',
       signers: [
         { ...signers[0]!, id: 'Holder' },
@@ -201,26 +185,6 @@ describe('docuseal', () => {
         [{ name: 'Title', default_value: 'CEO', readonly: true }],
       ],
     )
-  })
-
-  test('refuses to send if a mapped field disappeared', async () => {
-    answers['GET /api/templates/1'] = {
-      ...template,
-      fields: template.fields.filter(field => field.name !== 'Shares'),
-    }
-    await assert.rejects(
-      signing().send({
-        templateId: '1',
-        reference: 'OPT-1',
-        signers: [
-          { ...signers[0]!, id: 'Holder' },
-          { ...signers[1]!, id: 'Company' },
-        ],
-        values: { Shares: '1,000' },
-      }),
-      /mapped text field is no longer in the template/,
-    )
-    assert.ok(asked.every(({ route }) => route.startsWith('GET')))
   })
 
   test('an archived submission has ended, unless it was completed', async () => {

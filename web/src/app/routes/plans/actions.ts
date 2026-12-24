@@ -52,7 +52,7 @@ interface WindowsPreview {
         </button>
         <button tuiOption (click)="repurchaseTerms()">Repurchase terms</button>
         <button tuiOption (click)="optionTerms()">Option terms</button>
-        @if (signing.plans() && signing.agreements()?.length) {
+        @if (signing.plans() && signing.service()) {
           <button tuiOption (click)="agreements()">Agreements</button>
         }
         @if (windowsPreview(); as preview) {

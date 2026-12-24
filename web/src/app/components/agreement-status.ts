@@ -7,11 +7,15 @@ import {
   output,
   signal,
 } from '@angular/core'
-import type { SecurityKind } from '@start-equity/engine'
+import {
+  isIssuance,
+  type SecurityIssuance,
+  type SecurityKind,
+} from '@start-equity/engine'
+import { agreementValues } from '@start-equity/engine/agreement-fields'
 import {
   TuiButton,
-  TuiDataList,
-  TuiDropdown,
+  TuiDialogService,
   TuiIcon,
   TuiLink,
   TuiNotification,
@@ -23,7 +27,10 @@ import {
   tuiCardOptionsProvider,
   TuiHeader,
 } from '@taiga-ui/layout'
+import { filter } from 'rxjs'
+import { CapTableService } from '../services/cap-table.service'
 import { SigningService } from '../services/signing.service'
+import { SEND_AGREEMENT } from './send-agreement'
 
 const STATES: Record<string, string> = {
   sending: 'Being sent to the signing service.',
@@ -66,29 +73,20 @@ const STATES: Record<string, string> = {
             appearance="secondary"
             size="s"
             [disabled]="busy()"
-            (click)="send(null)"
+            (click)="stop()"
           >
             Stop
           </button>
         }
-        @if (choices().length) {
+        @if (sendable()) {
           <button
             tuiButton
             appearance="secondary"
             size="s"
-            tuiDropdown
-            tuiDropdownAlign="end"
-            tuiDropdownAuto
             [disabled]="busy()"
+            (click)="send()"
           >
             {{ open() ? 'Send again' : 'Send to sign' }}
-            <tui-data-list *tuiDropdown="let close" (click)="close()">
-              @for (agreement of choices(); track agreement.id) {
-                <button tuiOption (click)="send(agreement.id)">
-                  {{ agreement.name }}
-                </button>
-              }
-            </tui-data-list>
           </button>
         }
       </aside>
@@ -100,7 +98,7 @@ const STATES: Record<string, string> = {
       @if (links.length) {
         <p>
           Signing links to pass on:
-          @for (link of links; track link.id; let last = $last) {
+          @for (link of links; track link.url; let last = $last) {
             <a tuiLink target="_blank" rel="noopener" [href]="link.url">
               {{ link.name }}
             </a>
@@ -123,7 +121,7 @@ const STATES: Record<string, string> = {
     }
   `,
   host: {
-    '[class._empty]': '!open() && !choices().length && !problems().length',
+    '[class._empty]': '!open() && !sendable() && !problems().length',
   },
   providers: [
     tuiCardOptionsProvider({ space: 'compact', appearance: 'floating' }),
@@ -132,8 +130,6 @@ const STATES: Record<string, string> = {
   imports: [
     TuiButton,
     TuiButtonLoading,
-    TuiDataList,
-    TuiDropdown,
     TuiHeader,
     TuiIcon,
     TuiLink,
@@ -144,6 +140,8 @@ const STATES: Record<string, string> = {
 export class AgreementStatus {
   private readonly document = inject(DOCUMENT)
   private readonly signing = inject(SigningService)
+  private readonly capTable = inject(CapTableService)
+  private readonly dialogs = inject(TuiDialogService)
 
   protected readonly states = STATES
   protected readonly busy = signal(false)
@@ -160,12 +158,11 @@ export class AgreementStatus {
   protected readonly problems = computed(() =>
     this.documents().filter(d => d.problem),
   )
-  protected readonly choices = computed(() =>
-    this.canSend() && this.open()?.state !== 'suspended'
-      ? (this.signing.agreements() ?? []).filter(
-          agreement => agreement.securityKind === this.kind(),
-        )
-      : [],
+  protected readonly sendable = computed(
+    () =>
+      this.canSend() &&
+      this.open()?.state !== 'suspended' &&
+      !!this.signing.service(),
   )
   public readonly securityId = input.required<string>()
   public readonly kind = input.required<SecurityKind>()
@@ -177,12 +174,31 @@ export class AgreementStatus {
     this.document.location.reload()
   }
 
-  protected async send(agreementId: string | null) {
+  protected send() {
+    const securityId = this.securityId()
+    const pkg = this.capTable.package()
+    const issuance = pkg?.transactions.find(
+      (tx): tx is SecurityIssuance =>
+        isIssuance(tx) && tx.security_id === securityId,
+    )
+    this.dialogs
+      .open<boolean>(SEND_AGREEMENT, {
+        data: {
+          securityId,
+          kind: this.kind(),
+          values: pkg && issuance && agreementValues(pkg, issuance),
+        },
+      })
+      .pipe(filter(Boolean))
+      .subscribe(() => this.changed.emit())
+  }
+
+  protected async stop() {
     if (this.busy()) return
     this.busy.set(true)
     this.error.set('')
     try {
-      await this.signing.send(this.securityId(), agreementId)
+      await this.signing.send(this.securityId(), null)
       this.changed.emit()
     } catch (error) {
       this.error.set((error as Error).message)

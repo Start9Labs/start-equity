@@ -20,6 +20,7 @@ import {
   type DocumentStatus,
   type SendRequest,
   type SigningService,
+  type TemplateDetails,
 } from './service.ts'
 
 const PASSWORD = 'correct horse battery'
@@ -29,7 +30,7 @@ const today = new Date().toISOString().slice(0, 10)
 const service = {
   down: false,
   sent: new Map<string, { request: SendRequest; status: DocumentStatus }>(),
-  crops: false,
+  template: {} as Partial<TemplateDetails>,
   beforeSigned: undefined as ((id: string) => Promise<void>) | undefined,
   beforeTemplates: undefined as ((key: string) => Promise<void>) | undefined,
 }
@@ -39,18 +40,20 @@ const fake: SigningService = {
     return [{ id: 't1', name: 'Stock agreement' }]
   },
   template: async id => {
+    if (service.down) throw new SigningError('The service can’t be reached')
     if (id !== 't1') throw new SigningError('No such template')
     return {
       id,
       name: 'Stock agreement',
       fields: [
-        { id: 'f1', name: 'Holder', crops: false },
-        { id: 'f2', name: 'Shares', crops: service.crops },
+        { id: 'f1', name: 'Holder name', signerId: 'holder', crops: false },
+        { id: 'f2', name: 'Quantity', signerId: 'holder', crops: false },
       ],
       signers: [
         { id: 'holder', name: 'Holder', email: null },
-        { id: 'company', name: 'Company', email: null },
+        { id: 'company', name: 'Company', email: 'boss@example.com' },
       ],
+      ...service.template,
     }
   },
   async send(request) {
@@ -116,6 +119,8 @@ const signIn = async (username: string) =>
 let admin = ''
 let dev = ''
 let eve = ''
+/** The service's one template, as StartEquity names it. */
+let template = ''
 
 const json = async <T>(path: string, cookie = admin): Promise<T> =>
   (await (await call('GET', path, undefined, cookie)).json()) as T
@@ -129,8 +134,8 @@ const done = async (response: Response) =>
   assert.ok(response.ok, `${response.status} ${await response.clone().text()}`)
 
 interface Signing {
-  service?: { revision: string }
-  agreements: { id: string; revision: number }[]
+  service?: { kind: string; address: string }
+  plans: Record<string, Record<string, string>>
   documents: {
     securityId: string
     state: string
@@ -187,7 +192,7 @@ const draft = (fields: Partial<DraftValue> = {}): DraftValue => ({
   stock_class_id: 'cls-common',
   quantity: '1000',
   price: '0.35',
-  agreement_id: 'stock',
+  agreement_template: template,
   ...fields,
 })
 const issue = async (id: string, fields = draft()) =>
@@ -207,22 +212,6 @@ const isAccepted = async (securityId: string) =>
     tx =>
       tx.object_type === 'TX_STOCK_ACCEPTANCE' && tx.security_id === securityId,
   )
-
-const agreement = {
-  securityKind: 'stock',
-  name: 'Stock agreement',
-  templateId: 't1',
-  holderSigner: 'holder',
-  signers: { company: { name: 'Ada Boss', email: 'boss@example.com' } },
-  fields: { f1: 'holder_name', f2: 'quantity' },
-  revision: null,
-}
-const saveAgreement = async (id: string, edit: object = {}) =>
-  call('PUT', `/agreements/${id}`, {
-    ...agreement,
-    connectionRevision: (await json<Signing>('/signing')).service?.revision,
-    ...edit,
-  })
 
 describe('signing agreements', () => {
   before(async () => {
@@ -256,6 +245,7 @@ describe('signing agreements', () => {
   })
   beforeEach(() => {
     service.down = false
+    service.template = {}
   })
 
   test('an admin connects a service that answers, and its key is never sent back', async () => {
@@ -263,7 +253,7 @@ describe('signing agreements', () => {
       call('PUT', '/signing/service', { kind: 'documenso', address, apiKey })
     await refused(await connect('wrong'), 422, /refused the API key/)
     await refused(await connect('key', 'sign.example.com'), 400, /web address/)
-    await refused(await connect(''), 422, /API key is required/)
+    await refused(await connect(''), 400, /API key/)
     const checking = Promise.withResolvers<void>()
     const release = Promise.withResolvers<void>()
     service.beforeTemplates = async key => {
@@ -280,54 +270,73 @@ describe('signing agreements', () => {
       service.beforeTemplates = undefined
     }
     await refused(await slow, 409, /signing service changed/)
-    await done(await connect(''))
+    await refused(
+      await connect('key', 'https://other.example.com'),
+      409,
+      /Disconnect the current service first/,
+    )
+    await done(await connect('rotated-key'))
     assert.doesNotMatch(
       await (await call('GET', '/signing')).text(),
-      /secret-key/,
+      /secret-key|rotated-key/,
     )
     assert.equal((await call('GET', '/signing', undefined, dev)).status, 403)
   })
 
-  test('the editor cannot save a template selected at another connection', async () => {
-    const connectionRevision = (await json<Signing>('/signing')).service!
-      .revision
-    await done(
-      await call('PUT', '/signing/service', {
-        kind: 'documenso',
-        address: 'https://replacement.example.com',
-        apiKey: 'replacement-key',
-      }),
+  test('a template is read by what its fields and signers are called', async () => {
+    const [listed] =
+      await json<{ id: string; name: string }[]>('/signing/templates')
+    assert.equal(listed!.name, 'Stock agreement')
+    template = listed!.id
+    const read = (kind = 'stock') =>
+      json(`/signing/templates/${encodeURIComponent(template)}/${kind}`)
+    assert.deepEqual(await read(), {
+      fills: ['holder_name', 'quantity'],
+      left: [],
+      others: [{ name: 'Company', email: 'boss@example.com' }],
+    })
+    const problem = async (
+      change: Partial<TemplateDetails>,
+      reason: RegExp,
+    ) => {
+      service.template = change
+      assert.match(((await read()) as { problem: string }).problem, reason)
+    }
+    const field = { id: 'f', signerId: 'holder', crops: false }
+    const holder = { id: 'holder', name: 'Holder', email: null }
+    await problem(
+      { fields: [{ ...field, name: 'Quantity', crops: true }] },
+      /Quantity would cut off a long value/,
     )
-    await refused(
-      await saveAgreement('stale', { connectionRevision }),
-      409,
-      /signing service changed/,
+    await problem(
+      { fields: [{ ...field, name: 'Quantiy' }] },
+      /None of the template’s text fields/,
     )
-  })
-
-  test('an agreement is saved once its signers and fields fit its template', async () => {
-    const save = (changes: object) => saveAgreement('stock', changes)
-    await refused(await save({ signers: {} }), 422, /Company needs a name/)
-    await refused(await save({ fields: {} }), 422, /at least one field/)
-    await refused(
-      await save({ fields: { f1: 'valuation_cap' } }),
-      422,
-      /can't show that/,
+    await problem(
+      {
+        signers: [
+          { ...holder, name: 'First party' },
+          { ...holder, id: 'b' },
+        ].map(s => ({ ...s, name: s.id === 'b' ? 'Second party' : s.name })),
+      },
+      /Name the signer who is the holder “Holder”/,
     )
-    service.crops = true
-    await refused(await save({}), 422, /Shares would cut off a long value/)
-    service.crops = false
-    await done(await save({}))
-    await refused(await save({}), 409, /has changed/)
-    await refused(
-      await call('PUT', '/signing/service', {
-        kind: 'docuseal',
-        address: 'https://other.example.com',
-        apiKey: 'k',
-      }),
-      409,
-      /Disconnect the current service first/,
+    await problem(
+      { signers: [holder, { id: 'company', name: 'Company', email: null }] },
+      /Give Company an email address/,
     )
+    service.template = {
+      fields: [
+        { ...field, name: 'Quantity' },
+        { ...field, id: 'g', name: 'Job title' },
+      ],
+      signers: [{ ...holder, name: 'Anyone' }],
+    }
+    assert.deepEqual(await read(), {
+      fills: ['quantity'],
+      left: ['Job title'],
+      others: [],
+    })
   })
 
   test('issuing sends the agreement, and signing it accepts the security', async () => {
@@ -336,7 +345,7 @@ describe('signing agreements', () => {
     assert.deepEqual(request.values, { f1: 'Dev Patel', f2: '1,000' })
     assert.deepEqual(request.signers, [
       { id: 'holder', name: 'Dev Patel', email: 'sh-dev@example.com' },
-      { id: 'company', name: 'Ada Boss', email: 'boss@example.com' },
+      { id: 'company', name: 'Company', email: 'boss@example.com' },
     ])
     assert.deepEqual(await mine('sec-a'), {
       state: 'pending',
@@ -431,7 +440,7 @@ describe('signing agreements', () => {
         await done(
           await call('PUT', `/securities/${securityId}/agreement`, {
             basedOn: (await latest()).seq,
-            agreementId: null,
+            template: null,
           }),
         )
       } finally {
@@ -526,9 +535,12 @@ describe('signing agreements', () => {
       /Add an email address for/,
     )
     await refused(
-      await issue('sec-e', draft({ agreement_id: 'gone' })),
+      await issue(
+        'sec-e',
+        draft({ agreement_template: 'another-connection:t1' }),
+      ),
       422,
-      /no longer exists/,
+      /no longer available/,
     )
     assert.equal((await latest()).seq, seq)
     await done(
@@ -553,12 +565,12 @@ describe('signing agreements', () => {
     await eventually(async () =>
       assert.equal((await documentsOf('sec-f'))[0]!.state, 'declined'),
     )
-    const put = async (agreementId: string | null) =>
+    const put = async (chosen: string | null) =>
       call('PUT', '/securities/sec-f/agreement', {
         basedOn: (await latest()).seq,
-        agreementId,
+        template: chosen,
       })
-    await done(await put('stock'))
+    await done(await put(template))
     const again = await sentFor('sec-f', id)
     await done(await put(null))
     await eventually(async () =>
@@ -575,31 +587,41 @@ describe('signing agreements', () => {
     )
   })
 
-  test('a deleted agreement leaves the copies already sent to be signed', async () => {
-    await done(await saveAgreement('short-lived', { name: 'Short-lived' }))
-    const fields = draft({ agreement_id: 'short-lived' })
-    await done(await issue('sec-h', fields))
+  test('a changed template affects only what is sent afterwards', async () => {
+    await done(await issue('sec-h'))
     const { id } = await sentFor('sec-h')
-    await done(await issue('sec-deleted-template', fields))
-    const outdated = await sentFor('sec-deleted-template')
-    await done(await call('DELETE', '/agreements/short-lived', { revision: 1 }))
-    assert.equal(
-      (await mine('sec-h'))!.url,
-      `https://sign.example.com/${id}/holder`,
-    )
+    service.template = {
+      fields: [{ id: 'f9', name: 'Quantity', signerId: 'holder', crops: true }],
+    }
     sign(id)
     await eventually(async () => assert.ok(await isAccepted('sec-h')))
-    service.down = true
-    await done(await modify('sec-deleted-template', { quantity: '3000' }))
-    sign(outdated.id)
-    service.down = false
-    const replacement = await sentFor('sec-deleted-template', outdated.id)
-    assert.equal(replacement.request.values['f2'], '3,000')
-    assert.equal(await isAccepted('sec-deleted-template'), undefined)
-    sign(replacement.id)
+    await done(await issue('sec-i'))
     await eventually(async () =>
-      assert.ok(await isAccepted('sec-deleted-template')),
+      assert.match(
+        (await documentsOf('sec-i'))[0]!.problem ?? '',
+        /would cut off a long value/,
+      ),
     )
+    service.template = {}
+    await sentFor('sec-i')
+  })
+
+  test('a plan’s default is a template of the connected service', async () => {
+    const choose = async (chosen: string | null) =>
+      call('PUT', '/plans/plan-2023/agreement/stock', {
+        basedOn: (await latest()).seq,
+        template: chosen,
+        name: 'Stock agreement',
+      })
+    await refused(
+      await choose('another-connection:t1'),
+      422,
+      /no longer available/,
+    )
+    await done(await choose(template))
+    assert.deepEqual((await json<Signing>('/signing')).plans, {
+      'plan-2023': { stock: template },
+    })
   })
 
   test('retracting a security stops its agreement', async () => {
@@ -626,12 +648,12 @@ describe('signing agreements', () => {
 
   test('a service is disconnected once nothing waits to be signed', async () => {
     const disconnect = () => call('DELETE', '/signing/service')
-    await refused(await disconnect(), 409, /still need a signing agreement/)
-    for (const id of ['sec-b', 'sec-d'])
+    await refused(await disconnect(), 409, /waiting to be signed/)
+    for (const id of ['sec-b', 'sec-d', 'sec-i'])
       await done(
         await call('PUT', `/securities/${id}/agreement`, {
           basedOn: (await latest()).seq,
-          agreementId: null,
+          template: null,
         }),
       )
     // A cancelled security's paused agreement has no document at the service to wait for.
@@ -655,16 +677,58 @@ describe('signing agreements', () => {
         note: 'Never signed',
       }),
     )
+    // One declined before it was paused must not outlive the connection either.
+    await done(await issue('sec-declined'))
+    const declined = await sentFor('sec-declined')
+    service.sent.get(declined.id)!.status = { state: 'declined' }
+    await eventually(async () =>
+      assert.equal((await documentsOf('sec-declined'))[0]!.state, 'declined'),
+    )
     await eventually(async () => done(await disconnect()))
+    assert.equal(await mine('sec-declined'), null)
     const {
       service: connected,
-      agreements,
+      plans,
       documents,
     } = await json<Signing>('/signing')
-    assert.deepEqual([connected, agreements], [undefined, []])
+    assert.deepEqual([connected, plans], [undefined, {}])
     assert.equal(
       documents.some(({ securityId }) => securityId === 'sec-paused'),
       false,
+    )
+    // A template chosen from the old connection isn't taken for the new one's.
+    await done(
+      await call('PUT', '/signing/service', {
+        kind: 'docuseal',
+        address: 'https://new.example.com',
+        apiKey: 'k',
+      }),
+    )
+    await refused(await issue('sec-j'), 422, /no longer available/)
+  })
+
+  test('a document still open at the service blocks disconnecting, even while paused', async () => {
+    const [listed] = await json<{ id: string }[]>('/signing/templates')
+    await done(await issue('sec-k', draft({ agreement_template: listed!.id })))
+    await sentFor('sec-k')
+    const row = await latest()
+    service.down = true
+    await done(
+      await call('POST', '/transactions', {
+        basedOn: row.seq,
+        transactions: cancellation(
+          row.package,
+          'sec-k',
+          { date: today, quantity: '1000', reason: 'x', returnToPool: false },
+          () => 'tx-cancel-k',
+        ),
+        note: 'x',
+      }),
+    )
+    await refused(
+      await call('DELETE', '/signing/service'),
+      409,
+      /waiting to be signed/,
     )
   })
 })

@@ -41,35 +41,37 @@ const KEY_HELP: Record<SigningServiceKind, string> = {
   template: `
     <header tuiHeader>
       <h2 tuiTitle [id]="context.id">
-        {{ current ? 'Change the connection' : 'Connect a signing service' }}
+        {{ current ? 'Replace the API key' : 'Connect a signing service' }}
       </h2>
     </header>
     <form tuiForm="m" [formGroup]="form" (submit.prevent)="submit()">
-      <tui-textfield
-        tuiChevron
-        [stringify]="serviceName"
-        [tuiTextfieldCleaner]="false"
-      >
-        <label tuiLabel>Service</label>
-        @if (isMobile) {
-          <select tuiSelect formControlName="kind" [items]="kinds"></select>
-        } @else {
-          <input tuiSelect formControlName="kind" />
-        }
-        @if (!isMobile) {
-          <tui-data-list-wrapper *tuiDropdown [items]="kinds" />
-        }
-      </tui-textfield>
-      <tui-textfield>
-        <label tuiLabel>Web address</label>
-        <input
-          tuiInput
-          type="url"
-          placeholder="https://sign.example.com"
-          formControlName="address"
-        />
-      </tui-textfield>
-      <tui-error formControlName="address" />
+      @if (!current) {
+        <tui-textfield
+          tuiChevron
+          [stringify]="serviceName"
+          [tuiTextfieldCleaner]="false"
+        >
+          <label tuiLabel>Service</label>
+          @if (isMobile) {
+            <select tuiSelect formControlName="kind" [items]="kinds"></select>
+          } @else {
+            <input tuiSelect formControlName="kind" />
+          }
+          @if (!isMobile) {
+            <tui-data-list-wrapper *tuiDropdown [items]="kinds" />
+          }
+        </tui-textfield>
+        <tui-textfield>
+          <label tuiLabel>Web address</label>
+          <input
+            tuiInput
+            type="url"
+            placeholder="https://sign.example.com"
+            formControlName="address"
+          />
+        </tui-textfield>
+        <tui-error formControlName="address" />
+      }
       <tui-textfield>
         <label tuiLabel>API key</label>
         <input
@@ -83,9 +85,6 @@ const KEY_HELP: Record<SigningServiceKind, string> = {
       <tui-error formControlName="apiKey" />
       <small>
         {{ keyHelp[form.controls.kind.value] }}
-        @if (current) {
-          Leave the key blank to keep the current one.
-        }
       </small>
       @if (error(); as error) {
         <div tuiNotification appearance="negative">{{ error }}</div>
@@ -99,7 +98,9 @@ const KEY_HELP: Record<SigningServiceKind, string> = {
         >
           Cancel
         </button>
-        <button tuiButton [loading]="saving()">Connect</button>
+        <button tuiButton [loading]="saving()">
+          {{ current ? 'Save' : 'Connect' }}
+        </button>
       </footer>
     </form>
   `,
@@ -139,7 +140,7 @@ class ConnectDialog {
   protected readonly form = inject(NonNullableFormBuilder).group({
     kind: [this.current?.kind ?? ('documenso' as SigningServiceKind)],
     address: [this.current?.address ?? '', required('Web address')],
-    apiKey: ['', this.current ? [] : [required('API key')]],
+    apiKey: ['', required('API key')],
   })
 
   protected async submit() {
