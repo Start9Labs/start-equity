@@ -41,7 +41,9 @@ export class SigningService {
   readonly byId = computed(
     () => new Map(this.agreements()?.map(a => [a.id, a])),
   )
-  readonly plans = computed(() => this.data()?.plans)
+  readonly plans = computed(() =>
+    this.loaded.hasValue() ? this.loaded.value().plans : undefined,
+  )
   readonly documents = computed(() => this.data()?.documents ?? [])
   readonly error = computed(() => this.loaded.error()?.message ?? '')
 

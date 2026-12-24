@@ -428,10 +428,12 @@ issue.ts)
 (`modifyIssuance`, modify.ts)
 
 **R-ACCEPT-7.** While a security has an agreement to sign, its holder accepts by
-signing it, and only as it stands: an agreement whose values no longer match the
-security's is replaced, never accepted. The acceptance is dated the day the last
-signer signed, or the issue date if later. An acceptance an admin records is
-unaffected, and ends the agreement. (`signingSync`, server/src/signing/sync.ts;
+signing the current attempt, on terms that still match the security. Changing
+or deleting a reusable agreement does not change a security's chosen template
+and field mappings. If the holder or values change, the attempt is replaced,
+never accepted. The acceptance is dated the day the last signer signed, or the
+issue date if later. An acceptance an admin records is unaffected, and ends
+the agreement. (`signingSync`, server/src/signing/sync.ts;
 `acceptSigned`, server/src/app.ts)
 
 ## 11. Terminations (TERM)

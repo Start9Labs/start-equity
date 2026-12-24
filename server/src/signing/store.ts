@@ -19,10 +19,7 @@ export type Connect = (settings: ServiceSettings) => SigningService
 export const connect: Connect = ({ kind, address, apiKey }) =>
   SERVICES[kind](address, apiKey)
 
-export interface Agreement {
-  id: string
-  securityKind: SecurityKind
-  name: string
+export interface AgreementTemplate {
   templateId: string
   /** The template's signer who is the holder. */
   holderSigner: string
@@ -30,15 +27,20 @@ export interface Agreement {
   signers: Record<string, { name: string; email: string }>
   /** StartEquity's field for each template field it fills, by the template field's ID. */
   fields: Record<string, string>
+}
+
+export interface Agreement extends AgreementTemplate {
+  id: string
+  securityKind: SecurityKind
+  name: string
   revision: number
 }
 
 /** What a document was made with. */
 export interface Sent {
-  /** The holder's signer ID in the template. */
-  holderSigner: string
+  stakeholderId: string
   holder: { name: string; email: string }
-  /** By StartEquity's field name. */
+  /** By the template's field IDs. */
   values: Record<string, string>
 }
 
@@ -46,7 +48,7 @@ export interface SigningDocument {
   id: number
   lineage: number
   securityId: string
-  agreementId: string | null
+  template: AgreementTemplate
   state:
     'sending' | 'pending' | 'cancelling' | 'signed' | 'declined' | 'cancelled'
   documentId: string | null
@@ -66,14 +68,17 @@ const agreementOf = (row: Row<Agreement, 'signers' | 'fields'>): Agreement => ({
   fields: JSON.parse(row.fields),
 })
 
-const DOCUMENT = `SELECT id, lineage, security_id AS securityId, agreement_id AS agreementId, state,
+const DOCUMENT = `SELECT id, lineage, security_id AS securityId, template, state,
   document_id AS documentId, sent, links, problem FROM signing_document`
+const UNFINISHED = "state IN ('sending', 'pending', 'cancelling')"
 const documentOf = (row: {
+  template: string
   sent: string | null
   links: string | null
 }): SigningDocument =>
   ({
     ...row,
+    template: JSON.parse(row.template),
     sent: row.sent && JSON.parse(row.sent),
     links: row.links && JSON.parse(row.links),
   }) as unknown as SigningDocument
@@ -189,11 +194,12 @@ export function signingStore(db: DatabaseSync) {
         ).run(lineage, planId, kind, agreementId)
     },
 
+    hasUnfinished: () =>
+      !!db
+        .prepare(`SELECT 1 FROM signing_document WHERE ${UNFINISHED} LIMIT 1`)
+        .get(),
     /** Documents the service still has to be asked about. */
-    unfinished: () =>
-      documents(
-        "WHERE state IN ('sending', 'pending', 'cancelling') ORDER BY id",
-      ),
+    unfinished: () => documents(`WHERE ${UNFINISHED} ORDER BY id`),
     /** The document a security's holder is to sign, or was asked to and declined. */
     current: (lineage: number, securityId: string) =>
       documents(
@@ -206,11 +212,19 @@ export function signingStore(db: DatabaseSync) {
         `WHERE lineage = ? AND (state IN ('sending', 'pending', 'declined') OR problem IS NOT NULL) ORDER BY id`,
         lineage,
       ),
-    /** Asks for a document; the next sync sends it. */
-    request(lineage: number, securityId: string, agreementId: string) {
+    /** Changes to the reusable agreement do not affect this security's documents. */
+    request(
+      lineage: number,
+      securityId: string,
+      { templateId, holderSigner, signers, fields }: AgreementTemplate,
+    ) {
       db.prepare(
-        "INSERT INTO signing_document (lineage, security_id, agreement_id, state) VALUES (?, ?, ?, 'sending')",
-      ).run(lineage, securityId, agreementId)
+        "INSERT INTO signing_document (lineage, security_id, template, state) VALUES (?, ?, ?, 'sending')",
+      ).run(
+        lineage,
+        securityId,
+        JSON.stringify({ templateId, holderSigner, signers, fields }),
+      )
     },
     /** Stops the document a holder is to sign; the next sync tells the service. */
     withdraw(lineage: number, securityId: string) {
@@ -242,11 +256,10 @@ export function signingStore(db: DatabaseSync) {
         'UPDATE signing_document SET state = ?, problem = ? WHERE id = ?',
       ).run(state, problem, id)
     },
-    setProblem(id: number, problem: string | null) {
-      db.prepare('UPDATE signing_document SET problem = ? WHERE id = ?').run(
-        problem,
-        id,
-      )
+    setProblem({ id, state }: SigningDocument, problem: string | null) {
+      db.prepare(
+        'UPDATE signing_document SET problem = ? WHERE id = ? AND state = ?',
+      ).run(problem, id, state)
     },
   }
 }

@@ -72,7 +72,6 @@ import { ApiService } from '../../services/api.service'
 import { CapTableService, ledgerToday } from '../../services/cap-table.service'
 import { SessionService } from '../../services/session.service'
 import { ExercisesService } from '../../services/exercises.service'
-import { SigningService } from '../../services/signing.service'
 import { UsersService } from '../../services/users.service'
 import { COMPENSATION_TYPES, ISSUANCE_TYPES } from '../drafts/labels'
 import { INVITE } from '../users/invite'
@@ -172,6 +171,7 @@ const typeLabel = ({ kind, instrumentType }: SecurityView): string =>
         @let mine = service.ownStakeholder() === security.stakeholderId;
         @let basedOn = service.viewSeq();
         @let todayView = service.asOf() === today;
+        @let agreement = toSign.hasValue() ? toSign.value() : undefined;
         @let canExercise =
           mine &&
           exercises.latest(security.id)?.status !== 'pending' &&
@@ -242,19 +242,17 @@ const typeLabel = ({ kind, instrumentType }: SecurityView): string =>
                   Exercise
                 </button>
               }
-              @if (pending && toSign(); as agreement) {
-                @if (agreement.url; as url) {
-                  <a
-                    tuiButton
-                    size="s"
-                    target="_blank"
-                    rel="noopener"
-                    [href]="url"
-                  >
-                    Sign to accept
-                  </a>
-                }
-              } @else if (pending) {
+              @if (pending && agreement?.url; as url) {
+                <a
+                  tuiButton
+                  size="s"
+                  target="_blank"
+                  rel="noopener"
+                  [href]="url"
+                >
+                  Sign to accept
+                </a>
+              } @else if (pending && agreement === null) {
                 <button tuiButton size="s" (click)="accept(security, basedOn)">
                   Accept
                 </button>
@@ -297,20 +295,31 @@ const typeLabel = ({ kind, instrumentType }: SecurityView): string =>
           </div>
         }
       }
-      @if (mine && pending && toSign(); as agreement) {
-        <div tuiNotification appearance="info">
-          @if (agreement.url) {
-            You accept this security by signing its agreement. It can take a
-            minute to show here once you’ve signed.
-          } @else {
-            Its agreement is being prepared. You can sign it here soon.
-          }
-        </div>
+      @if (mine && pending && todayView) {
+        @if (toSign.error(); as error) {
+          <div tuiNotification appearance="negative">
+            {{ error.message }}
+          </div>
+        } @else if (agreement) {
+          <div tuiNotification appearance="info">
+            @if (agreement.url) {
+              You accept this security by signing its agreement. Once everyone
+              has signed, refresh this page to see it accepted.
+            } @else if (agreement.state === 'declined') {
+              This agreement is no longer open. Ask the company for a new one.
+            } @else {
+              The signing link isn’t ready. Refresh this page to check again.
+            }
+          </div>
+        } @else if (toSign.isLoading()) {
+          <tui-loader size="s" />
+        }
       }
       @if (admin && pending) {
         <app-agreement-status
           [securityId]="security.id"
           [kind]="security.kind"
+          (changed)="toSign.reload()"
         />
       }
       <section [appInfoCard]="info()"></section>
@@ -639,17 +648,19 @@ export default class SecurityDetail {
   protected readonly security = computed(() =>
     this.service.securities()?.get(this.id()),
   )
-  private readonly signing = inject(SigningService)
-  /** The holder's agreement to sign; an admin who is the holder finds it among them all. */
-  protected readonly toSign = computed(() => {
-    const open = this.signing
-      .documents()
-      .find(
-        d =>
-          d.securityId === this.id() &&
-          ['sending', 'pending', 'declined'].includes(d.state),
-      )
-    return open ? { url: open.holderLink } : this.service.toSign()[this.id()]
+  protected readonly toSign = resource({
+    params: () => {
+      const security = this.security()
+      const basedOn = this.service.viewSeq()
+      return security?.awaitingAcceptance &&
+        security.stakeholderId === this.service.ownStakeholder() &&
+        this.service.asOf() === this.today &&
+        basedOn != null
+        ? { id: security.id, basedOn }
+        : undefined
+    },
+    loader: ({ params, abortSignal }) =>
+      this.api.ownAgreement(params.id, params.basedOn, abortSignal),
   })
   protected readonly rightText = rightText
   protected readonly repurchase = computed(() => {

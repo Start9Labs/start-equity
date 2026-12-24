@@ -125,8 +125,6 @@ export class CapTableService {
   })
 
   /** Acceptance tasks appear only in today's view. */
-  /** The holder's own agreements to sign, by security ID. */
-  readonly toSign = computed(() => this.equity()?.signing ?? {})
   readonly awaitingAcceptance = computed(() => {
     const own = this.ownStakeholder()
     if (own === null || this.asOf() !== ledgerToday()) return []

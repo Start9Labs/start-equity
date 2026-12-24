@@ -136,7 +136,9 @@ const guess = (kind: SecurityKind, name: string): string =>
           [tuiTextfieldCleaner]="false"
         >
           <label tuiLabel>Holder signs as</label>
-          @if (isMobile) {
+          @let nativeSigners =
+            isMobile && hasDistinctOptionLabels(signerIds(), signerName);
+          @if (nativeSigners) {
             <select
               tuiSelect
               name="holder"
@@ -152,7 +154,7 @@ const guess = (kind: SecurityKind, name: string): string =>
               (ngModelChange)="chosenHolder.set($event)"
             />
           }
-          @if (!isMobile) {
+          @if (!nativeSigners) {
             <tui-data-list-wrapper *tuiDropdown [items]="signerIds()" />
           }
         </tui-textfield>

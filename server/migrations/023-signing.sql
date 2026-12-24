@@ -28,12 +28,12 @@ CREATE TABLE plan_agreement (
   PRIMARY KEY (lineage, plan_id, security_kind)
 );
 
--- One document sent, or to send, for a security. `sent` keeps the values and signer it was made with.
+-- An issued document keeps its template settings independently of the reusable agreement.
 CREATE TABLE signing_document (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   lineage INTEGER NOT NULL REFERENCES package_version (seq),
   security_id TEXT NOT NULL,
-  agreement_id TEXT REFERENCES agreement (id) ON DELETE SET NULL,
+  template TEXT NOT NULL,
   state TEXT NOT NULL CHECK (state IN ('sending', 'pending', 'cancelling', 'signed', 'declined', 'cancelled')),
   document_id TEXT,
   sent TEXT,

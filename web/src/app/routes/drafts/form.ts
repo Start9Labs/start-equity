@@ -497,6 +497,11 @@ const label =
           <div tuiNotification appearance="warning">{{ problem }}</div>
         }
       }
+      @if (!planAgreementReady()) {
+        <div tuiNotification appearance="info">
+          {{ signing.error() || 'Loading the plan’s agreement defaults.' }}
+        </div>
+      }
       @if (error(); as error) {
         <div tuiNotification appearance="negative">{{ error }}</div>
       }
@@ -517,7 +522,9 @@ const label =
           tuiButton
           appearance="secondary"
           type="button"
-          [disabled]="!!pending() || saved?.current === false"
+          [disabled]="
+            !!pending() || saved?.current === false || !planAgreementReady()
+          "
           [loading]="pending() === 'saving'"
           (click)="save()"
         >
@@ -525,7 +532,9 @@ const label =
         </button>
         <button
           tuiButton
-          [disabled]="!!pending() || saved?.current === false"
+          [disabled]="
+            !!pending() || saved?.current === false || !planAgreementReady()
+          "
           [loading]="pending() === 'issuing'"
         >
           Issue
@@ -570,7 +579,7 @@ export class DraftForm {
   private readonly router = inject(Router)
   private readonly fb = inject(NonNullableFormBuilder)
   private readonly drafts = inject(DraftsService)
-  private readonly signing = inject(SigningService)
+  protected readonly signing = inject(SigningService)
   private readonly capTable = inject(CapTableService)
   private readonly params = inject(ActivatedRoute).snapshot.paramMap
   private readonly existing = this.drafts
@@ -716,6 +725,7 @@ export class DraftForm {
   ])
   protected readonly agreementName = (id: string) =>
     id ? (this.signing.byId().get(id)?.name ?? 'Deleted agreement') : 'None'
+  protected readonly planAgreementReady = signal(false)
   private readonly planAgreement = combineLatest([
     this.form.controls.stock_plan_id.valueChanges.pipe(
       startWith(this.initial.stock_plan_id),
@@ -725,15 +735,17 @@ export class DraftForm {
     .pipe(takeUntilDestroyed())
     .subscribe(([planId, plans]) => {
       const { agreement_id } = this.form.controls
-      if (
-        !plans ||
-        agreement_id.dirty ||
-        this.initial.agreement_id ||
-        (this.saved && planId === this.initial.stock_plan_id)
-      )
-        return
-      const id = plans[planId]?.[this.kind] ?? ''
-      if (agreement_id.value !== id) agreement_id.setValue(id)
+      const usesDefault =
+        !!planId &&
+        (this.kind === 'stock' || this.kind === 'equity_compensation') &&
+        !agreement_id.dirty &&
+        !this.initial.agreement_id &&
+        (!this.saved || planId !== this.initial.stock_plan_id)
+      if (usesDefault && plans) {
+        const id = plans[planId]?.[this.kind] ?? ''
+        if (agreement_id.value !== id) agreement_id.setValue(id)
+      }
+      this.planAgreementReady.set(!usesDefault || plans !== undefined)
     })
   protected readonly suggestedId = computed(() => {
     const pkg = this.capTable.package()
@@ -782,6 +794,7 @@ export class DraftForm {
   }
 
   protected save() {
+    if (!this.planAgreementReady()) return
     return this.run('saving', async () => {
       await this.drafts.save(this.edit())
       await this.router.navigate(['/drafts'])
@@ -799,7 +812,12 @@ export class DraftForm {
 
   protected issue() {
     tuiMarkControlAsTouchedAndValidate(this.form)
-    if (this.form.invalid || Object.keys(this.problems()).length) return
+    if (
+      !this.planAgreementReady() ||
+      this.form.invalid ||
+      Object.keys(this.problems()).length
+    )
+      return
     return this.run('issuing', async () => {
       const issuance = await this.capTable.issueDraft(this.edit())
       const asOf = this.capTable.asOf()

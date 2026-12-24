@@ -29,6 +29,8 @@ const service = {
   down: false,
   sent: new Map<string, { request: SendRequest; status: DocumentStatus }>(),
   crops: false,
+  beforeSigned: undefined as ((id: string) => Promise<void>) | undefined,
+  beforeTemplates: undefined as ((key: string) => Promise<void>) | undefined,
 }
 const fake: SigningService = {
   templates: async () => {
@@ -66,9 +68,10 @@ const fake: SigningService = {
     if (service.down) throw new SigningError('The service can’t be reached')
     return service.sent.get(id)!.status
   },
-  signed: async id => [
-    { name: 'Stock agreement', bytes: Buffer.from(`%PDF-${id}`) },
-  ],
+  async signed(id) {
+    await service.beforeSigned?.(id)
+    return [{ name: 'Stock agreement', bytes: Buffer.from(`%PDF-${id}`) }]
+  },
   async cancel(id) {
     if (service.down) throw new SigningError('The service can’t be reached')
     const document = service.sent.get(id)!
@@ -83,15 +86,15 @@ setUser(db, 'admin', PASSWORD, 'admin')
 const data = mkdtempSync(join(tmpdir(), 'start-equity-'))
 const app = createApp(db, {
   files: join(data, 'documents'),
-  connect: ({ apiKey }) =>
-    apiKey === 'wrong'
-      ? {
-          ...fake,
-          templates: async () => {
-            throw new SigningError('The service refused the API key')
-          },
-        }
-      : fake,
+  connect: ({ apiKey }) => ({
+    ...fake,
+    async templates() {
+      await service.beforeTemplates?.(apiKey)
+      if (apiKey === 'wrong')
+        throw new SigningError('The service refused the API key')
+      return fake.templates()
+    },
+  }),
   signingInterval: 20,
 }).listen(0)
 after(() => {
@@ -111,6 +114,7 @@ const signIn = async (username: string) =>
     .split(';')[0]!
 let admin = ''
 let dev = ''
+let eve = ''
 
 const json = async <T>(path: string, cookie = admin): Promise<T> =>
   (await (await call('GET', path, undefined, cookie)).json()) as T
@@ -131,20 +135,24 @@ interface Signing {
     state: string
     documentId: string | null
     problem: string | null
-    holderLink: string | null
   }[]
 }
 const documentsOf = async (securityId: string) =>
   (await json<Signing>('/signing')).documents.filter(
     d => d.securityId === securityId,
   )
-const mine = async (securityId: string) =>
-  (
-    await json<{ signing: Record<string, { url: string | null }> }>(
-      `/my-equity?asOf=${today}`,
-      dev,
-    )
-  ).signing[securityId]
+const ownAgreement = async (securityId: string, cookie = dev) =>
+  call(
+    'GET',
+    `/securities/${securityId}/agreement?basedOn=${(await latest()).seq}`,
+    undefined,
+    cookie,
+  )
+const mine = async (securityId: string, cookie = dev) => {
+  const response = await ownAgreement(securityId, cookie)
+  await done(response)
+  return (await response.json()) as { state: string; url: string | null } | null
+}
 const eventually = async (check: () => Promise<void>) => {
   for (let attempt = 0; ; attempt++) {
     try {
@@ -232,7 +240,12 @@ describe('signing agreements', () => {
       `INSERT INTO user (username, role, password_hash, stakeholder_id, stakeholder_lineage)
        SELECT 'dev', 'holder', password_hash, 'sh-dev', 1 FROM user WHERE username = 'admin'`,
     ).run()
+    db.prepare(
+      `INSERT INTO user (username, role, password_hash, stakeholder_id, stakeholder_lineage)
+       SELECT 'eve', 'viewer', password_hash, 'sh-eve', 1 FROM user WHERE username = 'admin'`,
+    ).run()
     dev = await signIn('dev')
+    eve = await signIn('eve')
   })
   beforeEach(() => {
     service.down = false
@@ -244,7 +257,22 @@ describe('signing agreements', () => {
     await refused(await connect('wrong'), 422, /refused the API key/)
     await refused(await connect('key', 'sign.example.com'), 400, /web address/)
     await refused(await connect(''), 422, /API key is required/)
-    await done(await connect('secret-key'))
+    const checking = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    service.beforeTemplates = async key => {
+      if (key !== 'slower-key') return
+      checking.resolve()
+      await release.promise
+    }
+    const slow = connect('slower-key', 'https://other.example.com')
+    try {
+      await checking.promise
+      await done(await connect('secret-key'))
+    } finally {
+      release.resolve()
+      service.beforeTemplates = undefined
+    }
+    await refused(await slow, 409, /signing service changed/)
     await done(await connect(''))
     assert.doesNotMatch(
       await (await call('GET', '/signing')).text(),
@@ -288,8 +316,14 @@ describe('signing agreements', () => {
       { id: 'company', name: 'Ada Boss', email: 'boss@example.com' },
     ])
     assert.deepEqual(await mine('sec-a'), {
+      state: 'pending',
       url: `https://sign.example.com/${id}/holder`,
     })
+    await refused(
+      await ownAgreement('sec-a', eve),
+      404,
+      /No such security of yours/,
+    )
     await refused(
       await call(
         'POST',
@@ -311,7 +345,7 @@ describe('signing agreements', () => {
     assert.match(attached[0]!.path!, /\/Stock agreement\.pdf$/)
     const file = await call('GET', `/documents/${attached[0]!.id}/file`)
     assert.equal(await file.text(), `%PDF-${id}`)
-    assert.equal(await mine('sec-a'), undefined)
+    assert.equal(await mine('sec-a'), null)
   })
 
   test('a changed security stops its agreement and sends a new one', async () => {
@@ -325,7 +359,11 @@ describe('signing agreements', () => {
     await done(await modify('sec-b', { stakeholder_id: 'sh-eve' }))
     const third = await sentFor('sec-b', second.id)
     assert.equal(third.request.signers[0]!.email, 'sh-eve@example.com')
-    assert.equal(await mine('sec-b'), undefined)
+    await refused(await ownAgreement('sec-b'), 404, /No such security of yours/)
+    assert.equal(
+      (await mine('sec-b', eve))?.url,
+      `https://sign.example.com/${third.id}/holder`,
+    )
   })
 
   test('terms signed just as they changed are not accepted', async () => {
@@ -333,6 +371,7 @@ describe('signing agreements', () => {
     const first = await sentFor('sec-c')
     service.down = true
     await done(await modify('sec-c', { quantity: '2000' }))
+    assert.equal((await mine('sec-c'))?.url, null)
     sign(first.id)
     service.down = false
     const second = await sentFor('sec-c', first.id)
@@ -349,6 +388,40 @@ describe('signing agreements', () => {
     await eventually(async () => assert.ok(await isAccepted('sec-c')))
   })
 
+  test(
+    'R-ACCEPT-7: stopping an attempt while its PDF downloads prevents acceptance',
+    { timeout: 5_000 },
+    async () => {
+      const securityId = 'sec-stop-during-download'
+      await done(await issue(securityId))
+      const { id } = await sentFor(securityId)
+      const downloading = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
+      service.beforeSigned = async current => {
+        if (current !== id) return
+        downloading.resolve()
+        await release.promise
+      }
+      sign(id)
+      try {
+        await downloading.promise
+        await done(
+          await call('PUT', `/securities/${securityId}/agreement`, {
+            basedOn: (await latest()).seq,
+            agreementId: null,
+          }),
+        )
+      } finally {
+        release.resolve()
+        service.beforeSigned = undefined
+      }
+      await eventually(async () => {
+        assert.equal((await documentsOf(securityId))[0]?.state, 'cancelled')
+      })
+      assert.equal(await isAccepted(securityId), undefined)
+    },
+  )
+
   test('a service that is down holds nothing up, and is tried again', async () => {
     service.down = true
     await done(await issue('sec-d'))
@@ -358,7 +431,7 @@ describe('signing agreements', () => {
         /can’t be reached/,
       ),
     )
-    assert.deepEqual(await mine('sec-d'), { url: null })
+    assert.deepEqual(await mine('sec-d'), { state: 'sending', url: null })
     service.down = false
     await sentFor('sec-d')
     assert.equal((await documentsOf('sec-d'))[0]!.problem, null)
@@ -377,6 +450,19 @@ describe('signing agreements', () => {
       /no longer exists/,
     )
     assert.equal((await latest()).seq, seq)
+    await done(
+      await call('PUT', '/drafts/sec-e', {
+        basedOn: seq,
+        fields: draft({ stakeholder_id: 'sh-ada' }),
+        revision: null,
+      }),
+    )
+    const drafts =
+      await json<{ id: string; problem: string | null }[]>('/drafts')
+    assert.match(
+      drafts.find(({ id }) => id === 'sec-e')?.problem ?? '',
+      /Add an email address for/,
+    )
   })
 
   test('a declined agreement waits for an admin, who sends it again or stops it', async () => {
@@ -415,8 +501,11 @@ describe('signing agreements', () => {
         name: 'Short-lived',
       }),
     )
-    await done(await issue('sec-h', draft({ agreement_id: 'short-lived' })))
+    const fields = draft({ agreement_id: 'short-lived' })
+    await done(await issue('sec-h', fields))
     const { id } = await sentFor('sec-h')
+    await done(await issue('sec-deleted-template', fields))
+    const outdated = await sentFor('sec-deleted-template')
     await done(await call('DELETE', '/agreements/short-lived', { revision: 1 }))
     assert.equal(
       (await mine('sec-h'))!.url,
@@ -424,6 +513,17 @@ describe('signing agreements', () => {
     )
     sign(id)
     await eventually(async () => assert.ok(await isAccepted('sec-h')))
+    service.down = true
+    await done(await modify('sec-deleted-template', { quantity: '3000' }))
+    sign(outdated.id)
+    service.down = false
+    const replacement = await sentFor('sec-deleted-template', outdated.id)
+    assert.equal(replacement.request.values['f2'], '3,000')
+    assert.equal(await isAccepted('sec-deleted-template'), undefined)
+    sign(replacement.id)
+    await eventually(async () =>
+      assert.ok(await isAccepted('sec-deleted-template')),
+    )
   })
 
   test('retracting a security stops its agreement', async () => {

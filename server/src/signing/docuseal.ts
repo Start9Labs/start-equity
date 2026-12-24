@@ -2,6 +2,8 @@ import {
   client,
   list,
   object,
+  SigningError,
+  templateProblem,
   text,
   type DocumentStatus,
   type SigningService,
@@ -16,12 +18,34 @@ export function docuseal(address: string, apiKey: string): SigningService {
   const submission = async (id: string) =>
     object(await api.json('GET', `/api/submissions/${encodeURIComponent(id)}`))
 
-  const templateOf = async (id: string) => {
+  const template = async (id: string) => {
     const found = object(
       await api.json('GET', `/api/templates/${encodeURIComponent(id)}`),
     )
     if (!Array.isArray(found['fields'])) throw api.unexpected()
-    return found
+    const submitters = list(found['submitters'])
+    const roles = new Map(
+      submitters.map(submitter => [
+        text(submitter['uuid']),
+        text(submitter['name']),
+      ]),
+    )
+    return {
+      id,
+      name: text(found['name']),
+      fields: list(found['fields']).flatMap(field => {
+        const role = roles.get(text(field['submitter_uuid']))
+        const name = text(field['name'])
+        return field['type'] === 'text' && name && role
+          ? [{ id: name, name, crops: false, role }]
+          : []
+      }),
+      signers: submitters.map(submitter => ({
+        id: text(submitter['name']),
+        name: text(submitter['name']),
+        email: text(submitter['email']) || null,
+      })),
+    }
   }
 
   const status = async (documentId: string): Promise<DocumentStatus> => {
@@ -43,6 +67,7 @@ export function docuseal(address: string, apiKey: string): SigningService {
 
   return {
     status,
+    template,
 
     async templates() {
       const found: { id: string; name: string }[] = []
@@ -63,45 +88,26 @@ export function docuseal(address: string, apiKey: string): SigningService {
       return found
     },
 
-    async template(id) {
-      const found = await templateOf(id)
-      return {
-        id,
-        name: text(found['name']),
-        // DocuSeal takes values by name, and shrinks one that is too long.
-        fields: list(found['fields'])
-          .filter(field => field['type'] === 'text' && text(field['name']))
-          .map(field => ({
-            id: text(field['name']),
-            name: text(field['name']),
-            crops: false,
-          })),
-        signers: list(found['submitters']).map(submitter => ({
-          id: text(submitter['name']),
-          name: text(submitter['name']),
-          email: text(submitter['email']) || null,
-        })),
-      }
-    },
-
     async send({ templateId, reference, signers, values }) {
-      const template = await templateOf(templateId)
-      const roles = new Map(
-        list(template['submitters']).map(s => [
-          text(s['uuid']),
-          text(s['name']),
-        ]),
+      const found = await template(templateId)
+      const problem = templateProblem(
+        found,
+        signers.map(signer => signer.id),
+        Object.keys(values),
       )
-      // DocuSeal refuses a value sent with a signer whose fields don't include it.
+      if (problem) throw new SigningError(problem)
       const fieldsOf = (role: string) =>
-        list(template['fields'])
-          .filter(field => roles.get(text(field['submitter_uuid'])) === role)
-          .flatMap(field => {
-            const name = text(field['name'])
-            return Object.hasOwn(values, name)
-              ? [{ name, default_value: values[name], readonly: true }]
-              : []
-          })
+        found.fields.flatMap(field =>
+          field.role === role && Object.hasOwn(values, field.id)
+            ? [
+                {
+                  name: field.name,
+                  default_value: values[field.id],
+                  readonly: true,
+                },
+              ]
+            : [],
+        )
       const answer = await api.json('POST', '/api/submissions', {
         template_id: Number(templateId),
         send_email: false,

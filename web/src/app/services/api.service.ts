@@ -185,10 +185,11 @@ export type CapTable = {
 )
 
 /** A stakeholder's view at the ledger version that supplied it. */
-export type MyEquity = HolderEquity & {
-  seq: number
-  /** Agreements to sign, by security ID; no link while one is being prepared. */
-  signing: Record<string, { url: string | null }>
+export type MyEquity = HolderEquity & { seq: number }
+
+export type OwnAgreement = {
+  state: 'sending' | 'pending' | 'declined'
+  url: string | null
 }
 
 export type SigningServiceKind = 'documenso' | 'docuseal'
@@ -221,12 +222,8 @@ export interface SigningTemplate {
 export interface SigningDocument {
   id: number
   securityId: string
-  agreementId: string | null
   state: 'sending' | 'pending' | 'cancelling' | 'declined' | 'cancelled'
-  sent: { holderSigner: string } | null
-  /** Where each signer signs, by the template's signer IDs. */
-  links: Record<string, string> | null
-  holderLink: string | null
+  links: { id: string; name: string; url: string }[]
   problem: string | null
 }
 
@@ -369,6 +366,11 @@ export abstract class ApiService {
   abstract deleteDraft(id: string, revision: number): Promise<void>
   abstract issueDraft(edit: DraftEdit, basedOn: number): Promise<IssuedDraft>
   abstract signing(): Promise<Signing>
+  abstract ownAgreement(
+    id: string,
+    basedOn: number,
+    signal: AbortSignal,
+  ): Promise<OwnAgreement | null>
   /** An empty key keeps the current one. */
   abstract connectSigning(
     kind: SigningServiceKind,
@@ -709,6 +711,19 @@ export class LiveApiService implements ApiService {
 
   signing(): Promise<Signing> {
     return this.call('GET', '/_api/signing')
+  }
+
+  ownAgreement(
+    id: string,
+    basedOn: number,
+    signal: AbortSignal,
+  ): Promise<OwnAgreement | null> {
+    return this.call(
+      'GET',
+      `/_api/securities/${encodeURIComponent(id)}/agreement?basedOn=${basedOn}`,
+      undefined,
+      signal,
+    )
   }
 
   connectSigning(

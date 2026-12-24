@@ -3,52 +3,98 @@ import {
   issuanceOf,
   snapshot,
   type Package,
+  type SecurityIssuance,
 } from '@start-equity/engine'
 import {
   agreementFieldLabel,
   agreementValues,
 } from '@start-equity/engine/agreement-fields'
+import { emailAddress } from '../auth.ts'
 import { SigningError, type SigningService } from './service.ts'
-import type { Agreement, Sent, SigningDocument, SigningStore } from './store.ts'
-
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+import type {
+  AgreementTemplate,
+  Sent,
+  SigningDocument,
+  SigningStore,
+} from './store.ts'
 
 /** What an agreement for the security says now, or why one can't be made. */
 export function agreementContents(
   pkg: Package,
-  securityId: string,
-  agreement: Agreement,
+  issuance: SecurityIssuance,
+  { fields }: AgreementTemplate,
 ): Sent | { problem: string } {
-  const issuance = issuanceOf(pkg, securityId)
-  if (!issuance) return { problem: 'The security no longer exists' }
   const all = agreementValues(pkg, issuance)
-  const names = [...new Set(Object.values(agreement.fields))]
+  const names = [...new Set(Object.values(fields))]
   const missing = names.filter(name => !all.has(name))
   if (missing.length)
     return {
       problem: `The agreement needs a value for: ${missing.map(agreementFieldLabel).join(', ')}`,
     }
   const name = all.get('holder_name') ?? ''
-  const email = all.get('holder_email') ?? ''
-  if (!EMAIL.test(email))
+  const email = emailAddress(all.get('holder_email'))
+  if (!email)
     return { problem: `Add an email address for ${name} to send the agreement` }
   return {
-    holderSigner: agreement.holderSigner,
+    stakeholderId: issuance.stakeholder_id,
     holder: { name, email },
-    values: Object.fromEntries(names.map(name => [name, all.get(name)!])),
+    values: Object.fromEntries(
+      Object.entries(fields).map(([id, field]) => [id, all.get(field)!]),
+    ),
   }
 }
 
-const same = (a: Sent, b: Sent) =>
-  a.holder.name === b.holder.name &&
-  a.holder.email === b.holder.email &&
-  Object.keys({ ...a.values, ...b.values }).every(
-    name => a.values[name] === b.values[name],
+const matches = (
+  current: ReturnType<typeof agreementContents>,
+  sent: Sent | null,
+) =>
+  sent !== null &&
+  !('problem' in current) &&
+  current.stakeholderId === sent.stakeholderId &&
+  current.holder.name === sent.holder.name &&
+  current.holder.email === sent.holder.email &&
+  Object.entries(current.values).every(
+    ([id, value]) => sent.values[id] === value,
   )
 
 interface Ledger {
   package: Package
   lineage: number
+}
+
+const signingTargets = (ledger: Ledger | undefined, today: string) => {
+  const waitingByDay = new Map<string, ReadonlySet<string>>()
+  return (document: SigningDocument) => {
+    if (!ledger || ledger.lineage !== document.lineage) return undefined
+    const pkg = ledger.package
+    const issuance = issuanceOf(pkg, document.securityId)
+    if (!issuance) return undefined
+    const asOf = issuance.date > today ? issuance.date : today
+    let waiting = waitingByDay.get(asOf)
+    if (!waiting) {
+      waiting = awaitingAcceptanceIds(pkg, snapshot(pkg, asOf).securities)
+      waitingByDay.set(asOf, waiting)
+    }
+    if (!waiting.has(document.securityId)) return undefined
+    return {
+      pkg,
+      issuance,
+      contents: agreementContents(pkg, issuance, document.template),
+    }
+  }
+}
+
+/** Links are available only while the document matches the current security. */
+export const currentSigningLinks = (
+  ledger: Ledger | undefined,
+  today: string,
+) => {
+  const target = signingTargets(ledger, today)
+  return (document: SigningDocument) => {
+    if (document.state !== 'pending') return null
+    const want = target(document)
+    return want && matches(want.contents, document.sent) ? document.links : null
+  }
 }
 
 export interface SyncOptions {
@@ -62,6 +108,8 @@ export interface SyncOptions {
   /** Attaches the signed files and records the holder's acceptance, or says why it can't. */
   accept: (
     document: SigningDocument,
+    pkg: Package,
+    issuance: SecurityIssuance,
     files: { name: string; bytes: Buffer }[],
     signedOn: string,
   ) => string | undefined
@@ -70,7 +118,7 @@ export interface SyncOptions {
 /**
  * Brings the signing service in line with the ledger: sends what was asked for, replaces what no
  * longer says what the security does, stops what nobody should sign, and records what was signed.
- * Every step can be repeated, so a failure waits for the next run.
+ * Each attempt keeps its template settings and can record acceptance only while current.
  */
 export function signingSync({
   store,
@@ -80,62 +128,26 @@ export function signingSync({
   transact,
   accept,
 }: SyncOptions) {
-  const awaiting = (ledger: Ledger | undefined, document: SigningDocument) => {
-    if (!ledger || ledger.lineage !== document.lineage) return false
-    const issuance = issuanceOf(ledger.package, document.securityId)
-    if (!issuance) return false
-    const asOf = issuance.date > today() ? issuance.date : today()
-    const { securities } = snapshot(ledger.package, asOf)
-    return awaitingAcceptanceIds(ledger.package, securities).has(
-      document.securityId,
-    )
-  }
-
-  /** What the document should say now, or undefined when nobody should sign it. */
-  const wanted = (document: SigningDocument) => {
-    const ledger = latest()
-    if (!awaiting(ledger, document)) return undefined
-    const agreement =
-      document.agreementId === null
-        ? undefined
-        : store.agreement(document.agreementId)
-    return {
-      agreement,
-      contents: agreement
-        ? agreementContents(ledger!.package, document.securityId, agreement)
-        : { problem: 'The agreement was deleted. Choose another.' },
-    }
-  }
+  const targetNow = (document: SigningDocument) =>
+    signingTargets(latest(), today())(document)
 
   const send = async (signing: SigningService, document: SigningDocument) => {
-    const want = wanted(document)
+    const want = targetNow(document)
     if (!want) {
       store.finish(document.id, 'cancelled')
       return
     }
-    const { agreement, contents } = want
-    if (!agreement || 'problem' in contents)
-      throw new SigningError(
-        'problem' in contents ? contents.problem : 'The agreement was deleted',
-      )
-    const reference =
-      issuanceOf(latest()!.package, document.securityId)?.custom_id ?? ''
+    const { contents, issuance } = want
+    if ('problem' in contents) throw new SigningError(contents.problem)
+    const { templateId, holderSigner, signers } = document.template
     const made = await signing.send({
-      templateId: agreement.templateId,
-      reference,
+      templateId,
+      reference: issuance.custom_id,
       signers: [
-        { id: agreement.holderSigner, ...contents.holder },
-        ...Object.entries(agreement.signers).map(([id, signer]) => ({
-          id,
-          ...signer,
-        })),
+        { id: holderSigner, ...contents.holder },
+        ...Object.entries(signers).map(([id, signer]) => ({ id, ...signer })),
       ],
-      values: Object.fromEntries(
-        Object.entries(agreement.fields).map(([id, name]) => [
-          id,
-          contents.values[name]!,
-        ]),
-      ),
+      values: contents.values,
     })
     store.sent(document.id, made.id, contents, made.links)
   }
@@ -146,55 +158,50 @@ export function signingSync({
       document.id,
       'cancelled',
       state === 'signed'
-        ? 'An earlier version was signed before it could be stopped. It wasn’t recorded, because the security has changed since.'
+        ? 'An earlier agreement was signed before it could be stopped. It wasn’t recorded.'
         : null,
     )
   }
 
+  const reconcile = (document: SigningDocument) => {
+    const { id, lineage, securityId, template } = document
+    const current = store.current(lineage, securityId)
+    if (current?.id !== id || current.state !== 'pending') return undefined
+    const want = targetNow(document)
+    if (want && matches(want.contents, document.sent)) return want
+    transact(() => {
+      store.withdraw(lineage, securityId)
+      if (want) store.request(lineage, securityId, template)
+    })
+    return undefined
+  }
+
   const check = async (signing: SigningService, document: SigningDocument) => {
-    const want = wanted(document)
-    if (!want) {
-      store.withdraw(document.lineage, document.securityId)
-      return
-    }
-    const outdated =
-      // A deleted agreement still says what the security does until its terms change.
-      want.agreement !== undefined &&
-      ('problem' in want.contents || !same(want.contents, document.sent!))
-    if (outdated) {
-      transact(() => {
-        store.withdraw(document.lineage, document.securityId)
-        store.request(
-          document.lineage,
-          document.securityId,
-          document.agreementId!,
-        )
-      })
-      return
-    }
+    if (!reconcile(document)) return
     const status = await signing.status(document.documentId!)
+    if (!reconcile(document)) return
     if (status.state === 'declined') {
       store.finish(document.id, 'declined')
     } else if (status.state === 'signed') {
       const files = await signing.signed(document.documentId!)
-      // Anything may have changed while they downloaded; the next run looks again.
-      const still = wanted(document)
-      if (
-        !still ||
-        (still.agreement &&
-          ('problem' in still.contents ||
-            !same(still.contents, document.sent!)))
+      const want = reconcile(document)
+      if (!want) return
+      const problem = accept(
+        document,
+        want.pkg,
+        want.issuance,
+        files,
+        status.on || today(),
       )
-        return
-      const problem = accept(document, files, status.on || today())
       if (problem) throw new SigningError(problem)
     } else if (document.problem) {
-      store.setProblem(document.id, null)
+      store.setProblem(document, null)
     }
   }
 
   const once = async () => {
     const signing = service()
+    if (!signing) return
     // What a run withdraws or replaces is new work for the same run.
     const tried = new Set<string>()
     for (;;) {
@@ -203,7 +210,6 @@ export function signingSync({
         .find(d => !tried.has(`${d.id}:${d.state}`))
       if (!document) return
       tried.add(`${document.id}:${document.state}`)
-      if (!signing) continue
       try {
         if (document.state === 'sending') await send(signing, document)
         else if (document.state === 'cancelling')
@@ -211,7 +217,7 @@ export function signingSync({
         else await check(signing, document)
       } catch (error) {
         store.setProblem(
-          document.id,
+          document,
           error instanceof SigningError
             ? error.message
             : 'Something went wrong. StartEquity will try again.',
@@ -239,5 +245,5 @@ export function signingSync({
     })
     return running
   }
-  return { run }
+  return { run, hasWork: () => running !== undefined || store.hasUnfinished() }
 }

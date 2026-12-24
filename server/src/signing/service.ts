@@ -18,6 +18,28 @@ export interface TemplateDetails extends TemplateSummary {
   signers: { id: string; name: string; email: string | null }[]
 }
 
+export function templateProblem(
+  template: TemplateDetails,
+  signers: readonly string[],
+  fields: readonly string[],
+): string | undefined {
+  const roles = new Set(template.signers.map(({ id }) => id))
+  if (
+    roles.size !== template.signers.length ||
+    roles.size !== signers.length ||
+    signers.some(id => !roles.delete(id))
+  )
+    return 'The template’s signers do not match the agreement. Review the template and the agreement.'
+  const byId = new Map(template.fields.map(field => [field.id, field]))
+  for (const id of fields) {
+    const field = byId.get(id)
+    if (!field) return 'A mapped text field is no longer in the template.'
+    if (field.crops)
+      return `${field.name} would cut off a long value. In Documenso, open the field's advanced settings and set its overflow to Auto.`
+  }
+  return undefined
+}
+
 export interface SendRequest {
   templateId: string
   /** Names the security in the service, for people looking there. */

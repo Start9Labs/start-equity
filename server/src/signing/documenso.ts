@@ -3,6 +3,7 @@ import {
   list,
   object,
   SigningError,
+  templateProblem,
   text,
   type DocumentStatus,
   type SigningService,
@@ -33,8 +34,45 @@ export function documenso(address: string, apiKey: string): SigningService {
     }
   }
 
+  const template = async (id: string) => {
+    const found = await envelope(id)
+    if (found['type'] !== 'TEMPLATE')
+      throw new SigningError('Documenso has no such template')
+    return {
+      id,
+      name: text(found['title']),
+      fields: list(found['fields'])
+        .filter(field => field['type'] === 'TEXT')
+        .map(field => {
+          const meta = object(field['fieldMeta'])
+          return {
+            id: text(field['id']),
+            name: text(meta['label']) || `Text field ${text(field['id'])}`,
+            // Documenso crops unless a field says otherwise.
+            crops: !['auto', 'horizontal', 'vertical'].includes(
+              text(meta['overflow']),
+            ),
+          }
+        }),
+      signers: list(found['recipients'])
+        .filter(recipient => recipient['role'] !== 'CC')
+        .map(recipient => {
+          const email = text(recipient['email'])
+          return {
+            id: text(recipient['id']),
+            name: text(recipient['name']) || email || 'Signer',
+            // What Documenso fills in for a role without a fixed person.
+            email: /^recipient\.\d+@documenso\.com$/.test(email)
+              ? null
+              : email || null,
+          }
+        }),
+    }
+  }
+
   return {
     status,
+    template,
 
     async templates() {
       const found: { id: string; name: string }[] = []
@@ -58,43 +96,13 @@ export function documenso(address: string, apiKey: string): SigningService {
       return found
     },
 
-    async template(id) {
-      const found = await envelope(id)
-      if (found['type'] !== 'TEMPLATE')
-        throw new SigningError('Documenso has no such template')
-      return {
-        id,
-        name: text(found['title']),
-        fields: list(found['fields'])
-          .filter(field => field['type'] === 'TEXT')
-          .map(field => {
-            const meta = object(field['fieldMeta'])
-            return {
-              id: text(field['id']),
-              name: text(meta['label']) || `Text field ${text(field['id'])}`,
-              // Documenso crops unless a field says otherwise.
-              crops: !['auto', 'horizontal', 'vertical'].includes(
-                text(meta['overflow']),
-              ),
-            }
-          }),
-        signers: list(found['recipients'])
-          .filter(recipient => recipient['role'] !== 'CC')
-          .map(recipient => {
-            const email = text(recipient['email'])
-            return {
-              id: text(recipient['id']),
-              name: text(recipient['name']) || email || 'Signer',
-              // What Documenso fills in for a role without a fixed person.
-              email: /^recipient\.\d+@documenso\.com$/.test(email)
-                ? null
-                : email || null,
-            }
-          }),
-      }
-    },
-
     async send({ templateId, reference, signers, values }) {
+      const problem = templateProblem(
+        await template(templateId),
+        signers.map(signer => signer.id),
+        Object.keys(values),
+      )
+      if (problem) throw new SigningError(problem)
       const form = new FormData()
       form.append(
         'payload',

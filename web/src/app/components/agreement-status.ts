@@ -4,6 +4,7 @@ import {
   DOCUMENT,
   inject,
   input,
+  output,
   signal,
 } from '@angular/core'
 import type { SecurityKind } from '@start-equity/engine'
@@ -90,16 +91,18 @@ const STATES: Record<string, string> = {
     @for (document of problems(); track document.id) {
       <div tuiNotification appearance="warning">{{ document.problem }}</div>
     }
-    @if (links().length) {
-      <p>
-        Signing links to pass on:
-        @for (link of links(); track link.url; let last = $last) {
-          <a tuiLink target="_blank" rel="noopener" [href]="link.url">
-            {{ link.name }}
-          </a>
-          {{ last ? '' : ', ' }}
-        }
-      </p>
+    @if (open()?.links; as links) {
+      @if (links.length) {
+        <p>
+          Signing links to pass on:
+          @for (link of links; track link.id; let last = $last) {
+            <a tuiLink target="_blank" rel="noopener" [href]="link.url">
+              {{ link.name }}
+            </a>
+            {{ last ? '' : ', ' }}
+          }
+        </p>
+      }
     }
     @if (error(); as error) {
       <div tuiNotification appearance="negative">{{ error }}</div>
@@ -114,7 +117,9 @@ const STATES: Record<string, string> = {
       margin: 0;
     }
   `,
-  host: { '[class._empty]': '!open() && !choices().length' },
+  host: {
+    '[class._empty]': '!open() && !choices().length && !problems().length',
+  },
   providers: [
     tuiCardOptionsProvider({ space: 'compact', appearance: 'floating' }),
   ],
@@ -153,21 +158,9 @@ export class AgreementStatus {
       agreement => agreement.securityKind === this.kind(),
     ),
   )
-  protected readonly links = computed(() => {
-    const document = this.open()
-    if (document?.state !== 'pending') return []
-    const agreement = this.signing.byId().get(document.agreementId ?? '')
-    return Object.entries(document.links ?? {}).map(([id, url]) => ({
-      name:
-        id === document.sent?.holderSigner
-          ? 'Holder'
-          : (agreement?.signers[id]?.name ?? 'Signer'),
-      url,
-    }))
-  })
-
   public readonly securityId = input.required<string>()
   public readonly kind = input.required<SecurityKind>()
+  public readonly changed = output<void>()
 
   /** A signature changes the cap table too, so the whole page looks again. */
   protected refresh() {
@@ -180,6 +173,7 @@ export class AgreementStatus {
     this.error.set('')
     try {
       await this.signing.send(this.securityId(), agreementId)
+      this.changed.emit()
     } catch (error) {
       this.error.set((error as Error).message)
     } finally {
