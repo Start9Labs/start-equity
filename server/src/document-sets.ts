@@ -24,6 +24,8 @@ export interface DocumentSetFile {
   name: string
   md5: string
   fields: string[]
+  /** Some of its text can't be read, so a field there would go unnoticed. */
+  unreadable: boolean
 }
 
 export interface DocumentSet {
@@ -37,6 +39,7 @@ export interface DocumentSet {
 /** What a security's documents were made from. */
 export interface GeneratedDocuments extends DocumentsSource {
   setId: string | null
+  setRevision: number
 }
 
 type Files = ReturnType<typeof fileStore>
@@ -72,12 +75,12 @@ export async function inspectFile(
 ): Promise<DocumentSetFile> {
   const bytes = bytesOf(files, { name, md5 })
   try {
-    const fields = await readFields(bytes)
+    const { fields, unreadable } = await readFields(bytes)
     const problem = fields
       .map(field => templateFieldProblem(kind, field))
       .find(Boolean)
     if (problem) throw new TemplateError(problem)
-    return { name, md5, fields }
+    return { name, md5, fields, unreadable }
   } catch (error) {
     return named(name, error)
   }
@@ -148,7 +151,7 @@ export async function generateDocuments(
   fill?: Fill,
 ): Promise<{
   documents: Document[]
-  generated: Omit<GeneratedDocuments, 'setId'>
+  generated: DocumentsSource
 }> {
   const values = documentValues(pkg, issuance, customFields)
   const fields = [...new Set(set.files.flatMap(file => file.fields))]
@@ -201,17 +204,19 @@ interface SetRow {
 interface GeneratedRow {
   securityId: string
   setId: string | null
+  setRevision: number
   customFields: string
   values: string
   documentIds: string
 }
 
-const SELECT_GENERATED = `SELECT security_id AS securityId, set_id AS setId, custom_fields AS customFields,
-  field_values AS "values", document_ids AS documentIds
+const SELECT_GENERATED = `SELECT security_id AS securityId, set_id AS setId, set_revision AS setRevision,
+  custom_fields AS customFields, field_values AS "values", document_ids AS documentIds
   FROM generated_documents WHERE lineage = ?`
 
 const generatedOf = (row: GeneratedRow): GeneratedDocuments => ({
   setId: row.setId,
+  setRevision: row.setRevision,
   customFields: JSON.parse(row.customFields),
   values: JSON.parse(row.values),
   documentIds: JSON.parse(row.documentIds),
@@ -325,7 +330,7 @@ export function documentSetStore(db: DatabaseSync) {
       lineage: number,
       securityId: string,
       set: DocumentSet,
-      { customFields, values, documentIds }: Omit<GeneratedDocuments, 'setId'>,
+      { customFields, values, documentIds }: DocumentsSource,
     ) {
       const current = db
         .prepare(
@@ -341,15 +346,16 @@ export function documentSetStore(db: DatabaseSync) {
       if (!current) throw new DocumentSetConflict()
       db.prepare(
         `INSERT INTO generated_documents
-             (lineage, security_id, set_id, custom_fields, field_values, document_ids)
-         VALUES (?, ?, ?, ?, ?, ?)
+             (lineage, security_id, set_id, set_revision, custom_fields, field_values, document_ids)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (lineage, security_id) DO UPDATE SET
-           set_id = excluded.set_id, custom_fields = excluded.custom_fields,
+           set_id = excluded.set_id, set_revision = excluded.set_revision, custom_fields = excluded.custom_fields,
            field_values = excluded.field_values, document_ids = excluded.document_ids`,
       ).run(
         lineage,
         securityId,
         set.id,
+        set.revision,
         JSON.stringify(customFields),
         JSON.stringify(values),
         JSON.stringify(documentIds),

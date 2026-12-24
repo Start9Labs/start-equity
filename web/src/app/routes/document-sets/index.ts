@@ -230,8 +230,8 @@ export default class DocumentSetsPage {
         kind: DRAFT_KINDS[set.kind],
         files: set.files
           .map(
-            ({ name, fields }) =>
-              `${name} (${fields.length || 'no'} field${fields.length === 1 ? '' : 's'})`,
+            ({ name, fields, unreadable }) =>
+              `${name} (${fields.length || 'no'} field${fields.length === 1 ? '' : 's'}${unreadable ? ', some text unreadable' : ''})`,
           )
           .join(', '),
       }))

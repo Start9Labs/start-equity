@@ -135,8 +135,12 @@ const set = { kind: 'stock', name: 'US stock', files: [agreement, plan] }
 test('an admin saves a set once its files are readable and name known fields', async () => {
   assert.equal((await save('set', set)).status, 200)
   assert.deepEqual((await sets()).sets[0]!.files, [
-    { ...agreement, fields: ['quantity', 'custom_title', 'holder_name'] },
-    { ...plan, fields: [] },
+    {
+      ...agreement,
+      fields: ['quantity', 'custom_title', 'holder_name'],
+      unreadable: false,
+    },
+    { ...plan, fields: [], unreadable: false },
   ])
   assert.equal((await save('set', set)).status, 409)
   const unknown = await upload(await template('{{shares}}'))
@@ -336,6 +340,7 @@ test('reassigning an issuance removes the previous holder’s generated files', 
   assert.ok(pkg.documents.some(doc => doc.id === manual.id))
   assert.deepEqual((await sets()).generated['sec-moved'], {
     setId: 'set',
+    setRevision: 1,
     customFields: {},
     values: {},
     documentIds: [],
@@ -436,6 +441,68 @@ test('changing a security remakes its documents, and its holder accepts only wha
   assert.equal((await accept()).status, 200)
 })
 
+test('R-ACCEPT-7: revised wording needs explicit regeneration before acceptance', async () => {
+  const dev = await signIn('dev')
+  assert.equal((await save('editions', set)).status, 200)
+  const response = await issue(
+    'sec-editions',
+    draft({ document_set_id: 'editions' }),
+  )
+  assert.equal(response.status, 200)
+  const original = (await sets()).generated['sec-editions']!
+  const next = await upload(await template('New edition: {{quantity}}'))
+  assert.equal(
+    (
+      await save(
+        'editions',
+        { ...set, files: [{ ...agreement, md5: next }] },
+        1,
+      )
+    ).status,
+    200,
+  )
+  const modified = await call(
+    'PUT',
+    '/securities/sec-editions',
+    {
+      basedOn: (await latest()).seq,
+      changes: { quantity: '2000' },
+      reason: 'clerical',
+    },
+    admin,
+  )
+  assert.equal(modified.status, 200)
+  assert.deepEqual((await sets()).generated['sec-editions'], original)
+  const accept = async () =>
+    call(
+      'POST',
+      '/my-equity/acceptances',
+      { basedOn: (await latest()).seq, securityId: 'sec-editions' },
+      dev,
+    )
+  assert.equal((await accept()).status, 409)
+  for (const id of original.documentIds) {
+    const removed = await call(
+      'DELETE',
+      `/documents/${id}`,
+      { basedOn: (await latest()).seq },
+      admin,
+    )
+    assert.equal(removed.status, 200)
+  }
+  assert.equal((await accept()).status, 409)
+  const regenerated = await call(
+    'POST',
+    '/securities/sec-editions/documents',
+    { basedOn: (await latest()).seq, setId: 'editions' },
+    admin,
+  )
+  assert.equal(regenerated.status, 200)
+  const made = (await sets()).generated['sec-editions']!
+  assert.equal(await fileText(made.documentIds[0]!), 'New edition: 2,000')
+  assert.equal((await accept()).status, 200)
+})
+
 test('a plan’s default is a set of the same kind, and goes with the set', async () => {
   const { seq } = await latest()
   const choose = (kind: string, setId: string | null) =>
@@ -454,6 +521,10 @@ test('a plan’s default is a set of the same kind, and goes with the set', asyn
   assert.equal((await remove(1)).status, 409)
   assert.equal((await remove(2)).status, 204)
   const left = await sets()
-  assert.deepEqual([left.sets, left.plans], [[], {}])
+  assert.equal(
+    left.sets.some(({ id }) => id === 'set'),
+    false,
+  )
+  assert.deepEqual(left.plans, {})
   assert.equal(left.generated['sec-a']!.setId, null)
 })

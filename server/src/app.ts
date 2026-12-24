@@ -130,6 +130,7 @@ import {
   inspectFile,
   previewTemplate,
   readDocumentSet,
+  type DocumentSet,
   type Fill,
 } from './document-sets.ts'
 import { draftStore, isDraftRevision } from './drafts.ts'
@@ -631,11 +632,10 @@ export function createApp(
   const makeDocuments = async (
     base: Package,
     issuance: SecurityIssuance,
-    setId: string,
+    set: DocumentSet | undefined,
     customFields: Record<string, string>,
   ) => {
     if (!files) return { problem: 'Documents are not stored on this server' }
-    const set = documentSets.find(setId)
     if (!set || set.kind !== issuanceKind(issuance))
       return { problem: 'The document set no longer exists' }
     try {
@@ -661,7 +661,6 @@ export function createApp(
     { pkg: Package }
   >
 
-  /** Whether a security's generated documents say something its terms no longer do. */
   const documentsOutdated = (
     row: NonNullable<ReturnType<typeof latest>>,
     securityId: string,
@@ -1826,20 +1825,22 @@ export function createApp(
       const previous = unaccepted(row.package).some(tx => tx.security_id === id)
         ? documentSets.findGenerated(row.lineage, id)
         : undefined
-      const outdated =
-        !!previous &&
-        outdatedDocuments(modified.package, modified.after, previous)
-      // A new holder must not read the last one's details, whether or not theirs can be made.
       const reassigned =
         !!previous &&
         modified.before.stakeholder_id !== modified.after.stakeholder_id
       const detached = detachGeneratedDocuments(modified.package, previous)
+      const set =
+        !reassigned && previous?.setId && previous.documentIds.length
+          ? documentSets.find(previous.setId)
+          : undefined
       const made =
-        outdated && !reassigned && previous.setId
+        previous &&
+        set?.revision === previous.setRevision &&
+        outdatedDocuments(modified.package, modified.after, previous)
           ? await makeDocuments(
               detached.pkg,
               modified.after,
-              previous.setId,
+              set,
               previous.customFields,
             )
           : undefined
@@ -2597,7 +2598,7 @@ export function createApp(
         ? await makeDocuments(
             prepared.pkg,
             prepared.issuance,
-            setId,
+            documentSets.find(setId),
             edit.fields.custom_fields ?? {},
           )
         : undefined
@@ -2822,7 +2823,7 @@ export function createApp(
         const attached = await makeDocuments(
           base,
           issuance,
-          setId,
+          documentSets.find(setId),
           customFields,
         )
         if ('problem' in attached) {

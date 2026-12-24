@@ -427,6 +427,12 @@ issue.ts)
 **R-ACCEPT-6.** An accepted issuance's holder cannot be changed.
 (`modifyIssuance`, modify.ts)
 
+**R-ACCEPT-7.** Once a security has generated agreements, the holder's own
+acceptance requires the complete generated set and its current field values.
+Detaching a file does not clear that requirement. Recording an outside acceptance
+is unaffected. (`outdatedDocuments`, document-fields.ts;
+`POST /_api/my-equity/acceptances`, server/src/app.ts)
+
 ## 11. Terminations (TERM)
 
 **R-TERM-1.** A stakeholder status change to a `TERMINATION_*` status is a

@@ -1,14 +1,25 @@
 import {
+  isMainThread,
+  parentPort,
+  Worker,
+  workerData,
+} from 'node:worker_threads'
+import {
   beginText,
   endText,
+  PDFArray,
+  PDFDict,
   PDFDocument,
   PDFOperator,
+  PDFRef,
+  PDFStream,
   popGraphicsState,
   pushGraphicsState,
   setFontAndSize,
   setTextMatrix,
   showText,
   type PDFFont,
+  type PDFObject,
   type PDFPage,
 } from '@cantoo/pdf-lib'
 import * as fontkit from 'fontkit'
@@ -134,10 +145,45 @@ const scan = (document: PDFDocument) =>
     return { page, content, ...findFields(content.glyphs, i + 1) }
   })
 
-/** The fields a PDF names, each once. */
-export async function readFields(bytes: Uint8Array): Promise<string[]> {
+/** What a PDF names, and whether it has text whose characters can't be known. */
+export interface PdfFields {
+  fields: string[]
+  unreadable: boolean
+}
+
+async function read(bytes: Uint8Array): Promise<PdfFields> {
   const pages = scan(await open(bytes))
-  return [...new Set(pages.flatMap(p => p.fields.map(field => field.name)))]
+  return {
+    fields: [...new Set(pages.flatMap(p => p.fields.map(field => field.name)))],
+    unreadable: pages.some(p =>
+      p.content.glyphs.some(glyph => glyph.text.includes('\ufffd')),
+    ),
+  }
+}
+
+/** Drops every object nothing refers to: replaced page contents would still spell their fields. */
+function purge({ context }: PDFDocument) {
+  const reached = new Set<PDFRef>()
+  const pending: (PDFObject | undefined)[] = [
+    context.trailerInfo.Root,
+    context.trailerInfo.Info,
+  ]
+  while (pending.length) {
+    const object = pending.pop()
+    if (object instanceof PDFRef) {
+      if (reached.has(object)) continue
+      reached.add(object)
+      pending.push(context.lookup(object))
+    } else if (object instanceof PDFArray) {
+      pending.push(...object.asArray())
+    } else if (object instanceof PDFDict) {
+      pending.push(...object.values())
+    } else if (object instanceof PDFStream) {
+      pending.push(object.dict)
+    }
+  }
+  for (const [ref] of context.enumerateIndirectObjects())
+    if (!reached.has(ref)) context.delete(ref)
 }
 
 /** The value broken over the field's lines, or undefined when it needs more room. */
@@ -193,11 +239,10 @@ function draw(page: PDFPage, font: PDFFont, field: Field, value: string) {
   )
 }
 
-/** The PDF with each field's own text taken out and its value drawn in the room that leaves. */
-export async function fillPdf(
+async function fill(
   bytes: Uint8Array,
   values: ReadonlyMap<string, string>,
-): Promise<Buffer> {
+): Promise<Uint8Array> {
   const document = await open(bytes)
   document.registerFontkit(fontkit)
   const fonts = new Map<string, { font: PDFFont; drawable: Set<number> }>()
@@ -226,5 +271,78 @@ export async function fillPdf(
       draw(page, font, field, value)
     }
   }
-  return Buffer.from(await document.save())
+  // Embeds the fonts, so what they need is reachable too.
+  await document.flush()
+  purge(document)
+  return document.save()
+}
+
+type Task =
+  | { kind: 'read'; bytes: Uint8Array }
+  | { kind: 'fill'; bytes: Uint8Array; values: ReadonlyMap<string, string> }
+type Outcome<T> = { done: T } | { problem: string }
+
+const TIMEOUT_MS = 30_000
+
+/** Runs in a thread of its own, so a PDF that takes too long or too much memory can't stall the server. */
+const inWorker = <T>(task: Task) =>
+  new Promise<T>((resolve, reject) => {
+    const worker = new Worker(new URL(import.meta.url), {
+      workerData: task,
+      execArgv: [],
+      resourceLimits: { maxOldGenerationSizeMb: 512 },
+    })
+    const settle = (finish: () => void) => {
+      clearTimeout(timer)
+      void worker.terminate()
+      finish()
+    }
+    const timer = setTimeout(
+      () =>
+        settle(() =>
+          reject(new TemplateError('The PDF takes too long to process')),
+        ),
+      TIMEOUT_MS,
+    )
+    worker.once('message', (outcome: Outcome<T>) =>
+      settle(() =>
+        'done' in outcome
+          ? resolve(outcome.done)
+          : reject(new TemplateError(outcome.problem)),
+      ),
+    )
+    worker.once('error', (error: NodeJS.ErrnoException) =>
+      settle(() =>
+        reject(
+          error.code === 'ERR_WORKER_OUT_OF_MEMORY'
+            ? new TemplateError('The PDF is too large to process')
+            : error,
+        ),
+      ),
+    )
+  })
+
+/** The fields a PDF names, each once. */
+export const readFields = (bytes: Uint8Array): Promise<PdfFields> =>
+  inWorker({ kind: 'read', bytes })
+
+/** The PDF with each field's own text taken out and its value drawn in the room that leaves. */
+export const fillPdf = async (
+  bytes: Uint8Array,
+  values: ReadonlyMap<string, string>,
+): Promise<Buffer> =>
+  Buffer.from(await inWorker<Uint8Array>({ kind: 'fill', bytes, values }))
+
+if (!isMainThread && parentPort) {
+  const task = workerData as Task
+  const port = parentPort
+  const work: Promise<unknown> =
+    task.kind === 'read' ? read(task.bytes) : fill(task.bytes, task.values)
+  work.then(
+    done => port.postMessage({ done }),
+    (error: unknown) => {
+      if (!(error instanceof TemplateError)) throw error
+      port.postMessage({ problem: error.message })
+    },
+  )
 }

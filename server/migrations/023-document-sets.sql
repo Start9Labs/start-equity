@@ -23,6 +23,7 @@ CREATE TABLE generated_documents (
   lineage INTEGER NOT NULL REFERENCES package_version (seq),
   security_id TEXT NOT NULL,
   set_id TEXT REFERENCES document_set (id) ON DELETE SET NULL,
+  set_revision INTEGER NOT NULL,
   custom_fields TEXT NOT NULL,
   field_values TEXT NOT NULL,
   document_ids TEXT NOT NULL,

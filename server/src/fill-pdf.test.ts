@@ -3,13 +3,17 @@ import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
+  decodePDFRawStream,
   degrees,
+  PDFDict,
   PDFDocument,
   PDFName,
+  PDFRawStream,
   rgb,
   StandardFonts,
 } from '@cantoo/pdf-lib'
 import * as fontkit from 'fontkit'
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs'
 import { fillPdf, readFields } from './fill-pdf.ts'
 import { pageText } from './pdf-text.ts'
 
@@ -64,12 +68,32 @@ const near = (actual: number, expected: number) =>
 const values = (fields: Record<string, string>) =>
   new Map(Object.entries(fields))
 
+/** A page's text with where each run starts, as Mozilla's reader sees it. */
+async function independently(bytes: Uint8Array) {
+  const document = await getDocument({
+    data: new Uint8Array(bytes),
+    verbosity: 0,
+  }).promise
+  const { items } = await (await document.getPage(1)).getTextContent()
+  return items.flatMap(item =>
+    'str' in item && item.str.trim()
+      ? [
+          {
+            text: item.str.trim(),
+            x: Number(item.transform[4]),
+            y: Number(item.transform[5]),
+          },
+        ]
+      : [],
+  )
+}
+
 describe('filling a PDF', () => {
   test('replaces a field split across strings and leaves the text around it in place', async () => {
     const file = await pdf(
       'BT /F1 12 Tf 20 300 Td [«To {{hol» 30 «der_»] TJ «name}} of » Tj «Acme» Tj ET',
     )
-    assert.deepEqual(await readFields(file), ['holder_name'])
+    assert.deepEqual((await readFields(file)).fields, ['holder_name'])
     const acme = await find(file, 'Acme')
     const filled = await fillPdf(file, values({ holder_name: 'Zoë Li' }))
     const text = await textOf(filled)
@@ -79,6 +103,14 @@ describe('filling a PDF', () => {
     near(value.x, (await find(file, '{{')).x)
     near(value.y, 300)
     assert.match(value.font, /LiberationSerif-Bold/)
+  })
+
+  test('leaves text after a letter-spaced field in place', async () => {
+    const file = await pdf(
+      'BT /F1 12 Tf 2 Tc 20 300 Td «{{quantity}} shares» Tj ET',
+    )
+    const filled = await fillPdf(file, values({ quantity: '42' }))
+    near((await find(filled, 'shares')).x, (await find(file, 'shares')).x)
   })
 
   test('keeps the field’s colour, page transform and size', async () => {
@@ -137,7 +169,7 @@ describe('filling a PDF', () => {
     const file = await pdf(
       'BT /F1 12 Tf 14 TL 20 300 Td «{{vesting______________» Tj T* «________}} end» Tj ET',
     )
-    assert.deepEqual(await readFields(file), ['vesting'])
+    assert.deepEqual((await readFields(file)).fields, ['vesting'])
     const filled = await fillPdf(
       file,
       values({ vesting: 'Monthly over the first four years' }),
@@ -152,7 +184,7 @@ describe('filling a PDF', () => {
     const file = await pdf(
       'BT /F1 12 Tf 14 TL 20 300 Td «{{a}}» \' 0 0 «{{b}}» " 90 Tz 1 0 0 1 50 100 Tm «{{c}}» Tj ET % {{d}}\nBI /W 1 /H 1 ID {{e}} EI',
     )
-    assert.deepEqual(await readFields(file), ['a', 'b', 'c'])
+    assert.deepEqual((await readFields(file)).fields, ['a', 'b', 'c'])
     const filled = await fillPdf(file, values({ a: 'X', b: 'Y', c: 'Z' }))
     near((await find(filled, 'X')).y, 286)
     near((await find(filled, 'Y')).y, 272)
@@ -167,13 +199,81 @@ describe('filling a PDF', () => {
       color: rgb(1, 0, 0),
     })
     const file = await document.save()
-    assert.deepEqual(await readFields(file), ['holder_name'])
+    assert.deepEqual((await readFields(file)).fields, ['holder_name'])
     const { x, end } = await find(file, '{{holder_name}}')
     const helvetica = await document.embedFont(StandardFonts.Helvetica)
     near(
       (end - x) / 100,
       helvetica.widthOfTextAtSize('{{holder_name}}', 24) / 100,
     )
+  })
+
+  test('a LibreOffice export reads the same around its values in another reader', async () => {
+    const file = readFileSync(
+      fileURLToPath(new URL('./fixture/libreoffice.pdf', import.meta.url)),
+    )
+    assert.deepEqual(await readFields(file), {
+      fields: [
+        'company_name',
+        'holder_name',
+        'security_id',
+        'issue_date',
+        'custom_job_title',
+      ],
+      unreadable: false,
+    })
+    const fields = {
+      company_name: 'Acme, Inc.',
+      holder_name: 'Zoë Müller',
+      security_id: 'CS-1',
+      issue_date: 'March 1, 2026',
+      custom_job_title: 'Engineer',
+    }
+    const filled = await independently(await fillPdf(file, values(fields)))
+    const around = (await independently(file)).filter(
+      item => !/[{}_]{2}/.test(item.text),
+    )
+    for (const item of around)
+      assert.ok(
+        filled.some(
+          other =>
+            other.text === item.text &&
+            Math.abs(other.x - item.x) < 0.1 &&
+            Math.abs(other.y - item.y) < 0.1,
+        ),
+        `${item.text} moved`,
+      )
+    const text = filled.map(item => item.text).join('\n')
+    for (const value of Object.values(fields)) assert.ok(text.includes(value))
+    assert.doesNotMatch(text, /[{}]/)
+  })
+
+  test('nothing in the filled file still spells a field', async () => {
+    const file = await PDFDocument.create()
+    file.addPage().drawText('Dear {{holder_name}}')
+    const filled = await PDFDocument.load(
+      await fillPdf(await file.save(), values({ holder_name: 'Al' })),
+    )
+    for (const [, object] of filled.context.enumerateIndirectObjects()) {
+      if (!(object instanceof PDFRawStream)) continue
+      const written = Buffer.from(decodePDFRawStream(object).decode())
+      assert.doesNotMatch(written.toString('latin1'), /\{\{|7b7b/i)
+    }
+  })
+
+  test('says when text can’t be read', async () => {
+    const document = await PDFDocument.load(
+      await pdf('BT /F1 12 Tf 20 300 Td «{{quantity}}» Tj ET'),
+    )
+    const fonts = document
+      .getPage(0)
+      .node.Resources()!
+      .lookup(PDFName.of('Font'), PDFDict)
+    fonts.lookup(PDFName.of('F1'), PDFDict).delete(PDFName.of('ToUnicode'))
+    assert.deepEqual(await readFields(await document.save()), {
+      fields: [],
+      unreadable: true,
+    })
   })
 
   test('refuses what it can’t fill exactly', async () => {

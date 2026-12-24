@@ -240,18 +240,29 @@ function readFont(context: PDFContext, dict: PDFDict): Font {
     }
   }
 
+  const encoding = look(dict, 'Encoding')
   const first = numberOf(dict.get(PDFName.of('FirstChar'))) ?? 0
   const widths = look(dict, 'Widths')
   const descriptor = look(dict, 'FontDescriptor')
+  const flags =
+    descriptor instanceof PDFDict
+      ? (numberOf(descriptor.get(PDFName.of('Flags'))) ?? 0)
+      : 0
+  // Without a map, only a standard encoding of a font that isn't symbolic says what its codes mean.
+  const known =
+    encoding instanceof PDFName || (encoding === undefined && !(flags & 4))
   const missing =
     (descriptor instanceof PDFDict &&
       numberOf(descriptor.get(PDFName.of('MissingWidth')))) ||
     0
   const text = (code: number) =>
     unicode.get(code) ??
-    (code >= 0x80 && code < 0xa0
-      ? WIN_ANSI[code - 0x80]!
-      : String.fromCharCode(code))
+    (!known
+      ? '\ufffd'
+      : code >= 0x80 && code < 0xa0
+        ? WIN_ANSI[code - 0x80]!
+        : String.fromCharCode(code))
+
   return {
     name,
     bytesPerCode: 1,
@@ -275,8 +286,8 @@ export interface Glyph {
   /** Operators that set its fill colour, or empty for black. */
   color: string
   upright: boolean
-  /** Its operation, and its place among that operation's codes; none inside a nested form. */
-  source?: { operation: number; index: number }
+  /** The code's location and advance in TJ units, absent inside a form. */
+  source?: { operation: number; index: number; advance: number }
 }
 
 interface TextState {
@@ -370,7 +381,8 @@ export function pageText(page: PDFPage) {
           const spacing =
             state.character +
             (font.bytesPerCode === 1 && code === 32 ? state.word : 0)
-          const drawn = (font.width(code) / 1000) * size * scale
+          const width = font.width(code)
+          const drawn = (width / 1000) * size * scale
           const at = multiply(
             multiply([1, 0, 0, 1, 0, state.rise], text),
             state.matrix,
@@ -388,7 +400,13 @@ export function pageText(page: PDFPage) {
               Math.abs(at[2]) < 1e-3 &&
               at[0] * scale > 0 &&
               size * at[3] > 0,
-            ...(depth === 0 && { source: { operation, index } }),
+            ...(depth === 0 && {
+              source: {
+                operation,
+                index,
+                advance: width + (size ? (spacing * 1000) / size : 0),
+              },
+            }),
           })
           index++
           text = multiply([1, 0, 0, 1, drawn + spacing * scale, 0], text)
@@ -548,14 +566,8 @@ export function pageText(page: PDFPage) {
         const parts: Operand[] = []
         for (let j = 0; j < item.length; j += font.bytesPerCode) {
           const code = item.subarray(j, j + font.bytesPerCode)
-          const glyph = gone.get(index++)
-          if (glyph) {
-            const value =
-              font.bytesPerCode === 2 ? code[0]! * 256 + code[1]! : code[0]!
-            parts.push(-font.width(value))
-          } else {
-            parts.push(code)
-          }
+          const removed = gone.get(index++)?.source
+          parts.push(removed ? -removed.advance : code)
         }
         return parts
       })

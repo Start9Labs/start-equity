@@ -418,8 +418,7 @@ export interface DocumentsSource {
 }
 
 /**
- * Whether a security's documents must be made again before its holder accepts: they were
- * withdrawn, or one is still attached and a value it shows has changed.
+ * Whether a holder needs a newly generated copy of the full set before accepting.
  */
 export function outdatedDocuments(
   pkg: Package,
@@ -427,8 +426,9 @@ export function outdatedDocuments(
   { customFields, values, documentIds }: DocumentsSource,
 ): boolean {
   if (!documentIds.length) return true
-  if (!pkg.documents.some(({ id }) => id && documentIds.includes(id)))
-    return false
+  const missing = new Set(documentIds)
+  for (const { id } of pkg.documents) if (id !== undefined) missing.delete(id)
+  if (missing.size) return true
   const now = documentValues(pkg, issuance, customFields)
   return Object.entries(values).some(([name, value]) => now.get(name) !== value)
 }

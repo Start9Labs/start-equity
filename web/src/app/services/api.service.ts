@@ -139,6 +139,8 @@ export interface DocumentSet {
     md5: string
     /** The fields it names. */
     fields: string[]
+    /** Some of its text can't be read, so a field there would go unnoticed. */
+    unreadable: boolean
   }[]
   revision: number
 }
