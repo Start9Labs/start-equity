@@ -2649,9 +2649,8 @@ export function createApp(
       }
       if (!(await askService(res, () => connect(settings).templates()))) return
       const saved = audit.write(record => {
-        // Another admin may have connected or disconnected one meanwhile.
         if (before) {
-          if (!signing.setKey(before.id, settings.apiKey)) return false
+          if (!signing.setKey(before, settings.apiKey)) return false
         } else if (signing.connection()) {
           return false
         } else {

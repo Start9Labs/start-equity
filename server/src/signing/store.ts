@@ -98,15 +98,17 @@ export function signingStore(db: DatabaseSync) {
         'INSERT INTO signing_service (singleton, id, kind, address, api_key) VALUES (1, ?, ?, ?, ?)',
       ).run(randomUUID(), kind, address, apiKey)
     },
-    setKey(id: string, apiKey: string) {
+    setKey({ id, apiKey: previousKey }: Connection, apiKey: string) {
       return db
-        .prepare('UPDATE signing_service SET api_key = ? WHERE id = ?')
-        .run(apiKey, id).changes
+        .prepare(
+          'UPDATE signing_service SET api_key = ? WHERE id = ? AND api_key = ?',
+        )
+        .run(apiKey, id, previousKey).changes
     },
     /** Forgets the service, its templates, and requests it holds no open document for. */
     disconnect() {
       db.exec(
-        `UPDATE signing_document SET state = 'cancelled' WHERE state IN ('sending', 'declined');
+        `UPDATE signing_document SET state = 'cancelled', problem = NULL WHERE state IN ('sending', 'declined');
          DELETE FROM plan_agreement;
          DELETE FROM signing_service`,
       )

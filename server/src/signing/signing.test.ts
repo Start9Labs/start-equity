@@ -254,20 +254,29 @@ describe('signing agreements', () => {
     await refused(await connect('wrong'), 422, /refused the API key/)
     await refused(await connect('key', 'sign.example.com'), 400, /web address/)
     await refused(await connect(''), 400, /API key/)
-    const checking = Promise.withResolvers<void>()
-    const release = Promise.withResolvers<void>()
-    service.beforeTemplates = async key => {
-      if (key !== 'slower-key') return
-      checking.resolve()
-      await release.promise
+    const stall = (keyToHold: string) => {
+      const checking = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
+      service.beforeTemplates = async key => {
+        if (key !== keyToHold) return
+        checking.resolve()
+        await release.promise
+      }
+      return {
+        checking: checking.promise,
+        release: () => {
+          release.resolve()
+          service.beforeTemplates = undefined
+        },
+      }
     }
+    const initial = stall('slower-key')
     const slow = connect('slower-key', 'https://other.example.com')
     try {
-      await checking.promise
+      await initial.checking
       await done(await connect('secret-key'))
     } finally {
-      release.resolve()
-      service.beforeTemplates = undefined
+      initial.release()
     }
     await refused(await slow, 409, /signing service changed/)
     await refused(
@@ -275,7 +284,15 @@ describe('signing agreements', () => {
       409,
       /Disconnect the current service first/,
     )
-    await done(await connect('rotated-key'))
+    const rotation = stall('earlier-key')
+    const earlier = connect('earlier-key')
+    try {
+      await rotation.checking
+      await done(await connect('rotated-key'))
+    } finally {
+      rotation.release()
+    }
+    await refused(await earlier, 409, /signing service changed/)
     assert.doesNotMatch(
       await (await call('GET', '/signing')).text(),
       /secret-key|rotated-key/,
@@ -684,6 +701,33 @@ describe('signing agreements', () => {
     await eventually(async () =>
       assert.equal((await documentsOf('sec-declined'))[0]!.state, 'declined'),
     )
+    service.down = true
+    await done(await issue('sec-unsent'))
+    await eventually(async () =>
+      assert.match(
+        (await documentsOf('sec-unsent'))[0]?.problem ?? '',
+        /can’t be reached/,
+      ),
+    )
+    const unsent = await latest()
+    await done(
+      await call('POST', '/transactions', {
+        basedOn: unsent.seq,
+        transactions: cancellation(
+          unsent.package,
+          'sec-unsent',
+          {
+            date: today,
+            quantity: '1000',
+            reason: 'Cancelled before sending',
+            returnToPool: false,
+          },
+          () => 'tx-cancel-unsent',
+        ),
+        note: 'Cancelled before sending',
+      }),
+    )
+    service.down = false
     await eventually(async () => done(await disconnect()))
     assert.equal(await mine('sec-declined'), null)
     const {
@@ -693,7 +737,9 @@ describe('signing agreements', () => {
     } = await json<Signing>('/signing')
     assert.deepEqual([connected, plans], [undefined, {}])
     assert.equal(
-      documents.some(({ securityId }) => securityId === 'sec-paused'),
+      documents.some(({ securityId }) =>
+        ['sec-paused', 'sec-unsent'].includes(securityId),
+      ),
       false,
     )
     // A template chosen from the old connection isn't taken for the new one's.
