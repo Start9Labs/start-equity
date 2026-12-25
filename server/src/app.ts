@@ -914,8 +914,18 @@ export function createApp(
       })
     })
   }
+  /** Whether the host says the connected service is away; its last address may be another's by now. */
+  const isAway = (current = signing.connection()) =>
+    !!current?.hosted &&
+    current.kind === hostedSigning?.kind &&
+    !hostedSigning.settings
+  const reach = (connection: Connection) => {
+    if (isAway(connection))
+      throw new SigningError('The signing service isn’t available right now')
+    return connect(connection)
+  }
   const tendSigning = async () => {
-    if (signing.hasUnfinished()) await syncSigning()
+    if (signing.hasUnfinished() && !isAway()) await syncSigning()
     followHost()
   }
   followHost()
@@ -2768,7 +2778,9 @@ export function createApp(
         res.json([])
         return
       }
-      const found = await askService(res, () => connect(connection).templates())
+      const found = await askService(res, async () =>
+        reach(connection).templates(),
+      )
       if (found)
         res.json(
           found.done.map(({ id, name }) => ({
@@ -2792,8 +2804,8 @@ export function createApp(
           })
           return
         }
-        const found = await askService(res, () =>
-          connect(connection).template(id),
+        const found = await askService(res, async () =>
+          reach(connection).template(id),
         )
         if (!found) return
         const reading = readTemplate(found.done, kind)

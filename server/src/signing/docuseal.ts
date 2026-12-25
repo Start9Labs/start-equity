@@ -3,6 +3,7 @@ import {
   list,
   object,
   text,
+  SigningError,
   type DocumentStatus,
   type SigningService,
 } from './service.ts'
@@ -13,14 +14,38 @@ const MAX_PAGES = 20
 /** DocuSeal's API, whose documents are submissions and whose signers are submitters. */
 export function docuseal(address: string, apiKey: string): SigningService {
   const api = client('DocuSeal', address, { 'x-auth-token': apiKey })
-  const submission = async (id: string) =>
-    object(await api.json('GET', `/api/submissions/${encodeURIComponent(id)}`))
+  // DocuSeal counts from 1 in every installation; the random slug tells this one's records apart.
+  const idWithSlug = (record: Record<string, unknown>, id: string) =>
+    `${id}:${text(record['slug'])}`
+  const split = (id: string) => {
+    const [number = '', slug = ''] = id.split(':')
+    return { number, slug }
+  }
+  const replaced = () =>
+    new SigningError(
+      'DocuSeal no longer has this. If its data was replaced, start over or disconnect on the Agreements page.',
+    )
+
+  const submission = async (id: string) => {
+    const { number, slug } = split(id)
+    const found = object(
+      await api.json('GET', `/api/submissions/${encodeURIComponent(number)}`),
+    )
+    if (
+      !slug ||
+      !list(found['submitters']).some(signer => text(signer['slug']) === slug)
+    )
+      throw replaced()
+    return found
+  }
 
   const template = async (id: string) => {
+    const { number, slug } = split(id)
     const found = object(
-      await api.json('GET', `/api/templates/${encodeURIComponent(id)}`),
+      await api.json('GET', `/api/templates/${encodeURIComponent(number)}`),
     )
     if (!Array.isArray(found['fields'])) throw api.unexpected()
+    if (!slug || text(found['slug']) !== slug) throw replaced()
     const submitters = list(found['submitters'])
     const roles = new Map(
       submitters.map(submitter => [
@@ -77,7 +102,10 @@ export function docuseal(address: string, apiKey: string): SigningService {
         if (!Array.isArray(answer['data'])) throw api.unexpected()
         const templates = list(answer['data'])
         found.push(
-          ...templates.map(t => ({ id: text(t['id']), name: text(t['name']) })),
+          ...templates.map(t => ({
+            id: idWithSlug(t, text(t['id'])),
+            name: text(t['name']),
+          })),
         )
         const next = text(object(answer['pagination'])['next'])
         if (templates.length < PAGE || !next) break
@@ -101,7 +129,7 @@ export function docuseal(address: string, apiKey: string): SigningService {
             : [],
         )
       const answer = await api.json('POST', '/api/submissions', {
-        template_id: Number(template.id),
+        template_id: Number(split(template.id).number),
         send_email: false,
         submitters: signers.map(({ id, name, email }) => ({
           role: id,
@@ -112,16 +140,21 @@ export function docuseal(address: string, apiKey: string): SigningService {
         })),
       })
       const submitters = list(answer)
-      const id = text(submitters[0]?.['submission_id'])
+      const first = submitters[0] ?? {}
+      const id = text(first['submission_id'])
       const links = Object.fromEntries(
         submitters.flatMap(submitter => {
           const link = text(submitter['embed_src'])
           return link ? [[text(submitter['role']), link]] : []
         }),
       )
-      if (!id || signers.some(signer => !links[signer.id]))
+      if (
+        !id ||
+        !text(first['slug']) ||
+        signers.some(signer => !links[signer.id])
+      )
         throw api.unexpected()
-      return { id, links }
+      return { id: idWithSlug(first, id), links }
     },
 
     async signed(documentId) {
@@ -145,7 +178,7 @@ export function docuseal(address: string, apiKey: string): SigningService {
       if (before.state !== 'pending') return before
       await api.json(
         'DELETE',
-        `/api/submissions/${encodeURIComponent(documentId)}`,
+        `/api/submissions/${encodeURIComponent(split(documentId).number)}`,
       )
       return status(documentId)
     },

@@ -146,6 +146,7 @@ describe('docuseal', () => {
   const signing = () => docuseal(address, 'key')
   const template = {
     name: 'Options',
+    slug: 'tpl',
     submitters: [
       { name: 'Holder', uuid: 'a' },
       { name: 'Company', uuid: 'b' },
@@ -160,11 +161,21 @@ describe('docuseal', () => {
   test('sends each value with the signer whose field shows it', async () => {
     answers['GET /api/templates/1'] = template
     answers['POST /api/submissions'] = [
-      { submission_id: 4, role: 'Holder', embed_src: 'https://s/h' },
-      { submission_id: 4, role: 'Company', embed_src: 'https://s/c' },
+      {
+        submission_id: 4,
+        role: 'Holder',
+        slug: 'sub',
+        embed_src: 'https://s/h',
+      },
+      {
+        submission_id: 4,
+        role: 'Company',
+        slug: 'co',
+        embed_src: 'https://s/c',
+      },
     ]
     const sent = await signing().send({
-      template: await signing().template('1'),
+      template: await signing().template('1:tpl'),
       reference: 'OPT-1',
       signers: [
         { ...signers[0]!, id: 'Holder' },
@@ -173,7 +184,7 @@ describe('docuseal', () => {
       values: { Shares: '1,000', Title: 'CEO' },
     })
     assert.deepEqual(sent, {
-      id: '4',
+      id: '4:sub',
       links: { Holder: 'https://s/h', Company: 'https://s/c' },
     })
     const body = JSON.parse(asked[1]!.body)
@@ -190,33 +201,51 @@ describe('docuseal', () => {
   test('an archived submission has ended, unless it was completed', async () => {
     const route = 'GET /api/submissions/4'
     answers[route] = {
+      submitters: [{ slug: 'sub' }],
       status: 'pending',
       archived_at: '2026-12-24T18:56:14.493Z',
     }
-    assert.deepEqual(await signing().status('4'), { state: 'declined' })
+    assert.deepEqual(await signing().status('4:sub'), { state: 'declined' })
     answers[route] = {
+      submitters: [{ slug: 'sub' }],
       status: 'completed',
       completed_at: '2026-12-24T18:56:14.493Z',
       archived_at: '2026-12-24T19:00:00.000Z',
     }
-    assert.deepEqual(await signing().status('4'), {
+    assert.deepEqual(await signing().status('4:sub'), {
       state: 'signed',
       on: '2026-12-24',
     })
   })
 
+  test('a replaced installation’s records are never taken for this one’s', async () => {
+    answers['GET /api/templates/1'] = template
+    answers['GET /api/submissions/4'] = {
+      submitters: [{ slug: 'theirs' }],
+      status: 'completed',
+      completed_at: '2026-12-24T18:56:14.493Z',
+      documents: [{ name: 'x', url: 'https://s/x.pdf' }],
+    }
+    await assert.rejects(signing().template('1:other'), /no longer has this/)
+    await assert.rejects(signing().status('4:sub'), /no longer has this/)
+    await assert.rejects(signing().signed('4:sub'), /no longer has this/)
+    await assert.rejects(signing().cancel('4:sub'), /no longer has this/)
+    assert.ok(asked.every(({ route }) => route.startsWith('GET ')))
+  })
+
   test('fetches the signed file from its own address, not the one signers use', async () => {
     answers['GET /api/submissions/4'] = {
+      submitters: [{ slug: 'sub' }],
       status: 'completed',
       documents: [
         { name: 'grant', url: 'https://sign.example.com/file/x.pdf?a=1' },
       ],
     }
     answers['GET /file/x.pdf?a=1'] = Buffer.from('%PDF-1.7')
-    const [file] = await signing().signed('4')
+    const [file] = await signing().signed('4:sub')
     assert.equal(file!.bytes.toString(), '%PDF-1.7')
     answers['GET /file/x.pdf?a=1'] = Buffer.from('<html>')
-    await assert.rejects(signing().signed('4'), /didn't return a PDF/)
+    await assert.rejects(signing().signed('4:sub'), /didn't return a PDF/)
   })
 })
 

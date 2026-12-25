@@ -99,12 +99,7 @@ test('the host’s service is connected by itself, and followed when it moves or
   )
   await first.close()
 
-  for (const env of [
-    documenso(2, 'a'),
-    documenso(2, 'b'),
-    // Unavailable for now, which says nothing about its data.
-    { SIGNING_SERVICE: 'documenso' },
-  ]) {
+  for (const env of [documenso(2, 'a'), documenso(2, 'b')]) {
     const next = await run(env)
     assert.equal((await next.signing()).service.id, service.id)
     assert.equal(
@@ -113,6 +108,12 @@ test('the host’s service is connected by itself, and followed when it moves or
     )
     await next.close()
   }
+
+  // Away for now, which says nothing about its data, but its address may be another's.
+  const away = await run({ SIGNING_SERVICE: 'documenso' })
+  assert.equal((await away.signing()).service.id, service.id)
+  assert.equal((await away.call('GET', '/signing/templates')).status, 422)
+  await away.close()
 
   // Another address and key are another installation, whose templates reuse the same IDs.
   const other = await run(documenso(3, 'c'))
