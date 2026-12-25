@@ -292,15 +292,23 @@ test('offers the templates in the StartEquity folder, or the others without any 
   answers['GET /api/templates?limit=100&folder=StartEquity'] = seal('Options')
   assert.deepEqual(await names(docuseal(address, 'k')), ['Options'])
 
-  const folders =
-    'GET /api/v2/folder?type=TEMPLATE&query=StartEquity&perPage=100'
+  const folders = (page: number) =>
+    `GET /api/v2/folder?type=TEMPLATE&page=${page}&perPage=100`
   const listed = 'GET /api/v2/envelope?type=TEMPLATE&page=1&perPage=100'
   const enso = (title: string) => ({ data: [{ id: 'e', title }] })
   answers[listed] = enso('NDA')
   answers[`${listed}&folderId=f1`] = enso('Options')
-  answers[folders] = { data: [{ id: 'f0', name: 'StartEquity old' }] }
+  const otherFolders = Array.from({ length: 100 }, (_, index) => ({
+    id: `other-${index}`,
+    name: `StartEquity old ${index}`,
+  }))
+  answers[folders(1)] = { data: otherFolders.slice(0, 1), totalPages: 1 }
   assert.deepEqual(await names(documenso(address, 'k')), ['NDA'])
-  answers[folders] = { data: [{ id: 'f1', name: 'StartEquity' }] }
+  answers[folders(1)] = { data: otherFolders, totalPages: 2 }
+  answers[folders(2)] = {
+    data: [{ id: 'f1', name: 'StartEquity' }],
+    totalPages: 2,
+  }
   assert.deepEqual(await names(documenso(address, 'k')), ['Options'])
   answers[`${listed}&folderId=f1`] = { data: [] }
   assert.deepEqual(await names(documenso(address, 'k')), ['NDA'])

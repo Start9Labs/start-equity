@@ -2,8 +2,9 @@ import {
   client,
   list,
   object,
-  text,
   SigningError,
+  templatesOr,
+  text,
   TEMPLATE_FOLDER,
   type DocumentStatus,
   type SigningService,
@@ -17,7 +18,7 @@ export function docuseal(address: string, apiKey: string): SigningService {
   const api = client('DocuSeal', address, { 'x-auth-token': apiKey })
   const unverified = () =>
     new SigningError(
-      'StartEquity can’t verify this DocuSeal record. Check it in DocuSeal, then give it up on the Agreements page if it’s gone.',
+      'StartEquity can’t verify this DocuSeal record. Check it in DocuSeal.',
     )
 
   // DocuSeal reuses numeric IDs across installations.
@@ -114,8 +115,9 @@ export function docuseal(address: string, apiKey: string): SigningService {
     template,
 
     async templates() {
-      const chosen = await templatesIn(`&folder=${TEMPLATE_FOLDER}`)
-      return chosen.length ? chosen : templatesIn('')
+      return templatesOr(await templatesIn(`&folder=${TEMPLATE_FOLDER}`), () =>
+        templatesIn(''),
+      )
     },
 
     async send({ template, reference, signers, values }) {

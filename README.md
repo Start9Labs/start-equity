@@ -27,7 +27,7 @@ Keep the address the service puts in its links reachable until the agreements se
 
 If upgrading from 0.1.23 with `SIGNING_SERVICE` and `SIGNING_ADDRESS` set, add `SIGNING_API_KEY` before starting 0.1.24. Use the key already connected to keep existing templates and agreements; the old connection did not store its address. Rotate the key after the first start.
 
-Before upgrading from 0.1.23 or 0.1.24 to 0.1.25, finish or stop open agreements on their original DocuSeal installation and wait until StartEquity has none open. StartEquity cannot verify their old IDs after upgrading. If already upgraded, check their outcome in DocuSeal and stop any old agreements that should no longer be signed there. On the Agreements page, choose **Give up open agreements** for a host-configured service, or **Disconnect** and reconnect a manually configured one. Record verified signatures manually and reselect templates in plans and drafts. Signed PDFs already attached in StartEquity stay attached. Documenso needs no change.
+Before upgrading from 0.1.23 or 0.1.24 to 0.1.25, finish or stop open agreements on their original DocuSeal installation and wait until StartEquity has none open. StartEquity cannot verify their old IDs after upgrading. If already upgraded, check their outcome in DocuSeal and stop any old agreements that should no longer be signed there. For a host-configured service, choose **Give up open agreements** on the Agreements page if any old agreements are still stuck. For a manually configured service, choose **Disconnect** and reconnect it. Record verified signatures manually and reselect templates in plans and drafts. Signed PDFs already attached in StartEquity stay attached. Documenso needs no change.
 
 ## Develop
 

@@ -879,7 +879,7 @@ export function createApp(
 
   const {
     run: syncSigning,
-    openIds: openAgreementIds,
+    openAgreements,
     isSending,
   } = signingSync({
     store: signing,
@@ -897,7 +897,7 @@ export function createApp(
       if (settings) signing.followHost(settings)
       return
     }
-    if (isSending() || openAgreementIds().length) return
+    if (isSending() || openAgreements().length) return
     audit.write(record => {
       if (current) {
         signing.disconnect()
@@ -2664,6 +2664,7 @@ export function createApp(
       const connection = signing.connection()
       const row = latest()
       const viewFor = signingView(row, utcToday())
+      const open = openAgreements()
       res.set('Cache-Control', 'no-store').json({
         service: connection && {
           id: connection.id,
@@ -2678,8 +2679,8 @@ export function createApp(
           available: !!hostedSigning.settings,
           superseded: isSuperseded(hostedSigning, connection),
         },
-        open: openAgreementIds(),
-        stuck: signing.unfinished().some(({ problem }) => problem),
+        open: open.map(({ id }) => id),
+        stuck: open.some(({ problem }) => problem !== null),
         plans: signing.planDefaults(row?.lineage ?? 0),
         documents: row
           ? signing.documents(row.lineage).map(document => {
@@ -2750,9 +2751,9 @@ export function createApp(
         })
         return
       }
-      const open = openAgreementIds()
+      const open = openAgreements()
       const reviewed = new Set(Array.isArray(abandon) ? abandon : [])
-      if (open.some(id => !reviewed.has(id))) {
+      if (open.some(({ id }) => !reviewed.has(id))) {
         res.status(409).json({
           error: Array.isArray(abandon)
             ? 'The open agreements changed. Review them and try again.'
@@ -2810,8 +2811,9 @@ export function createApp(
         )
         if (!found) return
         const reading = readTemplate(found.done, kind)
-        res.json(
-          'problem' in reading
+        res.json({
+          name: found.done.name,
+          ...('problem' in reading
             ? { problem: reading.problem }
             : {
                 fills: [...new Set(Object.values(reading.fields))],
@@ -2820,8 +2822,8 @@ export function createApp(
                   name,
                   email,
                 })),
-              },
-        )
+              }),
+        })
       },
     )
     .put('/_api/plans/:id/agreement/:kind', authenticate, admin, (req, res) => {
