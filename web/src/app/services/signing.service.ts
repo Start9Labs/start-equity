@@ -39,6 +39,7 @@ export class SigningService {
   })
   readonly host = computed(() => this.data()?.host)
   readonly open = computed(() => this.data()?.open ?? [])
+  readonly stuck = computed(() => this.data()?.stuck ?? false)
   readonly plans = computed(() =>
     this.loaded.hasValue() ? this.loaded.value().plans : undefined,
   )

@@ -243,6 +243,8 @@ export interface Signing {
   }
   /** IDs of the open agreements across all cap table lineages. */
   open: number[]
+  /** Whether the last try at one of them failed. */
+  stuck: boolean
   /** Each plan's default templates, by kind of security. */
   plans: Record<string, Partial<Record<SecurityKind, string>>>
   documents: SigningDocument[]

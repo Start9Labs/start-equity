@@ -159,7 +159,9 @@ describe('docuseal', () => {
   }
 
   test('sends fields and returns links by template signer UUID', async () => {
-    answers['GET /api/templates?limit=100'] = { data: [{ id: 1, ...template }] }
+    answers['GET /api/templates?limit=100&folder=StartEquity'] = {
+      data: [{ id: 1, ...template }],
+    }
     answers['GET /api/templates/1'] = template
     answers['POST /api/submissions'] = [
       {
@@ -280,8 +282,32 @@ describe('docuseal', () => {
   })
 })
 
+test('offers the templates in the StartEquity folder, or the others without any there', async () => {
+  const names = async (service: { templates(): Promise<{ name: string }[]> }) =>
+    (await service.templates()).map(({ name }) => name)
+  const seal = (name: string) => ({ data: [{ id: 1, slug: 's', name }] })
+  answers['GET /api/templates?limit=100'] = seal('NDA')
+  answers['GET /api/templates?limit=100&folder=StartEquity'] = { data: [] }
+  assert.deepEqual(await names(docuseal(address, 'k')), ['NDA'])
+  answers['GET /api/templates?limit=100&folder=StartEquity'] = seal('Options')
+  assert.deepEqual(await names(docuseal(address, 'k')), ['Options'])
+
+  const folders =
+    'GET /api/v2/folder?type=TEMPLATE&query=StartEquity&perPage=100'
+  const listed = 'GET /api/v2/envelope?type=TEMPLATE&page=1&perPage=100'
+  const enso = (title: string) => ({ data: [{ id: 'e', title }] })
+  answers[listed] = enso('NDA')
+  answers[`${listed}&folderId=f1`] = enso('Options')
+  answers[folders] = { data: [{ id: 'f0', name: 'StartEquity old' }] }
+  assert.deepEqual(await names(documenso(address, 'k')), ['NDA'])
+  answers[folders] = { data: [{ id: 'f1', name: 'StartEquity' }] }
+  assert.deepEqual(await names(documenso(address, 'k')), ['Options'])
+  answers[`${listed}&folderId=f1`] = { data: [] }
+  assert.deepEqual(await names(documenso(address, 'k')), ['NDA'])
+})
+
 test('failures say what to look at, and a redirect never gets the key', async () => {
-  const list = 'GET /api/templates?limit=100'
+  const list = 'GET /api/templates?limit=100&folder=StartEquity'
   answers[list] = 401
   await assert.rejects(
     docuseal(address, 'k').templates(),

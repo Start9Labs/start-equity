@@ -2679,6 +2679,7 @@ export function createApp(
           superseded: isSuperseded(hostedSigning, connection),
         },
         open: openAgreementIds(),
+        stuck: signing.unfinished().some(({ problem }) => problem),
         plans: signing.planDefaults(row?.lineage ?? 0),
         documents: row
           ? signing.documents(row.lineage).map(document => {

@@ -1,4 +1,5 @@
 import {
+  TEMPLATE_FOLDER,
   client,
   list,
   object,
@@ -70,30 +71,50 @@ export function documenso(address: string, apiKey: string): SigningService {
     }
   }
 
+  const templatesIn = async (folder: string) => {
+    const found: { id: string; name: string }[] = []
+    for (let page = 1; page <= MAX_PAGES; page++) {
+      const answer = object(
+        await api.json(
+          'GET',
+          `/api/v2/envelope?type=TEMPLATE&page=${page}&perPage=${PAGE}${folder}`,
+        ),
+      )
+      if (!Array.isArray(answer['data'])) throw api.unexpected()
+      const templates = list(answer['data'])
+      found.push(
+        ...templates.map(t => ({
+          id: text(t['id']),
+          name: text(t['title']),
+        })),
+      )
+      if (templates.length < PAGE) break
+    }
+    return found
+  }
+
   return {
     status,
     template,
 
     async templates() {
-      const found: { id: string; name: string }[] = []
-      for (let page = 1; page <= MAX_PAGES; page++) {
-        const answer = object(
-          await api.json(
-            'GET',
-            `/api/v2/envelope?type=TEMPLATE&page=${page}&perPage=${PAGE}`,
-          ),
-        )
-        if (!Array.isArray(answer['data'])) throw api.unexpected()
-        const templates = list(answer['data'])
-        found.push(
-          ...templates.map(t => ({
-            id: text(t['id']),
-            name: text(t['title']),
-          })),
-        )
-        if (templates.length < PAGE) break
-      }
-      return found
+      const folders = object(
+        await api.json(
+          'GET',
+          `/api/v2/folder?type=TEMPLATE&query=${TEMPLATE_FOLDER}&perPage=${PAGE}`,
+        ),
+      )
+      if (!Array.isArray(folders['data'])) throw api.unexpected()
+      const folder = list(folders['data']).find(
+        ({ name }) => name === TEMPLATE_FOLDER,
+      )
+      const chosen = folder
+        ? await templatesIn(
+            `&folderId=${encodeURIComponent(text(folder['id']))}`,
+          )
+        : []
+      // Without a folder, Documenso lists only the templates in none.
+      return chosen.length ? chosen : templatesIn('')
     },
 
     async send({ template, reference, signers, values }) {

@@ -4,6 +4,7 @@ import {
   object,
   text,
   SigningError,
+  TEMPLATE_FOLDER,
   type DocumentStatus,
   type SigningService,
 } from './service.ts'
@@ -16,7 +17,7 @@ export function docuseal(address: string, apiKey: string): SigningService {
   const api = client('DocuSeal', address, { 'x-auth-token': apiKey })
   const unverified = () =>
     new SigningError(
-      'StartEquity can’t verify this DocuSeal record. Check it in DocuSeal before starting over or disconnecting on the Agreements page.',
+      'StartEquity can’t verify this DocuSeal record. Check it in DocuSeal, then give it up on the Agreements page if it’s gone.',
     )
 
   // DocuSeal reuses numeric IDs across installations.
@@ -86,30 +87,35 @@ export function docuseal(address: string, apiKey: string): SigningService {
     }
   }
 
+  const templatesIn = async (folder: string) => {
+    const found: { id: string; name: string }[] = []
+    let after = ''
+    for (let page = 1; page <= MAX_PAGES; page++) {
+      const answer = object(
+        await api.json('GET', `/api/templates?limit=${PAGE}${folder}${after}`),
+      )
+      if (!Array.isArray(answer['data'])) throw api.unexpected()
+      const templates = list(answer['data'])
+      found.push(
+        ...templates.map(t => ({
+          id: idWithSlug(t['id'], t['slug']),
+          name: text(t['name']),
+        })),
+      )
+      const next = text(object(answer['pagination'])['next'])
+      if (templates.length < PAGE || !next) break
+      after = `&after=${encodeURIComponent(next)}`
+    }
+    return found
+  }
+
   return {
     status,
     template,
 
     async templates() {
-      const found: { id: string; name: string }[] = []
-      let after = ''
-      for (let page = 1; page <= MAX_PAGES; page++) {
-        const answer = object(
-          await api.json('GET', `/api/templates?limit=${PAGE}${after}`),
-        )
-        if (!Array.isArray(answer['data'])) throw api.unexpected()
-        const templates = list(answer['data'])
-        found.push(
-          ...templates.map(t => ({
-            id: idWithSlug(t['id'], t['slug']),
-            name: text(t['name']),
-          })),
-        )
-        const next = text(object(answer['pagination'])['next'])
-        if (templates.length < PAGE || !next) break
-        after = `&after=${encodeURIComponent(next)}`
-      }
-      return found
+      const chosen = await templatesIn(`&folder=${TEMPLATE_FOLDER}`)
+      return chosen.length ? chosen : templatesIn('')
     },
 
     async send({ template, reference, signers, values }) {

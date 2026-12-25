@@ -52,7 +52,7 @@ import { CONNECT, SERVICE_NAMES } from './connect'
                   {{ address }}
                 </a>
               } @else if (signing.host()) {
-                Set up where StartEquity runs
+                Chosen in StartEquity’s server settings
               } @else {
                 The service’s address is not configured
               }
@@ -69,20 +69,22 @@ import { CONNECT, SERVICE_NAMES } from './connect'
                 Replace key
               </button>
             }
-            <button
-              tuiButton
-              appearance="flat-destructive"
-              size="s"
-              (click)="disconnect(service.id, service.kind)"
-            >
-              {{ startsOver() ? 'Start over' : 'Disconnect' }}
-            </button>
+            @if (!hosted() || (signing.stuck() && signing.open().length)) {
+              <button
+                tuiButton
+                appearance="flat-destructive"
+                size="s"
+                (click)="disconnect(service.id, service.kind)"
+              >
+                {{ hosted() ? 'Give up open agreements' : 'Disconnect' }}
+              </button>
+            }
           </aside>
         </header>
         @if (signing.host(); as host) {
           @if (host.superseded) {
             <div tuiNotification appearance="warning">
-              StartEquity is now set up to use
+              StartEquity’s server settings now choose
               {{ host.kind ? names[host.kind] : 'no signing service' }}. It
               switches once no agreement is open in {{ names[service.kind] }}:
               {{ signing.open().length }} still to be signed or stopped.
@@ -97,16 +99,23 @@ import { CONNECT, SERVICE_NAMES } from './connect'
             <h3>Templates</h3>
             <p tuiSubtitle>
               Make one in {{ names[service.kind] }} for each agreement holders
-              sign: upload it, place text fields for the terms, and add each
-              signer’s signature.
+              sign.
             </p>
           </hgroup>
         </header>
         <ul tuiList="s">
           <li>
+            Upload the agreement, then place text fields for its terms and a
+            signature for each signer.
+          </li>
+          <li>
             Name each text field after a value below. StartEquity fills it in
             and signers can’t change it. Any other text field is left for the
             signers.
+          </li>
+          <li>
+            To offer only some of your templates here, put them in a folder
+            named “StartEquity” in {{ names[service.kind] }}.
           </li>
           <li>Name the signer who receives the security “Holder”.</li>
           <li>
@@ -169,7 +178,7 @@ import { CONNECT, SERVICE_NAMES } from './connect'
               {{
                 host.kind
                   ? names[host.kind] + ' isn’t available yet.'
-                  : 'The service is chosen where StartEquity runs.'
+                  : 'Choose one in StartEquity’s server settings.'
               }}
             </strong>
           }
@@ -234,7 +243,8 @@ export default class Agreements {
     ),
   )
 
-  protected readonly startsOver = computed(() => {
+  /** The host's service reconnects at once, so an admin has nothing to disconnect. */
+  protected readonly hosted = computed(() => {
     const host = this.signing.host()
     return !!host?.available && !host.superseded
   })
@@ -251,23 +261,22 @@ export default class Agreements {
     const abandon = this.signing.open()
     const open = abandon.length
     const name = SERVICE_NAMES[kind]
-    const startsOver = this.startsOver()
-    const action = startsOver ? 'Start over' : 'Disconnect'
-    const result = startsOver
-      ? `StartEquity connects to ${name} again as if for the first time. Do this if its signing data was replaced.`
+    const hosted = this.hosted()
+    const result = hosted
+      ? `StartEquity stays connected to ${name}.`
       : 'The service keeps its templates and documents.'
     const forgets = `${result} Plans lose their default templates. Drafts using these templates need a different template or no template. Signed copies stay attached.`
     this.dialogs
       .open<boolean>(TUI_CONFIRM, {
         label: open
           ? `Give up ${open} open agreement${open === 1 ? '' : 's'}?`
-          : `${action}?`,
+          : 'Disconnect?',
         size: 's',
         data: {
           content: open
             ? `If ${name} still works, stop each one from its security’s page first, which ends its signing links. Otherwise StartEquity stops following them: people may still sign there, but it won’t be recorded. Holders can then accept without signing, or be sent a new agreement. ${forgets}`
             : forgets,
-          yes: open ? `${action} anyway` : action,
+          yes: hosted ? 'Give up' : open ? 'Disconnect anyway' : 'Disconnect',
           no: 'Cancel',
           appearance: ['primary-destructive', 'flat'],
         },
