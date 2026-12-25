@@ -14,60 +14,58 @@ const MAX_PAGES = 20
 /** DocuSeal's API, whose documents are submissions and whose signers are submitters. */
 export function docuseal(address: string, apiKey: string): SigningService {
   const api = client('DocuSeal', address, { 'x-auth-token': apiKey })
-  // DocuSeal counts from 1 in every installation; the random slug tells this one's records apart.
-  const idWithSlug = (record: Record<string, unknown>, id: string) =>
-    `${id}:${text(record['slug'])}`
-  const split = (id: string) => {
-    const [number = '', slug = ''] = id.split(':')
-    return { number, slug }
-  }
-  const replaced = () =>
+  const unverified = () =>
     new SigningError(
-      'DocuSeal no longer has this. If its data was replaced, start over or disconnect on the Agreements page.',
+      'StartEquity can’t verify this DocuSeal record. Check it in DocuSeal before starting over or disconnecting on the Agreements page.',
     )
 
+  // DocuSeal reuses numeric IDs across installations.
+  const idWithSlug = (id: unknown, slug: unknown) => {
+    const number = text(id)
+    if (!number || typeof slug !== 'string' || !slug) throw api.unexpected()
+    return `${number}:${slug}`
+  }
+  const splitId = (id: string) => {
+    const [number, slug, extra] = id.split(':')
+    if (!number || !slug || extra !== undefined) throw unverified()
+    return { number, slug }
+  }
+
   const submission = async (id: string) => {
-    const { number, slug } = split(id)
+    const { number, slug } = splitId(id)
     const found = object(
       await api.json('GET', `/api/submissions/${encodeURIComponent(number)}`),
     )
-    if (
-      !slug ||
-      !list(found['submitters']).some(signer => text(signer['slug']) === slug)
-    )
-      throw replaced()
+    if (!list(found['submitters']).some(signer => signer['slug'] === slug))
+      throw unverified()
     return found
   }
 
   const template = async (id: string) => {
-    const { number, slug } = split(id)
+    const { number, slug } = splitId(id)
     const found = object(
       await api.json('GET', `/api/templates/${encodeURIComponent(number)}`),
     )
     if (!Array.isArray(found['fields'])) throw api.unexpected()
-    if (!slug || text(found['slug']) !== slug) throw replaced()
-    const submitters = list(found['submitters'])
-    const roles = new Map(
-      submitters.map(submitter => [
-        text(submitter['uuid']),
-        text(submitter['name']),
-      ]),
-    )
+    if (found['slug'] !== slug) throw unverified()
+    const signers = list(found['submitters']).map(submitter => ({
+      id: text(submitter['uuid']),
+      name: text(submitter['name']),
+      email: text(submitter['email']) || null,
+    }))
+    const signerIds = new Set(signers.map(({ id }) => id))
+    if (signerIds.has('')) throw api.unexpected()
     return {
       id,
       name: text(found['name']),
       fields: list(found['fields']).flatMap(field => {
-        const signerId = roles.get(text(field['submitter_uuid']))
+        const signerId = text(field['submitter_uuid'])
         const name = text(field['name'])
-        return field['type'] === 'text' && name && signerId
+        return field['type'] === 'text' && name && signerIds.has(signerId)
           ? [{ id: name, name, crops: false, signerId }]
           : []
       }),
-      signers: submitters.map(submitter => ({
-        id: text(submitter['name']),
-        name: text(submitter['name']),
-        email: text(submitter['email']) || null,
-      })),
+      signers,
     }
   }
 
@@ -103,7 +101,7 @@ export function docuseal(address: string, apiKey: string): SigningService {
         const templates = list(answer['data'])
         found.push(
           ...templates.map(t => ({
-            id: idWithSlug(t, text(t['id'])),
+            id: idWithSlug(t['id'], t['slug']),
             name: text(t['name']),
           })),
         )
@@ -129,10 +127,11 @@ export function docuseal(address: string, apiKey: string): SigningService {
             : [],
         )
       const answer = await api.json('POST', '/api/submissions', {
-        template_id: Number(split(template.id).number),
+        template_id: Number(splitId(template.id).number),
         send_email: false,
+        // DocuSeal validates each UUID against the template used at creation.
         submitters: signers.map(({ id, name, email }) => ({
-          role: id,
+          uuid: id,
           name,
           email,
           external_id: reference,
@@ -141,20 +140,15 @@ export function docuseal(address: string, apiKey: string): SigningService {
       })
       const submitters = list(answer)
       const first = submitters[0] ?? {}
-      const id = text(first['submission_id'])
+      const id = idWithSlug(first['submission_id'], first['slug'])
       const links = Object.fromEntries(
         submitters.flatMap(submitter => {
           const link = text(submitter['embed_src'])
-          return link ? [[text(submitter['role']), link]] : []
+          return link ? [[text(submitter['uuid']), link]] : []
         }),
       )
-      if (
-        !id ||
-        !text(first['slug']) ||
-        signers.some(signer => !links[signer.id])
-      )
-        throw api.unexpected()
-      return { id: idWithSlug(first, id), links }
+      if (signers.some(signer => !links[signer.id])) throw api.unexpected()
+      return { id, links }
     },
 
     async signed(documentId) {
@@ -176,9 +170,10 @@ export function docuseal(address: string, apiKey: string): SigningService {
     async cancel(documentId) {
       const before = await status(documentId)
       if (before.state !== 'pending') return before
+      // DocuSeal does not accept a slug precondition on DELETE.
       await api.json(
         'DELETE',
-        `/api/submissions/${encodeURIComponent(split(documentId).number)}`,
+        `/api/submissions/${encodeURIComponent(splitId(documentId).number)}`,
       )
       return status(documentId)
     },

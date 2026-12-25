@@ -158,42 +158,61 @@ describe('docuseal', () => {
     ],
   }
 
-  test('sends each value with the signer whose field shows it', async () => {
+  test('sends fields and returns links by template signer UUID', async () => {
+    answers['GET /api/templates?limit=100'] = { data: [{ id: 1, ...template }] }
     answers['GET /api/templates/1'] = template
     answers['POST /api/submissions'] = [
       {
         submission_id: 4,
-        role: 'Holder',
-        slug: 'sub',
-        embed_src: 'https://s/h',
-      },
-      {
-        submission_id: 4,
         role: 'Company',
+        uuid: 'b',
         slug: 'co',
         embed_src: 'https://s/c',
       },
+      {
+        submission_id: 4,
+        role: 'Holder',
+        uuid: 'a',
+        slug: 'sub',
+        embed_src: 'https://s/h',
+      },
     ]
-    const sent = await signing().send({
-      template: await signing().template('1:tpl'),
+    const api = signing()
+    const [listed] = await api.templates()
+    assert.equal(listed?.id, '1:tpl')
+    const selected = await api.template(listed!.id)
+    const sent = await api.send({
+      template: selected,
       reference: 'OPT-1',
       signers: [
-        { ...signers[0]!, id: 'Holder' },
-        { ...signers[1]!, id: 'Company' },
+        { ...signers[0]!, id: selected.signers[0]!.id },
+        { ...signers[1]!, id: selected.signers[1]!.id },
       ],
       values: { Shares: '1,000', Title: 'CEO' },
     })
     assert.deepEqual(sent, {
-      id: '4:sub',
-      links: { Holder: 'https://s/h', Company: 'https://s/c' },
+      id: '4:co',
+      links: { a: 'https://s/h', b: 'https://s/c' },
     })
-    const body = JSON.parse(asked[1]!.body)
+    const body = JSON.parse(asked[2]!.body)
+    assert.equal(body.template_id, 1)
     assert.equal(body.send_email, false)
     assert.deepEqual(
-      body.submitters.map((s: { fields: unknown }) => s.fields),
+      body.submitters.map(
+        ({ uuid, fields }: { uuid: string; fields: unknown }) => ({
+          uuid,
+          fields,
+        }),
+      ),
       [
-        [{ name: 'Shares', default_value: '1,000', readonly: true }],
-        [{ name: 'Title', default_value: 'CEO', readonly: true }],
+        {
+          uuid: 'a',
+          fields: [{ name: 'Shares', default_value: '1,000', readonly: true }],
+        },
+        {
+          uuid: 'b',
+          fields: [{ name: 'Title', default_value: 'CEO', readonly: true }],
+        },
       ],
     )
   })
@@ -226,11 +245,23 @@ describe('docuseal', () => {
       completed_at: '2026-12-24T18:56:14.493Z',
       documents: [{ name: 'x', url: 'https://s/x.pdf' }],
     }
-    await assert.rejects(signing().template('1:other'), /no longer has this/)
-    await assert.rejects(signing().status('4:sub'), /no longer has this/)
-    await assert.rejects(signing().signed('4:sub'), /no longer has this/)
-    await assert.rejects(signing().cancel('4:sub'), /no longer has this/)
+    const api = signing()
+    const unverified = /can’t verify this DocuSeal record/
+    await assert.rejects(api.template('1:other'), unverified)
+    await assert.rejects(api.status('4:sub'), unverified)
+    await assert.rejects(api.signed('4:sub'), unverified)
+    await assert.rejects(api.cancel('4:sub'), unverified)
     assert.ok(asked.every(({ route }) => route.startsWith('GET ')))
+  })
+
+  test('refuses legacy numeric IDs without calling DocuSeal', async () => {
+    const api = signing()
+    const unverified = /can’t verify this DocuSeal record/
+    await assert.rejects(api.template('1'), unverified)
+    await assert.rejects(api.status('4'), unverified)
+    await assert.rejects(api.signed('4'), unverified)
+    await assert.rejects(api.cancel('4'), unverified)
+    assert.deepEqual(asked, [])
   })
 
   test('fetches the signed file from its own address, not the one signers use', async () => {

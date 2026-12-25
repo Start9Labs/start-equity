@@ -130,6 +130,35 @@ function queueCancellation(db: DatabaseSync, connectionId: string, id: string) {
   ).run(id, templateRef(connectionId, '1'), id)
 }
 
+test('queued agreements stay open while the connected host service is away', async t => {
+  const { db, service, run } = host(t)
+  const env = documenso(1, 'a')
+  const first = await run(env)
+  const { status } = await first.call('PUT', '/package', {
+    package: referenceCompany,
+    note: 'Imported',
+  })
+  assert.equal(status, 200)
+  const { service: connected } = await first.signing()
+  await first.close()
+
+  queueCancellation(db, connected.id, 'queued')
+  const attempted: string[] = []
+  service.cancel = async id => {
+    attempted.push(id)
+    return { state: 'declined' }
+  }
+
+  const away = await run({ SIGNING_SERVICE: 'documenso' })
+  assert.equal((await away.signing()).open.length, 1)
+  assert.deepEqual(attempted, [])
+  await away.close()
+
+  const back = await run(env)
+  assert.equal((await back.signing()).open.length, 0)
+  assert.deepEqual(attempted, ['queued'])
+})
+
 test('a service is replaced only once nothing is open there, or an admin gives that up', async t => {
   const { db, service, run } = host(t)
   const first = await run(documenso(1, 'a'))
