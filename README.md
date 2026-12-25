@@ -21,9 +21,11 @@ Members of the admin and viewer groups sign in with that role; the provider then
 
 To have holders sign agreements, run Documenso or DocuSeal and connect it on the Agreements page with its address and an API key. Make a template there for each agreement, with a text field for each value, named as that page lists them, and a signature for each signer. Name the holder's signer “Holder”, and give every other signer an email address. Whoever runs StartEquity can set the service, its address and its key in the environment instead (`SIGNING_*` in `.env.sample`), and nobody connects it in the app. StartEquity must be able to reach that address, and signers must be able to reach the one the service puts in its links. In Documenso, set each text field's overflow to Auto, so a long value isn't cut off.
 
-Keep the address the service puts in its links reachable until the agreements sent with it finish. When the environment names another installation, StartEquity finishes or stops the open agreements at the old one before it switches; an admin can give those up on the Agreements page.
+Keep the address the service puts in its links reachable until the agreements sent with it finish. When the environment names another installation, StartEquity finishes or stops the open agreements at the old one before it switches; an admin can give those up on the Agreements page. Give a fresh DocuSeal installation a different API key before routing the old address to it. DocuSeal accepts a cancellation by number only, even though StartEquity checks the record first.
 
 If upgrading from 0.1.23 with `SIGNING_SERVICE` and `SIGNING_ADDRESS` set, add `SIGNING_API_KEY` before starting 0.1.24. Use the key already connected to keep existing templates and agreements; the old connection did not store its address. Rotate the key after the first start.
+
+Before upgrading from 0.1.23 or 0.1.24 to 0.1.25, finish or stop open agreements on their original DocuSeal installation and wait until StartEquity has none open. StartEquity cannot verify their old IDs after upgrading. If already upgraded, check their outcome in DocuSeal and stop any old agreements that should no longer be signed there. On the Agreements page, choose **Start over** for a host-configured service or **Disconnect** and reconnect it for a manually configured one. Record verified signatures manually and reselect templates in plans and drafts. Signed PDFs already attached in StartEquity stay attached. Documenso needs no change.
 
 ## Develop
 
