@@ -230,13 +230,19 @@ export interface Signing {
   service?: {
     id: string
     kind: SigningServiceKind
-    /** Null follows the host's address for this provider. */
+    /** Null for a host-managed or unknown address. */
     address: string | null
-    /** Whether the server has an address for this connection. */
-    configured: boolean
   }
-  /** The service StartEquity is configured with, connected or not. */
-  provided?: SigningServiceKind
+  /** What the host configures. Without it, admins connect a service themselves. */
+  host?: {
+    /** Null when the host wants no service. */
+    kind: SigningServiceKind | null
+    available: boolean
+    /** Whether open agreements keep another service connected for now. */
+    superseded: boolean
+  }
+  /** IDs of the open agreements across all cap table lineages. */
+  open: number[]
   /** Each plan's default templates, by kind of security. */
   plans: Record<string, Partial<Record<SecurityKind, string>>>
   documents: SigningDocument[]
@@ -378,13 +384,17 @@ export abstract class ApiService {
     basedOn: number,
     signal: AbortSignal,
   ): Promise<OwnAgreement | null>
-  /** A null address connects to the host-configured provider. */
+  /** For the service already connected, replaces its key. */
   abstract connectSigning(
     kind: SigningServiceKind,
-    address: string | null,
+    address: string,
     apiKey: string,
   ): Promise<void>
-  abstract disconnectSigning(): Promise<void>
+  /** Refuses to disconnect another service or abandon an unlisted agreement. */
+  abstract disconnectSigning(
+    connectionId: string,
+    abandon: readonly number[],
+  ): Promise<void>
   abstract signingTemplates(): Promise<SigningTemplate[]>
   abstract readTemplate(
     id: string,
@@ -737,14 +747,20 @@ export class LiveApiService implements ApiService {
 
   connectSigning(
     kind: SigningServiceKind,
-    address: string | null,
+    address: string,
     apiKey: string,
   ): Promise<void> {
     return this.call('PUT', '/_api/signing/service', { kind, address, apiKey })
   }
 
-  disconnectSigning(): Promise<void> {
-    return this.call('DELETE', '/_api/signing/service')
+  disconnectSigning(
+    connectionId: string,
+    abandon: readonly number[],
+  ): Promise<void> {
+    return this.call('DELETE', '/_api/signing/service', {
+      connectionId,
+      abandon: abandon.length ? abandon : undefined,
+    })
   }
 
   signingTemplates(): Promise<SigningTemplate[]> {

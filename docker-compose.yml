@@ -26,6 +26,7 @@ services:
       OIDC_VIEWER_GROUPS: ${OIDC_VIEWER_GROUPS:-}
       SIGNING_SERVICE: ${SIGNING_SERVICE:-}
       SIGNING_ADDRESS: ${SIGNING_ADDRESS:-}
+      SIGNING_API_KEY: ${SIGNING_API_KEY:-}
     volumes:
       - data:/data
 

@@ -41,15 +41,11 @@ const KEY_HELP: Record<SigningServiceKind, string> = {
   template: `
     <header tuiHeader>
       <h2 tuiTitle [id]="context.id">
-        {{
-          current
-            ? 'Replace the API key'
-            : 'Connect ' + (provided ? names[provided] : 'a signing service')
-        }}
+        {{ current ? 'Replace the API key' : 'Connect a signing service' }}
       </h2>
     </header>
     <form tuiForm="m" [formGroup]="form" (submit.prevent)="submit()">
-      @if (!current && !provided) {
+      @if (!current) {
         <tui-textfield
           tuiChevron
           [stringify]="serviceName"
@@ -133,8 +129,6 @@ class ConnectDialog {
 
   protected readonly context = injectContext<TuiDialogContext<void, void>>()
   protected readonly current = this.signing.service()
-  protected readonly provided = this.signing.provided()
-  protected readonly names = SERVICE_NAMES
   protected readonly isMobile = inject(WA_IS_MOBILE)
   protected readonly kinds = Object.keys(SERVICE_NAMES) as SigningServiceKind[]
   protected readonly serviceName = (kind: SigningServiceKind) =>
@@ -143,20 +137,9 @@ class ConnectDialog {
 
   protected readonly saving = signal(false)
   protected readonly error = signal('')
-  /** Whether the address is StartEquity's own configuration. */
-  private readonly fixed = this.current
-    ? this.current.address === null
-    : !!this.provided
   protected readonly form = inject(NonNullableFormBuilder).group({
-    kind: [
-      this.current?.kind ??
-        this.provided ??
-        ('documenso' as SigningServiceKind),
-    ],
-    address: [
-      this.current?.address ?? '',
-      this.fixed ? [] : [required('Web address')],
-    ],
+    kind: [this.current?.kind ?? ('documenso' as SigningServiceKind)],
+    address: [this.current?.address ?? '', required('Web address')],
     apiKey: ['', required('API key')],
   })
 
@@ -168,7 +151,7 @@ class ConnectDialog {
     this.saving.set(true)
     this.error.set('')
     try {
-      await this.api.connectSigning(kind, this.fixed ? null : address, apiKey)
+      await this.api.connectSigning(kind, address, apiKey)
       this.signing.refresh()
       this.context.$implicit.complete()
     } catch (error) {

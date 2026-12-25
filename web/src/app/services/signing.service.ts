@@ -37,7 +37,8 @@ export class SigningService {
     const data = this.data()
     return data && (data.service ?? null)
   })
-  readonly provided = computed(() => this.data()?.provided)
+  readonly host = computed(() => this.data()?.host)
+  readonly open = computed(() => this.data()?.open ?? [])
   readonly plans = computed(() =>
     this.loaded.hasValue() ? this.loaded.value().plans : undefined,
   )
@@ -51,10 +52,7 @@ export class SigningService {
   /** The service's templates as they are now, for as long as the caller lives. */
   templates() {
     return resource({
-      params: () => {
-        const service = this.service()
-        return service?.configured ? service.id : undefined
-      },
+      params: () => this.service()?.id,
       loader: () => this.api.signingTemplates(),
     })
   }

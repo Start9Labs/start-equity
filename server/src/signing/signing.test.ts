@@ -134,7 +134,8 @@ const done = async (response: Response) =>
   assert.ok(response.ok, `${response.status} ${await response.clone().text()}`)
 
 interface Signing {
-  service?: { kind: string; address: string }
+  service?: { id: string; kind: string; address: string }
+  open: number[]
   plans: Record<string, Record<string, string>>
   documents: {
     securityId: string
@@ -664,7 +665,10 @@ describe('signing agreements', () => {
   })
 
   test('a service is disconnected once nothing waits to be signed', async () => {
-    const disconnect = () => call('DELETE', '/signing/service')
+    const { service: connected } = await json<Signing>('/signing')
+    assert.ok(connected)
+    const disconnect = () =>
+      call('DELETE', '/signing/service', { connectionId: connected.id })
     await refused(await disconnect(), 409, /waiting to be signed/)
     for (const id of ['sec-b', 'sec-d', 'sec-i'])
       await done(
@@ -730,12 +734,8 @@ describe('signing agreements', () => {
     service.down = false
     await eventually(async () => done(await disconnect()))
     assert.equal(await mine('sec-declined'), null)
-    const {
-      service: connected,
-      plans,
-      documents,
-    } = await json<Signing>('/signing')
-    assert.deepEqual([connected, plans], [undefined, {}])
+    const { service: after, plans, documents } = await json<Signing>('/signing')
+    assert.deepEqual([after, plans], [undefined, {}])
     assert.equal(
       documents.some(({ securityId }) =>
         ['sec-paused', 'sec-unsent'].includes(securityId),
@@ -771,10 +771,55 @@ describe('signing agreements', () => {
         note: 'x',
       }),
     )
+    const { service: connected } = await json<Signing>('/signing')
+    assert.ok(connected)
     await refused(
-      await call('DELETE', '/signing/service'),
+      await call('DELETE', '/signing/service', { connectionId: connected.id }),
       409,
       /waiting to be signed/,
+    )
+  })
+
+  test('a service gone for good is disconnected by abandoning its agreements', async () => {
+    const [{ id }] = await json<[{ id: string }]>('/signing/templates')
+    await done(await issue('sec-abandoned', draft({ agreement_template: id })))
+    await sentFor('sec-abandoned')
+    await eventually(async () =>
+      assert.equal((await json<Signing>('/signing')).open.length, 1),
+    )
+    const { service: connected, open } = await json<Signing>('/signing')
+    assert.ok(connected)
+    const connectionId = connected.id
+    await done(await issue('sec-later', draft({ agreement_template: id })))
+    await sentFor('sec-later')
+    service.down = true
+    await refused(
+      await call('DELETE', '/signing/service', { connectionId }),
+      409,
+      /waiting to be signed/,
+    )
+    await refused(
+      await call('DELETE', '/signing/service', { connectionId, abandon: open }),
+      409,
+      /open agreements changed/,
+    )
+    const { open: abandon } = await json<Signing>('/signing')
+    assert.equal(abandon.length, 2)
+    await done(
+      await call('DELETE', '/signing/service', { connectionId, abandon }),
+    )
+    const after = await json<Signing>('/signing')
+    assert.deepEqual([after.service, after.open], [undefined, []])
+    assert.deepEqual(await documentsOf('sec-abandoned'), [])
+    // Nothing is left to sign, so the holder accepts as if there had been no agreement.
+    assert.equal(await mine('sec-abandoned'), null)
+    await done(
+      await call(
+        'POST',
+        '/my-equity/acceptances',
+        { securityId: 'sec-abandoned', basedOn: (await latest()).seq },
+        dev,
+      ),
     )
   })
 })
