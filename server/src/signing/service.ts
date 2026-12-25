@@ -69,9 +69,7 @@ export function client(
 
   const request = async (method: string, path: string, body?: unknown) => {
     if (!base)
-      throw new SigningError(
-        `StartEquity is no longer configured with ${name}. Configure it again, or disconnect.`,
-      )
+      throw new SigningError(`StartEquity doesn't know where ${name} is`)
     let response: Response
     try {
       response = await fetch(`${base}${path}`, {

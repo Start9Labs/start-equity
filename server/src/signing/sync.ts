@@ -359,17 +359,16 @@ export function signingSync({
     })
     return running
   }
-  /** Whether the service has, or is about to have, a document to sign or stop. */
-  const hasWork = () => {
-    if (sending) return true
+  /** How many documents the service has, or is about to have, to sign or stop. */
+  const openCount = () => {
     const target = signingTargets(latest(), today())
     return store
       .unfinished()
-      .some(
+      .filter(
         document =>
           document.state !== 'sending' ||
           target(document)?.state === 'eligible',
-      )
+      ).length
   }
-  return { run, hasWork }
+  return { run, openCount, isSending: () => sending }
 }

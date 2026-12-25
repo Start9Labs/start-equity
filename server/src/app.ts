@@ -129,13 +129,14 @@ import { fileStore } from './files.ts'
 import { SigningError } from './signing/service.ts'
 import {
   connect as connectService,
+  isConnected,
   isServiceKind,
   signingAddress,
   signingStore,
   templateIdIn,
   templateRef,
   type Connect,
-  type ProvidedService,
+  type HostedSigning,
   type SigningDocument,
 } from './signing/store.ts'
 import {
@@ -390,7 +391,7 @@ export function createApp(
     files: documentsDir,
     sso,
     connect = connectService,
-    signingService,
+    hostedSigning,
     signingInterval = 60_000,
   }: {
     web?: string
@@ -399,7 +400,7 @@ export function createApp(
     files?: string
     sso?: { settings: SsoSettings; client: Sso }
     connect?: Connect
-    signingService?: ProvidedService | undefined
+    hostedSigning?: HostedSigning | undefined
     /** How often to ask the signing service about unsigned documents, in milliseconds. */
     signingInterval?: number
   } = {},
@@ -407,7 +408,7 @@ export function createApp(
   const files = documentsDir === undefined ? undefined : fileStore(documentsDir)
   const attempts = new Map<string, { count: number; reset: number }>()
   const drafts = draftStore(db)
-  const signing = signingStore(db, signingService)
+  const signing = signingStore(db)
   const repurchaseTerms = repurchaseTermsStore(db)
   const optionTerms = optionTermsStore(db)
   const rounds = roundStore(db)
@@ -859,7 +860,11 @@ export function createApp(
     }
   }
 
-  const { run: syncSigning, hasWork: hasSigningWork } = signingSync({
+  const {
+    run: syncSigning,
+    openCount: openAgreements,
+    isSending,
+  } = signingSync({
     store: signing,
     connect,
     latest,
@@ -867,9 +872,45 @@ export function createApp(
     transact: change => transact(db, change),
     accept: acceptSigned,
   })
-  setInterval(() => {
-    if (signing.hasUnfinished()) void syncSigning()
-  }, signingInterval).unref()
+  /** Whether the host configures something other than what is connected. */
+  const isSuperseded = () => {
+    if (!hostedSigning) return false
+    const current = signing.connection()
+    const { kind, settings } = hostedSigning
+    if (!kind) return !!current?.hosted
+    return !!settings && !(current && isConnected(current, settings))
+  }
+  /** Takes up the host's service, once no open agreement needs the one before it. */
+  const followHost = () => {
+    const settings = hostedSigning?.settings
+    if (!isSuperseded()) {
+      if (settings) signing.followHost(settings)
+      return
+    }
+    if (isSending() || openAgreements()) return
+    audit.write(record => {
+      const current = signing.connection()
+      if (current) {
+        signing.disconnect()
+        record(null, {
+          action: 'signing_service.disconnected',
+          label: current.hosted ? current.kind : current.address,
+        })
+      }
+      if (!settings) return
+      signing.connect(settings, true)
+      record(null, {
+        action: 'signing_service.connected',
+        label: settings.kind,
+      })
+    })
+  }
+  const tendSigning = async () => {
+    if (signing.hasUnfinished()) await syncSigning()
+    followHost()
+  }
+  followHost()
+  setInterval(() => void tendSigning(), signingInterval).unref()
 
   /** A closing's package once it folds and validates, or a 422 naming why not. */
   const prepareClosing = (
@@ -1018,7 +1059,7 @@ export function createApp(
       // Any change may outdate a document, or end the need for one.
       if (req.method !== 'GET')
         res.on('finish', () => {
-          if (signing.hasUnfinished()) void syncSigning()
+          void tendSigning()
         })
       next()
     })
@@ -2608,10 +2649,14 @@ export function createApp(
         service: connection && {
           id: connection.id,
           kind: connection.kind,
-          address: connection.storedAddress,
-          configured: !!connection.address,
+          address: connection.hosted ? null : connection.address,
         },
-        provided: signingService?.kind,
+        host: hostedSigning && {
+          kind: hostedSigning.kind,
+          available: !!hostedSigning.settings,
+          superseded: isSuperseded(),
+        },
+        open: openAgreements(),
         plans: signing.planDefaults(row?.lineage ?? 0),
         documents: row
           ? signing.documents(row.lineage).map(document => {
@@ -2623,11 +2668,17 @@ export function createApp(
       })
     })
     .put('/_api/signing/service', authenticate, admin, async (req, res) => {
+      if (hostedSigning) {
+        res.status(409).json({
+          error: 'The signing service is set up where StartEquity runs',
+        })
+        return
+      }
       const { kind, address, apiKey } = req.body ?? {}
-      const storedAddress = address === null ? null : signingAddress(address)
+      const at = signingAddress(address)
       if (
         !isServiceKind(kind) ||
-        storedAddress === undefined ||
+        !at ||
         typeof apiKey !== 'string' ||
         !apiKey.trim()
       ) {
@@ -2636,39 +2687,24 @@ export function createApp(
         })
         return
       }
-      const settings = { kind, address: storedAddress, apiKey: apiKey.trim() }
-      const at = signing.addressOf(settings)
-      if (!at) {
-        res
-          .status(400)
-          .json({ error: 'The host has not configured that signing service' })
-        return
-      }
+      const settings = { kind, address: at, apiKey: apiKey.trim() }
       const before = signing.connection()
-      if (
-        before &&
-        (before.kind !== kind || before.storedAddress !== storedAddress)
-      ) {
+      if (before && (before.kind !== kind || before.address !== at)) {
         res.status(409).json({ error: 'Disconnect the current service first' })
         return
       }
-      if (
-        !(await askService(res, () =>
-          connect({ ...settings, address: at }).templates(),
-        ))
-      )
-        return
+      if (!(await askService(res, () => connect(settings).templates()))) return
       const saved = audit.write(record => {
         if (before) {
           if (!signing.setKey(before, settings.apiKey)) return false
         } else if (signing.connection()) {
           return false
         } else {
-          signing.connect(settings)
+          signing.connect(settings, false)
         }
         record((req as Authed).user, {
           action: 'signing_service.connected',
-          label: storedAddress ?? kind,
+          label: at,
         })
         return true
       })
@@ -2681,7 +2717,14 @@ export function createApp(
       res.sendStatus(204)
     })
     .delete('/_api/signing/service', authenticate, admin, (req, res) => {
-      if (hasSigningWork()) {
+      if (isSending()) {
+        res.status(409).json({
+          error: 'An agreement is being sent. Try again in a moment.',
+        })
+        return
+      }
+      const open = openAgreements()
+      if (open && req.body?.abandon !== true) {
         res.status(409).json({
           error:
             'Some agreements are waiting to be signed. Stop them first, or wait until they are.',
@@ -2693,9 +2736,13 @@ export function createApp(
         signing.disconnect()
         record((req as Authed).user, {
           action: 'signing_service.disconnected',
-          label: current?.storedAddress ?? current?.kind,
+          label: current?.hosted ? current.kind : current?.address,
+          note: open
+            ? `Stopped following ${open} open agreement${open === 1 ? '' : 's'}`
+            : undefined,
         })
       })
+      followHost()
       res.sendStatus(204)
     })
     .get('/_api/signing/templates', authenticate, admin, async (_req, res) => {

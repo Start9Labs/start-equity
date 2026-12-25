@@ -13,6 +13,7 @@ import {
   TuiLabel,
   TuiLink,
   TuiLoader,
+  TuiNotification,
   TuiNotificationService,
   TuiTextfield,
   TuiTitle,
@@ -50,15 +51,13 @@ import { CONNECT, SERVICE_NAMES } from './connect'
                 <a tuiLink target="_blank" rel="noopener" [href]="address">
                   {{ address }}
                 </a>
-              } @else if (!service.configured) {
-                No longer configured by the host
               } @else {
-                Running beside StartEquity
+                Set up where StartEquity runs
               }
             </p>
           </hgroup>
           <aside tuiAccessories>
-            @if (service.configured) {
+            @if (!signing.host()) {
               <button
                 tuiButton
                 appearance="secondary"
@@ -74,10 +73,20 @@ import { CONNECT, SERVICE_NAMES } from './connect'
               size="s"
               (click)="disconnect()"
             >
-              Disconnect
+              {{ startsOver() ? 'Start over' : 'Disconnect' }}
             </button>
           </aside>
         </header>
+        @if (signing.host(); as host) {
+          @if (host.superseded) {
+            <div tuiNotification appearance="warning">
+              StartEquity is now set up to use
+              {{ host.kind ? names[host.kind] : 'no signing service' }}. It
+              switches once no agreement is open in {{ names[service.kind] }}:
+              {{ signing.open() }} still to be signed or stopped.
+            </div>
+          }
+        }
       </div>
       <div tuiCardLarge="compact" appearance="floating">
         <header tuiHeader="body-l">
@@ -144,20 +153,28 @@ import { CONNECT, SERVICE_NAMES } from './connect'
         </ul>
       </div>
     } @else if (signing.service() === null) {
-      @let provided = signing.provided();
+      @let host = signing.host();
       <tui-block-status size="l">
         <tui-icon tuiSlot="top" icon="@tui.signature" />
         <h2>Have holders sign their agreements</h2>
         <span>
-          Connect your own
-          {{ provided ? names[provided] : 'Documenso or DocuSeal' }}. When you
-          issue a security, StartEquity fills in its agreement there and the
-          holder accepts by signing it. Without one, holders accept in
-          StartEquity and you attach agreements yourself.
+          With your own Documenso or DocuSeal connected, StartEquity fills in a
+          security’s agreement there when you issue it, and the holder accepts
+          by signing it. Without one, holders accept in StartEquity and you
+          attach agreements yourself.
+          @if (host) {
+            <strong>
+              {{
+                host.kind
+                  ? names[host.kind] + ' isn’t available yet.'
+                  : 'The service is chosen where StartEquity runs.'
+              }}
+            </strong>
+          }
         </span>
-        <button tuiButton (click)="connect()">
-          Connect {{ provided ? names[provided] : 'a service' }}
-        </button>
+        @if (!host) {
+          <button tuiButton (click)="connect()">Connect a service</button>
+        }
       </tui-block-status>
     } @else if (signing.error(); as error) {
       <tui-block-status size="l">
@@ -191,6 +208,7 @@ import { CONNECT, SERVICE_NAMES } from './connect'
     TuiLink,
     TuiList,
     TuiLoader,
+    TuiNotification,
     TuiSelect,
     TuiTextfield,
     TuiTitle,
@@ -214,19 +232,35 @@ export default class Agreements {
     ),
   )
 
+  /** The host's own service comes back at once, as a new connection. */
+  protected readonly startsOver = computed(() => {
+    const host = this.signing.host()
+    return !!host?.available && !host.superseded
+  })
+
   protected connect() {
     this.dialogs.open(CONNECT).subscribe()
   }
 
   protected disconnect() {
+    const open = this.signing.open()
+    const kind = this.signing.service()?.kind
+    const name = kind ? SERVICE_NAMES[kind] : ''
+    const forgets = this.startsOver()
+      ? `StartEquity connects to ${name} again as if for the first time. Do this if its data was replaced. Plans and drafts forget their templates.`
+      : 'Plans and drafts forget their templates. The service keeps its templates and documents, and signed copies stay attached.'
+    const action = this.startsOver() ? 'Start over' : 'Disconnect'
     this.dialogs
       .open<boolean>(TUI_CONFIRM, {
-        label: 'Disconnect the signing service?',
+        label: open
+          ? `Give up ${open} open agreement${open === 1 ? '' : 's'}?`
+          : `${action}?`,
         size: 's',
         data: {
-          content:
-            'Plans and drafts forget their templates. The service keeps its templates and documents, and signed copies stay attached.',
-          yes: 'Disconnect',
+          content: open
+            ? `If ${name} still works, stop each one from its security’s page first, which ends its signing links. Otherwise StartEquity stops following them: people may still sign there, but it won’t be recorded. Holders can then accept without signing, or be sent a new agreement. ${forgets}`
+            : forgets,
+          yes: open ? `${action} anyway` : action,
           no: 'Cancel',
           appearance: ['primary-destructive', 'flat'],
         },
@@ -234,7 +268,7 @@ export default class Agreements {
       .pipe(filter(Boolean))
       .subscribe(() =>
         this.api
-          .disconnectSigning()
+          .disconnectSigning(!!open)
           .then(() => this.signing.refresh())
           .catch((error: Error) =>
             this.notifications

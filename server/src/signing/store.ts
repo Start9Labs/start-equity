@@ -30,37 +30,50 @@ export interface ServiceSettings {
   apiKey: string
 }
 
-/** Address changes must keep the same signing installation and data. */
-export type ProvidedService = Pick<ServiceSettings, 'kind' | 'address'>
-export function providedService(
+/** What the host says about signing. Without it, admins connect a service themselves. */
+export interface HostedSigning {
+  /** Null when the host wants none. */
+  kind: ServiceKind | null
+  /** Absent while the service can't be reached yet. */
+  settings?: ServiceSettings
+}
+
+export function hostedSigning(
   env: Record<string, string | undefined>,
-): ProvidedService | undefined {
+): HostedSigning | undefined {
   const kind = env['SIGNING_SERVICE']
-  const configured = env['SIGNING_ADDRESS']
-  if (!kind && !configured) return undefined
-  const address = signingAddress(configured)
-  if (!isServiceKind(kind) || !address)
-    throw new Error(
-      'SIGNING_SERVICE must be documenso or docuseal, and SIGNING_ADDRESS its HTTP or HTTPS address without credentials, a query, or a fragment',
-    )
-  return { kind, address }
+  const address = env['SIGNING_ADDRESS']
+  const apiKey = env['SIGNING_API_KEY']
+  if (!kind && !address && !apiKey) return undefined
+  if (kind === 'none' && !address && !apiKey) return { kind: null }
+  if (isServiceKind(kind)) {
+    if (!address && !apiKey) return { kind }
+    const at = signingAddress(address)
+    if (at && apiKey) return { kind, settings: { kind, address: at, apiKey } }
+  }
+  throw new Error(
+    'SIGNING_SERVICE must be none, documenso or docuseal. A service comes with both its SIGNING_ADDRESS, an HTTP or HTTPS address without credentials, a query, or a fragment, and its SIGNING_API_KEY, or with neither while it is unavailable',
+  )
 }
 
 export type Connect = (settings: ServiceSettings) => SigningService
 export const connect: Connect = ({ kind, address, apiKey }) =>
   SERVICES[kind](address, apiKey)
 
-type StoredConnection = Omit<ServiceSettings, 'address'> & {
-  id: string
-  address: string | null
-}
-
-/** The connected service. Its effective address is empty when it is no longer configured. */
+/** The connected service. Its address is empty until the host gives it again. */
 export interface Connection extends ServiceSettings {
   id: string
-  /** Null follows the host configuration for the stored kind. */
-  storedAddress: string | null
+  /** Whether the host configured it, rather than an admin. */
+  hosted: boolean
 }
+
+/** Whether the host's service is the one connected. It may have moved or changed its key, but not both at once. */
+export const isConnected = (
+  current: Connection,
+  { kind, address, apiKey }: ServiceSettings,
+) =>
+  current.kind === kind &&
+  (!current.address || current.address === address || current.apiKey === apiKey)
 
 /** Names a template with the connection it came from, so it can't be taken for another service's. */
 export const templateRef = (connectionId: string, templateId: string) =>
@@ -115,13 +128,7 @@ const documentOf = (row: {
     links: row.links && JSON.parse(row.links),
   }) as unknown as SigningDocument
 
-export function signingStore(db: DatabaseSync, provided?: ProvidedService) {
-  const addressOf = ({
-    kind,
-    address,
-  }: Pick<StoredConnection, 'kind' | 'address'>) =>
-    address ?? (kind === provided?.kind ? provided.address : undefined)
-
+export function signingStore(db: DatabaseSync) {
   const documents = (where: string, ...bindings: (string | number)[]) =>
     (
       db
@@ -130,25 +137,27 @@ export function signingStore(db: DatabaseSync, provided?: ProvidedService) {
     ).map(documentOf)
 
   return {
-    addressOf,
     connection(): Connection | undefined {
       const row = db
         .prepare(
-          'SELECT id, kind, address, api_key AS apiKey FROM signing_service',
+          `SELECT id, kind, coalesce(address, '') AS address, api_key AS apiKey, hosted
+           FROM signing_service`,
         )
-        .get() as unknown as StoredConnection | undefined
-      return (
-        row && {
-          ...row,
-          storedAddress: row.address,
-          address: addressOf(row) ?? '',
-        }
-      )
+        .get() as unknown as
+        (Omit<Connection, 'hosted'> & { hosted: number }) | undefined
+      return row && { ...row, hosted: row.hosted === 1 }
     },
-    connect({ kind, address, apiKey }: Omit<StoredConnection, 'id'>) {
+    connect({ kind, address, apiKey }: ServiceSettings, hosted: boolean) {
       db.prepare(
-        'INSERT INTO signing_service (singleton, id, kind, address, api_key) VALUES (1, ?, ?, ?, ?)',
-      ).run(randomUUID(), kind, address, apiKey)
+        'INSERT INTO signing_service (singleton, id, kind, address, api_key, hosted) VALUES (1, ?, ?, ?, ?, ?)',
+      ).run(randomUUID(), kind, address, apiKey, hosted ? 1 : 0)
+    },
+    /** Follows the connected service to where the host says it is now. */
+    followHost({ address, apiKey }: ServiceSettings) {
+      db.prepare(
+        `UPDATE signing_service SET address = ?1, api_key = ?2, hosted = 1
+         WHERE address IS NOT ?1 OR api_key <> ?2 OR hosted = 0`,
+      ).run(address, apiKey)
     },
     setKey({ id, apiKey: previousKey }: Connection, apiKey: string) {
       return db
@@ -157,10 +166,10 @@ export function signingStore(db: DatabaseSync, provided?: ProvidedService) {
         )
         .run(apiKey, id, previousKey).changes
     },
-    /** Forgets the service, its templates, and requests it holds no open document for. */
+    /** Forgets the service, its templates and every agreement still open there. */
     disconnect() {
       db.exec(
-        `UPDATE signing_document SET state = 'cancelled', problem = NULL WHERE state IN ('sending', 'declined');
+        `UPDATE signing_document SET state = 'cancelled', problem = NULL WHERE state IN ('sending', 'pending', 'cancelling', 'declined');
          DELETE FROM plan_agreement;
          DELETE FROM signing_service`,
       )

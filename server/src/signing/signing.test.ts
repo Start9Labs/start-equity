@@ -777,4 +777,33 @@ describe('signing agreements', () => {
       /waiting to be signed/,
     )
   })
+
+  test('a service gone for good is disconnected by abandoning its agreements', async () => {
+    const [{ id }] = await json<[{ id: string }]>('/signing/templates')
+    await done(await issue('sec-abandoned', draft({ agreement_template: id })))
+    await sentFor('sec-abandoned')
+    const openCount = async () =>
+      (await json<{ open: number }>('/signing')).open
+    await eventually(async () => assert.equal(await openCount(), 1))
+    service.down = true
+    await refused(
+      await call('DELETE', '/signing/service'),
+      409,
+      /waiting to be signed/,
+    )
+    await done(await call('DELETE', '/signing/service', { abandon: true }))
+    const after = await json<Signing & { open: number }>('/signing')
+    assert.deepEqual([after.service, after.open], [undefined, 0])
+    assert.deepEqual(await documentsOf('sec-abandoned'), [])
+    // Nothing is left to sign, so the holder accepts as if there had been no agreement.
+    assert.equal(await mine('sec-abandoned'), null)
+    await done(
+      await call(
+        'POST',
+        '/my-equity/acceptances',
+        { securityId: 'sec-abandoned', basedOn: (await latest()).seq },
+        dev,
+      ),
+    )
+  })
 })
