@@ -17,8 +17,10 @@ import {
   exerciseTermsKey,
   holderEquity,
   isAcceptance,
+  isDraftKind,
   isDraftValue,
   isIsoDate,
+  issuanceKind,
   isIssuance,
   isModificationReason,
   isObjectKind,
@@ -40,6 +42,8 @@ import {
   snapshot,
   terminate,
   TERMINATION_TYPES,
+  unaccepted,
+  type Document,
   type DraftValue,
   type IsoTermination,
   type Package,
@@ -115,13 +119,31 @@ import {
   SIGN_IN_LINK_MINUTES,
 } from './auth.ts'
 import { auditLog, userSubject, type AuditRecord } from './audit.ts'
-import { amendedIsoGrantTerms, shortenedExpirations } from './db.ts'
+import { amendedIsoGrantTerms, shortenedExpirations, transact } from './db.ts'
 import { draftStore, isDraftRevision } from './drafts.ts'
 import { optionTermsStore } from './option-terms.ts'
 import { repurchaseTermsStore } from './repurchase-terms.ts'
 import { exerciseStore } from './exercises.ts'
 import { roundStore } from './rounds.ts'
 import { fileStore } from './files.ts'
+import { SigningError } from './signing/service.ts'
+import {
+  connect as connectService,
+  isServiceKind,
+  signingAddress,
+  signingStore,
+  templateIdIn,
+  templateRef,
+  type Connect,
+  type ProvidedService,
+  type SigningDocument,
+} from './signing/store.ts'
+import {
+  agreementContents,
+  readTemplate,
+  signingSync,
+  signingView,
+} from './signing/sync.ts'
 import type { Mailer } from './mail.ts'
 import type { Sso, SsoPending, SsoSettings } from './sso.ts'
 import {
@@ -272,6 +294,20 @@ const draftEdit = (req: Request, res: Response) => {
 /** Rolls back a closing whose pro forma changed under it. */
 class RoundConflict extends Error {}
 
+/** Runs a request to the signing service, or answers 422 with why it failed. */
+const askService = async <T>(
+  res: Response,
+  work: () => Promise<T>,
+): Promise<{ done: T } | undefined> => {
+  try {
+    return { done: await work() }
+  } catch (error) {
+    if (!(error instanceof SigningError)) throw error
+    res.status(422).json({ error: error.message })
+    return undefined
+  }
+}
+
 const roundConflict = (res: Response) =>
   res
     .status(409)
@@ -284,22 +320,6 @@ const roundEdit = (req: Request, res: Response) => {
     return undefined
   }
   return { name: name.trim(), model }
-}
-
-const prepareDraft = (
-  pkg: Package,
-  id: string,
-  fields: DraftValue,
-  today: string,
-): { problem: string } | { issuance: SecurityIssuance; pkg: Package } => {
-  try {
-    const issuance = draftIssuance(pkg, id, fields)
-    const appended = prepareAppend(pkg, [issuance], today)
-    return 'problem' in appended ? appended : { issuance, pkg: appended.pkg }
-  } catch (error) {
-    if (error instanceof EngineError) return { problem: error.message }
-    throw error
-  }
 }
 
 const requestOrigin = (req: Request) => `${req.protocol}://${req.get('host')}`
@@ -369,17 +389,25 @@ export function createApp(
     publicOrigin,
     files: documentsDir,
     sso,
+    connect = connectService,
+    signingService,
+    signingInterval = 60_000,
   }: {
     web?: string
     mailer?: Mailer
     publicOrigin?: string
     files?: string
     sso?: { settings: SsoSettings; client: Sso }
+    connect?: Connect
+    signingService?: ProvidedService | undefined
+    /** How often to ask the signing service about unsigned documents, in milliseconds. */
+    signingInterval?: number
   } = {},
 ) {
   const files = documentsDir === undefined ? undefined : fileStore(documentsDir)
   const attempts = new Map<string, { count: number; reset: number }>()
   const drafts = draftStore(db)
+  const signing = signingStore(db, signingService)
   const repurchaseTerms = repurchaseTermsStore(db)
   const optionTerms = optionTermsStore(db)
   const rounds = roundStore(db)
@@ -704,7 +732,7 @@ export function createApp(
   const saveVersion = (
     pkg: Package,
     note: string,
-    user: number,
+    user: number | null,
     replaces: boolean,
   ) =>
     Number(
@@ -720,10 +748,10 @@ export function createApp(
     next: Package,
     transactions: readonly Transaction[],
     note: string,
-    user: User,
+    user: User | null,
     record: AuditRecord,
   ): SavedAppend => {
-    const seq = saveVersion(next, note, user.id, false)
+    const seq = saveVersion(next, note, user?.id ?? null, false)
     for (const tx of transactions) {
       record(user, {
         action: auditAction(tx),
@@ -737,6 +765,111 @@ export function createApp(
     }
     return { seq, package: next, transactions }
   }
+
+  /** Attaches a signed agreement and records its holder's acceptance in one version. */
+  const acceptSigned = (
+    document: SigningDocument,
+    pkg: Package,
+    issuance: SecurityIssuance,
+    signed: { name: string; bytes: Buffer }[],
+    signedOn: string,
+  ): string | undefined => {
+    if (!files) return 'Documents are not stored on this server'
+    const today = utcToday()
+    const earliest = issuance.date > signedOn ? issuance.date : signedOn
+    if (earliest > today) return 'Signed. It is recorded on the issue date.'
+    const accepted = acceptance(
+      { id: document.securityId, kind: issuanceKind(issuance) },
+      randomUUID(),
+      earliest,
+    )
+    const appended = prepareAppend(pkg, [accepted], today)
+    if ('problem' in appended) return appended.problem
+    const attached = prepareDocuments(
+      appended.pkg,
+      signed.map(({ name, bytes }): Document => ({
+        id: randomUUID(),
+        object_type: 'DOCUMENT',
+        path: `${issuance.custom_id.replace(/[\\/:\p{Cc}]/gu, '-')}/${name.replace(/\.pdf$/i, '').replace(/[\\/:\p{Cc}]/gu, '-')}.pdf`,
+        md5: files.put(bytes).md5,
+        related_objects: [
+          { object_type: issuance.object_type, object_id: issuance.id },
+        ],
+      })),
+    )
+    if (attached.problem !== undefined) return attached.problem
+    audit.write(record => {
+      const { seq } = saveAppend(
+        attached.pkg,
+        [accepted],
+        `${issuance.custom_id} accepted by signing its agreement`,
+        null,
+        record,
+      )
+      for (const doc of attached.added) {
+        record(null, {
+          action: 'document.added',
+          subject: String(doc.id),
+          label: documentName(doc),
+          packageSeq: seq,
+        })
+      }
+      signing.finish(document.id, 'signed')
+    })
+    return undefined
+  }
+
+  /** Why a security's holder can't be sent the template, as far as StartEquity can tell alone. */
+  const templateProblem = (
+    pkg: Package,
+    issuance: SecurityIssuance,
+    template: unknown,
+  ): string | undefined => {
+    if (
+      typeof template !== 'string' ||
+      templateIdIn(signing.connection(), template) === undefined
+    )
+      return 'The agreement’s template is no longer available. Choose another.'
+    const contents = agreementContents(pkg, issuance, [])
+    return 'problem' in contents ? contents.problem : undefined
+  }
+
+  const prepareDraft = (
+    pkg: Package,
+    id: string,
+    fields: DraftValue,
+    today: string,
+  ):
+    | { problem: string }
+    | {
+        issuance: SecurityIssuance
+        pkg: Package
+      } => {
+    try {
+      const issuance = draftIssuance(pkg, id, fields)
+      const appended = prepareAppend(pkg, [issuance], today)
+      if ('problem' in appended) return appended
+      const problem =
+        fields.agreement_template &&
+        templateProblem(appended.pkg, issuance, fields.agreement_template)
+      return problem ? { problem } : { ...appended, issuance }
+    } catch (error) {
+      if (error instanceof EngineError) return { problem: error.message }
+      throw error
+    }
+  }
+
+  const { run: syncSigning, hasWork: hasSigningWork } = signingSync({
+    store: signing,
+    connect,
+    latest,
+    today: utcToday,
+    transact: change => transact(db, change),
+    accept: acceptSigned,
+  })
+  setInterval(() => {
+    if (signing.hasUnfinished()) void syncSigning()
+  }, signingInterval).unref()
 
   /** A closing's package once it folds and validates, or a 422 naming why not. */
   const prepareClosing = (
@@ -881,6 +1014,14 @@ export function createApp(
       },
     )
     .use(express.json({ limit: '10mb' }))
+    .use('/_api', (req, res, next) => {
+      // Any change may outdate a document, or end the need for one.
+      if (req.method !== 'GET')
+        res.on('finish', () => {
+          if (signing.hasUnfinished()) void syncSigning()
+        })
+      next()
+    })
     .get('/_api/health', (_req, res) => {
       res.json({ ok: true })
     })
@@ -1381,6 +1522,12 @@ export function createApp(
       }
       if (!awaitingAcceptanceIds(row.package, securities).has(security.id)) {
         nothingToAccept(res)
+        return
+      }
+      if (signing.current(row.lineage, security.id)) {
+        res
+          .status(409)
+          .json({ error: 'Sign the security’s agreement to accept it' })
         return
       }
       const transactions = [acceptance(security, randomUUID(), today)]
@@ -2439,6 +2586,8 @@ export function createApp(
           after: prepared.issuance,
           packageSeq: seq,
         })
+        if (edit.fields.agreement_template)
+          signing.request(row.lineage, edit.id, edit.fields.agreement_template)
         return {
           seq,
           package: prepared.pkg,
@@ -2450,6 +2599,248 @@ export function createApp(
         return
       }
       res.json({ seq: saved.seq, issuance: prepared.issuance })
+    })
+    .get('/_api/signing', authenticate, admin, (_req, res) => {
+      const connection = signing.connection()
+      const row = latest()
+      const viewFor = signingView(row, utcToday())
+      res.set('Cache-Control', 'no-store').json({
+        service: connection && {
+          id: connection.id,
+          kind: connection.kind,
+          address: connection.storedAddress,
+          configured: !!connection.address,
+        },
+        provided: signingService?.kind,
+        plans: signing.planDefaults(row?.lineage ?? 0),
+        documents: row
+          ? signing.documents(row.lineage).map(document => {
+              const { id, securityId, documentId, problem } = document
+              const { state, links } = viewFor(document)
+              return { id, securityId, documentId, problem, state, links }
+            })
+          : [],
+      })
+    })
+    .put('/_api/signing/service', authenticate, admin, async (req, res) => {
+      const { kind, address, apiKey } = req.body ?? {}
+      const storedAddress = address === null ? null : signingAddress(address)
+      if (
+        !isServiceKind(kind) ||
+        storedAddress === undefined ||
+        typeof apiKey !== 'string' ||
+        !apiKey.trim()
+      ) {
+        res.status(400).json({
+          error: 'Expected a service, its web address and an API key',
+        })
+        return
+      }
+      const settings = { kind, address: storedAddress, apiKey: apiKey.trim() }
+      const at = signing.addressOf(settings)
+      if (!at) {
+        res
+          .status(400)
+          .json({ error: 'The host has not configured that signing service' })
+        return
+      }
+      const before = signing.connection()
+      if (
+        before &&
+        (before.kind !== kind || before.storedAddress !== storedAddress)
+      ) {
+        res.status(409).json({ error: 'Disconnect the current service first' })
+        return
+      }
+      if (
+        !(await askService(res, () =>
+          connect({ ...settings, address: at }).templates(),
+        ))
+      )
+        return
+      const saved = audit.write(record => {
+        if (before) {
+          if (!signing.setKey(before, settings.apiKey)) return false
+        } else if (signing.connection()) {
+          return false
+        } else {
+          signing.connect(settings)
+        }
+        record((req as Authed).user, {
+          action: 'signing_service.connected',
+          label: storedAddress ?? kind,
+        })
+        return true
+      })
+      if (!saved) {
+        res.status(409).json({
+          error: 'The signing service changed. Reload and try again.',
+        })
+        return
+      }
+      res.sendStatus(204)
+    })
+    .delete('/_api/signing/service', authenticate, admin, (req, res) => {
+      if (hasSigningWork()) {
+        res.status(409).json({
+          error:
+            'Some agreements are waiting to be signed. Stop them first, or wait until they are.',
+        })
+        return
+      }
+      audit.write(record => {
+        const current = signing.connection()
+        signing.disconnect()
+        record((req as Authed).user, {
+          action: 'signing_service.disconnected',
+          label: current?.storedAddress ?? current?.kind,
+        })
+      })
+      res.sendStatus(204)
+    })
+    .get('/_api/signing/templates', authenticate, admin, async (_req, res) => {
+      const connection = signing.connection()
+      if (!connection) {
+        res.json([])
+        return
+      }
+      const found = await askService(res, () => connect(connection).templates())
+      if (found)
+        res.json(
+          found.done.map(({ id, name }) => ({
+            id: templateRef(connection.id, id),
+            name,
+          })),
+        )
+    })
+    .get(
+      '/_api/signing/templates/:id/:kind',
+      authenticate,
+      admin,
+      async (req, res) => {
+        const connection = signing.connection()
+        const id = templateIdIn(connection, String(req.params['id']))
+        const kind = req.params['kind']
+        if (!connection || id === undefined || !isDraftKind(kind)) {
+          res.status(404).json({
+            error:
+              'The agreement’s template is no longer available. Choose another.',
+          })
+          return
+        }
+        const found = await askService(res, () =>
+          connect(connection).template(id),
+        )
+        if (!found) return
+        const reading = readTemplate(found.done, kind)
+        res.json(
+          'problem' in reading
+            ? { problem: reading.problem }
+            : {
+                fills: [...new Set(Object.values(reading.fields))],
+                left: reading.left,
+                others: reading.others.map(({ name, email }) => ({
+                  name,
+                  email,
+                })),
+              },
+        )
+      },
+    )
+    .put('/_api/plans/:id/agreement/:kind', authenticate, admin, (req, res) => {
+      const planId = String(req.params['id'])
+      const kind = req.params['kind']
+      const { basedOn, template, name } = req.body ?? {}
+      const row = latest()
+      if (!row || !inCurrentLineage(row, basedOn)) {
+        capTableConflict(res)
+        return
+      }
+      const plan = row.package.stockPlans.find(p => p.id === planId)
+      if (!plan || (kind !== 'stock' && kind !== 'equity_compensation')) {
+        res.status(404).json({ error: 'No such plan' })
+        return
+      }
+      if (
+        template !== null &&
+        (typeof template !== 'string' ||
+          templateIdIn(signing.connection(), template) === undefined)
+      ) {
+        res.status(422).json({
+          error:
+            'The agreement’s template is no longer available. Choose another.',
+        })
+        return
+      }
+      audit.write(record => {
+        signing.setPlanDefault(row.lineage, planId, kind, template)
+        record((req as Authed).user, {
+          action: 'plan_agreement.changed',
+          subject: planId,
+          label: plan.plan_name,
+          note: `${kind === 'stock' ? 'Stock' : 'Awards'}: ${template === null ? 'None' : String(name ?? '').slice(0, 200)}`,
+        })
+      })
+      res.sendStatus(204)
+    })
+    .get('/_api/securities/:id/agreement', authenticate, (req, res) => {
+      const row = latest()
+      const { user } = req as Authed
+      const id = String(req.params['id'])
+      const issuance = row && issuanceOf(row.package, id)
+      if (
+        !row ||
+        !issuance ||
+        issuance.stakeholder_id !== ownStakeholder(user, row.lineage)
+      ) {
+        res.status(404).json({ error: 'No such security of yours' })
+        return
+      }
+      if (String(row.seq) !== req.query['basedOn']) {
+        capTableConflict(res)
+        return
+      }
+      const document = signing.current(row.lineage, id)
+      const view = document && signingView(row, utcToday())(document)
+      res.set('Cache-Control', 'no-store').json(
+        document && view
+          ? {
+              state: view.state,
+              url: view.links?.find(link => link.holder)?.url ?? null,
+            }
+          : null,
+      )
+    })
+    .put('/_api/securities/:id/agreement', authenticate, admin, (req, res) => {
+      const { basedOn, template, name } = req.body ?? {}
+      const row = observedVersion(basedOn, res)
+      if (!row) return
+      const id = String(req.params['id'])
+      const issuance = issuanceOf(row.package, id)
+      if (!issuance || !unaccepted(row.package).includes(issuance)) {
+        res
+          .status(409)
+          .json({ error: 'The security isn’t awaiting acceptance' })
+        return
+      }
+      const problem =
+        template !== null && templateProblem(row.package, issuance, template)
+      if (problem) {
+        res.status(422).json({ error: problem })
+        return
+      }
+      audit.write(record => {
+        signing.withdraw(row.lineage, id)
+        if (template !== null) signing.request(row.lineage, id, template)
+        record((req as Authed).user, {
+          action: template === null ? 'agreement.stopped' : 'agreement.sent',
+          subject: id,
+          label: issuance.custom_id,
+          note:
+            template === null ? undefined : String(name ?? '').slice(0, 200),
+        })
+      })
+      res.sendStatus(204)
     })
     .get('/_api/rounds', authenticate, admin, (req, res) => {
       const row = latest()

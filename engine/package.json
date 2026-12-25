@@ -1,6 +1,6 @@
 {
   "name": "@start-equity/engine",
-  "version": "0.1.22",
+  "version": "0.1.23",
   "private": true,
   "type": "module",
   "main": "dist/index.js",
@@ -25,6 +25,10 @@
     "./option-terms": {
       "types": "./dist/option-terms.d.ts",
       "import": "./dist/option-terms.js"
+    },
+    "./agreement-fields": {
+      "types": "./dist/agreement-fields.d.ts",
+      "import": "./dist/agreement-fields.js"
     },
     "./repurchase": {
       "types": "./dist/repurchase.d.ts",

@@ -56,6 +56,7 @@ import {
   type InfoGroup,
   type InfoRow,
 } from '../../components/info-card'
+import { AgreementStatus } from '../../components/agreement-status'
 import { Iso } from '../../components/iso'
 import { rightText } from '../../components/repurchase-right'
 import { REPURCHASE_TERMS } from '../../components/repurchase-terms'
@@ -170,6 +171,7 @@ const typeLabel = ({ kind, instrumentType }: SecurityView): string =>
         @let mine = service.ownStakeholder() === security.stakeholderId;
         @let basedOn = service.viewSeq();
         @let todayView = service.asOf() === today;
+        @let agreement = toSign.hasValue() ? toSign.value() : undefined;
         @let canExercise =
           mine &&
           exercises.latest(security.id)?.status !== 'pending' &&
@@ -240,7 +242,17 @@ const typeLabel = ({ kind, instrumentType }: SecurityView): string =>
                   Exercise
                 </button>
               }
-              @if (pending) {
+              @if (pending && agreement?.url; as url) {
+                <a
+                  tuiButton
+                  size="s"
+                  target="_blank"
+                  rel="noopener"
+                  [href]="url"
+                >
+                  Sign to accept
+                </a>
+              } @else if (pending && agreement === null) {
                 <button tuiButton size="s" (click)="accept(security, basedOn)">
                   Accept
                 </button>
@@ -282,6 +294,34 @@ const typeLabel = ({ kind, instrumentType }: SecurityView): string =>
             {{ request.requestedAt.slice(0, 10) }}: {{ request.reason }}
           </div>
         }
+      }
+      @if (mine && pending && todayView) {
+        @if (toSign.error(); as error) {
+          <div tuiNotification appearance="negative">
+            {{ error.message }}
+          </div>
+        } @else if (agreement) {
+          <div tuiNotification appearance="info">
+            @if (agreement.url) {
+              You accept this security by signing its agreement. Once everyone
+              has signed, refresh this page to see it accepted.
+            } @else if (agreement.state === 'declined') {
+              This agreement is no longer open. Ask the company for a new one.
+            } @else {
+              The signing link isn’t ready. Refresh this page to check again.
+            }
+          </div>
+        } @else if (toSign.isLoading()) {
+          <tui-loader size="s" />
+        }
+      }
+      @if (admin) {
+        <app-agreement-status
+          [securityId]="security.id"
+          [kind]="security.kind"
+          [canSend]="pending"
+          (changed)="toSign.reload()"
+        />
       }
       <section [appInfoCard]="info()"></section>
 
@@ -565,6 +605,7 @@ const typeLabel = ({ kind, instrumentType }: SecurityView): string =>
     }
   `,
   imports: [
+    AgreementStatus,
     Documents,
     Iso,
     TuiButton,
@@ -608,6 +649,20 @@ export default class SecurityDetail {
   protected readonly security = computed(() =>
     this.service.securities()?.get(this.id()),
   )
+  protected readonly toSign = resource({
+    params: () => {
+      const security = this.security()
+      const basedOn = this.service.viewSeq()
+      return security?.awaitingAcceptance &&
+        security.stakeholderId === this.service.ownStakeholder() &&
+        this.service.asOf() === this.today &&
+        basedOn != null
+        ? { id: security.id, basedOn }
+        : undefined
+    },
+    loader: ({ params, abortSignal }) =>
+      this.api.ownAgreement(params.id, params.basedOn, abortSignal),
+  })
   protected readonly rightText = rightText
   protected readonly repurchase = computed(() => {
     const pkg = this.service.package()

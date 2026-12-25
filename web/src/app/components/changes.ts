@@ -54,6 +54,11 @@ const ACTIONS: Record<string, string> = {
   'security.exercised': 'Recorded an exercise of',
   'document.added': 'Added the document',
   'document.removed': 'Removed the document',
+  'signing_service.connected': 'Connected the signing service',
+  'signing_service.disconnected': 'Disconnected the signing service',
+  'agreement.sent': 'Sent an agreement to sign for',
+  'agreement.stopped': 'Stopped the agreement for',
+  'plan_agreement.changed': 'Changed the agreements of',
 }
 
 export const actionLabel = (action: string) => ACTIONS[action] ?? action

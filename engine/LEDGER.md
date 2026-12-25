@@ -427,6 +427,17 @@ issue.ts)
 **R-ACCEPT-6.** An accepted issuance's holder cannot be changed.
 (`modifyIssuance`, modify.ts)
 
+**R-ACCEPT-7.** While a security has an agreement to sign, its holder accepts by
+signing the current attempt, on terms that still match the security. If the
+holder or a value it shows changes, the attempt is replaced from the same
+template, never accepted. A removal suspends signing while the security is not outstanding;
+reversing it restores the agreement requirement unless an admin stopped it or
+disconnected the signing service.
+The acceptance is dated the day the last signer signed, or the issue date if
+later. An acceptance an admin records is unaffected, and ends the agreement.
+(`signingSync`, server/src/signing/sync.ts;
+`acceptSigned`, server/src/app.ts)
+
 ## 11. Terminations (TERM)
 
 **R-TERM-1.** A stakeholder status change to a `TERMINATION_*` status is a

@@ -41,8 +41,8 @@ From the repo root: `npm run check`, `npm test`.
   family or entities.
 - Heavy libraries load on demand: `await import('exceljs')`, `await import('fflate')`.
 - Engine features only lazy pages use are subpath exports, never re-exported from the engine's
-  root index: `@start-equity/engine/round`, `/closing`, `/report`, `/repurchase` and
-  `/option-terms`. Anything the root index re-exports lands in the initial bundle, since
+  root index: `@start-equity/engine/round`, `/closing`, `/report`, `/repurchase`,
+  `/option-terms` and `/agreement-fields`. Anything the root index re-exports lands in the initial bundle, since
   root services import it. Root code reaches a subpath with `await import(…)` or `import type`.
 - A form shows each value the engine refuses under its field. The engine says why each field's
   value is refused; the form derives those problems from its value signal, and each input binds

@@ -1,12 +1,17 @@
 import { NgTemplateOutlet } from '@angular/common'
 import { Component, computed, inject, signal } from '@angular/core'
-import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop'
+import {
+  takeUntilDestroyed,
+  toObservable,
+  toSignal,
+} from '@angular/core/rxjs-interop'
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
 import { ActivatedRoute, Router } from '@angular/router'
 import { WA_IS_MOBILE } from '@ng-web-apis/platform'
 import {
   defaultDraftWindows,
   draftFieldProblems,
+  draftIssuance,
   draftPriceLabel,
   emptyDraft,
   isIsoDate,
@@ -17,6 +22,7 @@ import {
   windowProblemText,
   type SecurityKind,
 } from '@start-equity/engine'
+import { agreementValues } from '@start-equity/engine/agreement-fields'
 import {
   optionExpiration,
   recordedOptionTerms,
@@ -48,7 +54,7 @@ import {
   TuiSelect,
 } from '@taiga-ui/kit'
 import { TuiCardLarge, TuiForm, TuiHeader } from '@taiga-ui/layout'
-import { map, merge, startWith } from 'rxjs'
+import { combineLatest, map, merge, startWith } from 'rxjs'
 import {
   EXERCISE_WINDOW_HELP,
   ExerciseWindow,
@@ -56,10 +62,12 @@ import {
   windowRows,
   windowsForm,
 } from '../../components/exercise-windows'
+import { TemplatePicker } from '../../components/template-picker'
 import { engineValidator } from '../../components/validators'
 import { hasDistinctOptionLabels } from '../../components/select-labels'
 import { CapTableService } from '../../services/cap-table.service'
 import { DraftsService } from '../../services/drafts.service'
+import { SigningService } from '../../services/signing.service'
 import { newEntityId } from '../../services/entity-id'
 import { COMPENSATION_TYPES, DRAFT_KINDS, ISSUANCE_TYPES } from './labels'
 const TIMINGS = { POST_MONEY: 'Post-money', PRE_MONEY: 'Pre-money' }
@@ -452,6 +460,22 @@ const label =
         </fieldset>
       </ng-template>
 
+      @if (signing.service() || fields().agreement_template) {
+        <app-template-picker
+          [control]="form.controls.agreement_template"
+          [kind]="kind"
+          [values]="agreementValues()"
+        />
+        <div tuiNotification appearance="info">
+          @if (fields().agreement_template) {
+            The holder accepts by signing it. You’ll find the signing link on
+            the security’s page.
+          } @else {
+            The holder accepts without signing an agreement.
+          }
+        </div>
+      }
+
       @if (
         (form.pristine || saved?.current === false) && saved?.problem;
         as problem
@@ -459,6 +483,11 @@ const label =
         @if (!shownByField(problem)) {
           <div tuiNotification appearance="warning">{{ problem }}</div>
         }
+      }
+      @if (!planAgreementReady()) {
+        <div tuiNotification appearance="info">
+          {{ signing.error() || 'Loading the plan’s agreement defaults.' }}
+        </div>
       }
       @if (error(); as error) {
         <div tuiNotification appearance="negative">{{ error }}</div>
@@ -480,7 +509,9 @@ const label =
           tuiButton
           appearance="secondary"
           type="button"
-          [disabled]="!!pending() || saved?.current === false"
+          [disabled]="
+            !!pending() || saved?.current === false || !planAgreementReady()
+          "
           [loading]="pending() === 'saving'"
           (click)="save()"
         >
@@ -488,7 +519,9 @@ const label =
         </button>
         <button
           tuiButton
-          [disabled]="!!pending() || saved?.current === false"
+          [disabled]="
+            !!pending() || saved?.current === false || !planAgreementReady()
+          "
           [loading]="pending() === 'issuing'"
         >
           Issue
@@ -506,6 +539,7 @@ const label =
     ExerciseWindow,
     NgTemplateOutlet,
     ReactiveFormsModule,
+    TemplatePicker,
     TuiButton,
     TuiButtonLoading,
     TuiCardLarge,
@@ -533,6 +567,7 @@ export class DraftForm {
   private readonly router = inject(Router)
   private readonly fb = inject(NonNullableFormBuilder)
   private readonly drafts = inject(DraftsService)
+  protected readonly signing = inject(SigningService)
   private readonly capTable = inject(CapTableService)
   private readonly params = inject(ActivatedRoute).snapshot.paramMap
   private readonly existing = this.drafts
@@ -611,8 +646,9 @@ export class DraftForm {
     timing: [this.initial.timing],
     mfn: [this.initial.mfn],
     seniority: [this.initial.seniority],
+    agreement_template: [this.initial.agreement_template ?? ''],
   })
-  private readonly fields = toSignal(
+  protected readonly fields = toSignal(
     this.form.valueChanges.pipe(
       startWith(null),
       map((): DraftValue => {
@@ -669,6 +705,43 @@ export class DraftForm {
         )
       }
     })
+  protected readonly agreementValues = computed(() => {
+    const pkg = this.capTable.package()
+    const fields = this.fields()
+    if (
+      !pkg ||
+      !fields.agreement_template ||
+      Object.keys(this.problems()).length
+    )
+      return undefined
+    try {
+      return agreementValues(pkg, draftIssuance(pkg, this.securityId, fields))
+    } catch {
+      return undefined
+    }
+  })
+  protected readonly planAgreementReady = signal(false)
+  private readonly planAgreement = combineLatest([
+    this.form.controls.stock_plan_id.valueChanges.pipe(
+      startWith(this.initial.stock_plan_id),
+    ),
+    toObservable(this.signing.plans),
+  ])
+    .pipe(takeUntilDestroyed())
+    .subscribe(([planId, plans]) => {
+      const { agreement_template } = this.form.controls
+      const usesDefault =
+        !!planId &&
+        (this.kind === 'stock' || this.kind === 'equity_compensation') &&
+        !agreement_template.dirty &&
+        !this.initial.agreement_template &&
+        (!this.saved || planId !== this.initial.stock_plan_id)
+      if (usesDefault && plans) {
+        const id = plans[planId]?.[this.kind] ?? ''
+        if (agreement_template.value !== id) agreement_template.setValue(id)
+      }
+      this.planAgreementReady.set(!usesDefault || plans !== undefined)
+    })
   protected readonly suggestedId = computed(() => {
     const pkg = this.capTable.package()
     return pkg
@@ -716,6 +789,7 @@ export class DraftForm {
   }
 
   protected save() {
+    if (!this.planAgreementReady()) return
     return this.run('saving', async () => {
       await this.drafts.save(this.edit())
       await this.router.navigate(['/drafts'])
@@ -733,7 +807,12 @@ export class DraftForm {
 
   protected issue() {
     tuiMarkControlAsTouchedAndValidate(this.form)
-    if (this.form.invalid || Object.keys(this.problems()).length) return
+    if (
+      !this.planAgreementReady() ||
+      this.form.invalid ||
+      Object.keys(this.problems()).length
+    )
+      return
     return this.run('issuing', async () => {
       const issuance = await this.capTable.issueDraft(this.edit())
       const asOf = this.capTable.asOf()
