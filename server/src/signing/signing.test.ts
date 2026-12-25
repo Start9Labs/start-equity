@@ -136,6 +136,7 @@ const done = async (response: Response) =>
 interface Signing {
   service?: { id: string; kind: string; address: string }
   open: number[]
+  stuck: boolean
   plans: Record<string, Record<string, string>>
   documents: {
     securityId: string
@@ -309,6 +310,7 @@ describe('signing agreements', () => {
     const read = (kind = 'stock') =>
       json(`/signing/templates/${encodeURIComponent(template)}/${kind}`)
     assert.deepEqual(await read(), {
+      name: 'Stock agreement',
       fills: ['holder_name', 'quantity'],
       left: [],
       others: [{ name: 'Company', email: 'boss@example.com' }],
@@ -351,6 +353,7 @@ describe('signing agreements', () => {
       signers: [{ ...holder, name: 'Anyone' }],
     }
     assert.deepEqual(await read(), {
+      name: 'Stock agreement',
       fills: ['quantity'],
       left: ['Job title'],
       others: [],
@@ -713,6 +716,7 @@ describe('signing agreements', () => {
         /can’t be reached/,
       ),
     )
+    assert.equal((await json<Signing>('/signing')).stuck, true)
     const unsent = await latest()
     await done(
       await call('POST', '/transactions', {
@@ -732,7 +736,13 @@ describe('signing agreements', () => {
       }),
     )
     service.down = false
-    await eventually(async () => done(await disconnect()))
+    await eventually(async () => {
+      const { open, stuck, documents } = await json<Signing>('/signing')
+      assert.deepEqual(open, [])
+      assert.ok(documents.find(d => d.securityId === 'sec-unsent')?.problem)
+      assert.equal(stuck, false)
+    })
+    await done(await disconnect())
     assert.equal(await mine('sec-declined'), null)
     const { service: after, plans, documents } = await json<Signing>('/signing')
     assert.deepEqual([after, plans], [undefined, {}])

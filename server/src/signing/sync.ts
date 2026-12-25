@@ -360,7 +360,7 @@ export function signingSync({
     return running
   }
   /** Includes eligible documents that have not been sent yet. */
-  const openIds = () => {
+  const openAgreements = () => {
     const target = signingTargets(latest(), today())
     return store
       .unfinished()
@@ -369,7 +369,6 @@ export function signingSync({
           document.state !== 'sending' ||
           target(document)?.state === 'eligible',
       )
-      .map(({ id }) => id)
   }
-  return { run, openIds, isSending: () => sending }
+  return { run, openAgreements, isSending: () => sending }
 }

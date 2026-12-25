@@ -43,9 +43,20 @@ export type DocumentStatus =
   /** Everyone has signed. */
   | { state: 'signed'; on: string }
 
+/** The folder in the service whose templates are the only ones offered, once it holds any. */
+export const TEMPLATE_FOLDER = 'StartEquity'
+
+/** Uses the existing template list only when the preferred list is empty. */
+export const templatesOr = (
+  preferred: TemplateSummary[],
+  fallback: () => Promise<TemplateSummary[]>,
+) => (preferred.length ? preferred : fallback())
+
 /** What StartEquity asks of a signing service, whichever it is. */
 export interface SigningService {
+  /** The templates in `TEMPLATE_FOLDER`, or the service's default list when missing or empty. */
   templates(): Promise<TemplateSummary[]>
+  /** Reads existing template references regardless of the picker filter. */
   template(id: string): Promise<TemplateDetails>
   /** Creates the document without emailing anyone. */
   send(request: SendRequest): Promise<SentDocument>

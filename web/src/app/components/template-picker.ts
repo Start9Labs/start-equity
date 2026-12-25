@@ -29,7 +29,9 @@ import { hasDistinctOptionLabels } from './select-labels'
     >
       <label tuiLabel>{{ label() }}</label>
       @let nativePicker =
-        isMobile && hasDistinctOptionLabels(ids(), templateName());
+        isMobile &&
+        ids().includes(chosen()) &&
+        hasDistinctOptionLabels(ids(), templateName());
       @if (nativePicker) {
         <select tuiSelect [formControl]="control()" [items]="ids()"></select>
       } @else {
@@ -107,10 +109,20 @@ export class TemplatePicker {
   protected readonly ids = computed(() => ['', ...this.byId().keys()])
   protected readonly templateName = computed(() => {
     const byId = this.byId()
-    const unknown = this.templates.isLoading()
-      ? 'Loading…'
-      : 'Unavailable template'
-    return (id: string) => (id ? (byId.get(id)?.name ?? unknown) : 'None')
+    const chosen = this.chosen()
+    const reading = this.reading.hasValue() ? this.reading.value() : undefined
+    const unknown =
+      this.templates.isLoading() || this.reading.isLoading()
+        ? 'Loading…'
+        : 'Unavailable template'
+    return (id: string) => {
+      if (!id) return 'None'
+      return (
+        byId.get(id)?.name ??
+        (id === chosen ? reading?.name : undefined) ??
+        unknown
+      )
+    }
   })
   protected readonly names = (fields: string[]) =>
     fields.map(agreementFieldLabel)
@@ -121,7 +133,7 @@ export class TemplatePicker {
   /** What the security says, once it says enough to check for missing values. */
   public readonly values = input<ReadonlyMap<string, string>>()
 
-  private readonly chosen = toSignal(
+  protected readonly chosen = toSignal(
     toObservable(this.control).pipe(
       switchMap(control => control.valueChanges.pipe(startWith(control.value))),
     ),

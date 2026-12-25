@@ -201,7 +201,7 @@ export interface SigningTemplate {
 }
 
 /** What StartEquity makes of a template, or what to change in it. */
-export type TemplateReading =
+export type TemplateReading = { name: string } & (
   | { problem: string }
   | {
       /** The names of StartEquity's fields it fills in. */
@@ -211,6 +211,7 @@ export type TemplateReading =
       /** Who signs besides the holder. */
       others: { name: string; email: string }[]
     }
+)
 
 export interface SigningDocument {
   id: number
@@ -243,6 +244,8 @@ export interface Signing {
   }
   /** IDs of the open agreements across all cap table lineages. */
   open: number[]
+  /** Whether the last try at one of them failed. */
+  stuck: boolean
   /** Each plan's default templates, by kind of security. */
   plans: Record<string, Partial<Record<SecurityKind, string>>>
   documents: SigningDocument[]
