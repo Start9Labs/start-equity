@@ -230,7 +230,7 @@ export interface Signing {
   service?: {
     id: string
     kind: SigningServiceKind
-    /** Null when the host configures it. */
+    /** Null for a host-managed or unknown address. */
     address: string | null
   }
   /** What the host configures. Without it, admins connect a service themselves. */
@@ -241,8 +241,8 @@ export interface Signing {
     /** Whether open agreements keep another service connected for now. */
     superseded: boolean
   }
-  /** How many agreements are open at the service. */
-  open: number
+  /** IDs of the open agreements across all cap table lineages. */
+  open: number[]
   /** Each plan's default templates, by kind of security. */
   plans: Record<string, Partial<Record<SecurityKind, string>>>
   documents: SigningDocument[]
@@ -390,8 +390,11 @@ export abstract class ApiService {
     address: string,
     apiKey: string,
   ): Promise<void>
-  /** `abandon` also gives up the agreements still open there. */
-  abstract disconnectSigning(abandon: boolean): Promise<void>
+  /** Refuses to disconnect another service or abandon an unlisted agreement. */
+  abstract disconnectSigning(
+    connectionId: string,
+    abandon: readonly number[],
+  ): Promise<void>
   abstract signingTemplates(): Promise<SigningTemplate[]>
   abstract readTemplate(
     id: string,
@@ -750,8 +753,14 @@ export class LiveApiService implements ApiService {
     return this.call('PUT', '/_api/signing/service', { kind, address, apiKey })
   }
 
-  disconnectSigning(abandon: boolean): Promise<void> {
-    return this.call('DELETE', '/_api/signing/service', { abandon })
+  disconnectSigning(
+    connectionId: string,
+    abandon: readonly number[],
+  ): Promise<void> {
+    return this.call('DELETE', '/_api/signing/service', {
+      connectionId,
+      abandon: abandon.length ? abandon : undefined,
+    })
   }
 
   signingTemplates(): Promise<SigningTemplate[]> {

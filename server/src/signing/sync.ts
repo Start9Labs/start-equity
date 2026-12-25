@@ -204,11 +204,6 @@ export function signingSync({
   const targetNow = (document: SigningDocument) =>
     signingTargets(latest(), today())(document)
 
-  const isCurrent = ({ id, lineage, securityId, state }: SigningDocument) => {
-    const current = store.current(lineage, securityId)
-    return current?.id === id && current.state === state
-  }
-
   let sending = false
   const send = async (
     signing: SigningService,
@@ -217,9 +212,9 @@ export function signingSync({
   ) => {
     /** The security to send for, unless nobody should sign or signing is paused. */
     const target = () => {
-      if (!isCurrent(document)) return undefined
+      if (!store.hasState(document)) return undefined
       const want = targetNow(document)
-      if (!want) store.finish(document.id, 'cancelled')
+      if (!want) store.finish(document, 'cancelled')
       return want?.state === 'eligible' ? want : undefined
     }
     if (!target()) return
@@ -241,8 +236,8 @@ export function signingSync({
     ])
     if ('problem' in contents) throw new SigningError(contents.problem)
     sending = true
-    const { id, links } = await signing
-      .send({
+    try {
+      const { id, links } = await signing.send({
         template,
         reference: issuance.custom_id,
         signers: [{ id: holderSigner, ...contents.holder }, ...others],
@@ -253,21 +248,24 @@ export function signingSync({
           ]),
         ),
       })
-      .finally(() => (sending = false))
-    store.sent(document.id, id, contents, [
-      { name: 'Holder', url: links[holderSigner]!, holder: true },
-      ...others.map(({ id, name }) => ({
-        name,
-        url: links[id]!,
-        holder: false,
-      })),
-    ])
+      store.sent(document.id, id, contents, [
+        { name: 'Holder', url: links[holderSigner]!, holder: true },
+        ...others.map(({ id, name }) => ({
+          name,
+          url: links[id]!,
+          holder: false,
+        })),
+      ])
+    } finally {
+      sending = false
+    }
   }
 
   const cancel = async (signing: SigningService, document: SigningDocument) => {
+    if (!store.hasState(document)) return
     const { state } = await signing.cancel(document.documentId!)
     store.finish(
-      document.id,
+      document,
       'cancelled',
       state === 'signed'
         ? 'An earlier agreement was signed before it could be stopped. It wasn’t recorded.'
@@ -276,7 +274,7 @@ export function signingSync({
   }
 
   const reconcile = (document: SigningDocument) => {
-    if (!isCurrent(document)) return undefined
+    if (!store.hasState(document)) return undefined
     const { lineage, securityId, template } = document
     const want = targetNow(document)
     if (want?.state === 'eligible' && want.accurate) return want
@@ -292,7 +290,7 @@ export function signingSync({
     const status = await signing.status(document.documentId!)
     if (!reconcile(document)) return
     if (status.state === 'declined') {
-      store.finish(document.id, 'declined')
+      store.finish(document, 'declined')
     } else if (status.state === 'signed') {
       const files = await signing.signed(document.documentId!)
       const want = reconcile(document)
@@ -318,7 +316,9 @@ export function signingSync({
     const tried = new Set<string>()
     const key = ({ id, state }: SigningDocument) => `${id}:${state}`
     const remaining = () =>
-      store.unfinished().filter(document => !tried.has(key(document)))
+      store.connection()?.id === connection.id
+        ? store.unfinished().filter(document => !tried.has(key(document)))
+        : []
     for (let batch = remaining(); batch.length; batch = remaining()) {
       for (const document of batch) {
         tried.add(key(document))
@@ -359,8 +359,8 @@ export function signingSync({
     })
     return running
   }
-  /** How many documents the service has, or is about to have, to sign or stop. */
-  const openCount = () => {
+  /** Includes eligible documents that have not been sent yet. */
+  const openIds = () => {
     const target = signingTargets(latest(), today())
     return store
       .unfinished()
@@ -368,7 +368,8 @@ export function signingSync({
         document =>
           document.state !== 'sending' ||
           target(document)?.state === 'eligible',
-      ).length
+      )
+      .map(({ id }) => id)
   }
-  return { run, openCount, isSending: () => sending }
+  return { run, openIds, isSending: () => sending }
 }

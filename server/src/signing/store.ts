@@ -67,13 +67,13 @@ export interface Connection extends ServiceSettings {
   hosted: boolean
 }
 
-/** Whether the host's service is the one connected. It may have moved or changed its key, but not both at once. */
+/** Matches a connection by kind and either its address or its key. */
 export const isConnected = (
   current: Connection,
   { kind, address, apiKey }: ServiceSettings,
 ) =>
   current.kind === kind &&
-  (!current.address || current.address === address || current.apiKey === apiKey)
+  (current.address === address || current.apiKey === apiKey)
 
 /** Names a template with the connection it came from, so it can't be taken for another service's. */
 export const templateRef = (connectionId: string, templateId: string) =>
@@ -159,17 +159,17 @@ export function signingStore(db: DatabaseSync) {
          WHERE address IS NOT ?1 OR api_key <> ?2 OR hosted = 0`,
       ).run(address, apiKey)
     },
-    setKey({ id, apiKey: previousKey }: Connection, apiKey: string) {
+    setManualKey({ id, apiKey: previousKey }: Connection, apiKey: string) {
       return db
         .prepare(
-          'UPDATE signing_service SET api_key = ? WHERE id = ? AND api_key = ?',
+          'UPDATE signing_service SET api_key = ?, hosted = 0 WHERE id = ? AND api_key = ?',
         )
         .run(apiKey, id, previousKey).changes
     },
     /** Forgets the service, its templates and every agreement still open there. */
     disconnect() {
       db.exec(
-        `UPDATE signing_document SET state = 'cancelled', problem = NULL WHERE state IN ('sending', 'pending', 'cancelling', 'declined');
+        `UPDATE signing_document SET state = 'cancelled', problem = NULL WHERE ${UNFINISHED} OR state = 'declined';
          DELETE FROM plan_agreement;
          DELETE FROM signing_service`,
       )
@@ -249,14 +249,19 @@ export function signingStore(db: DatabaseSync) {
          WHERE id = ?`,
       ).run(documentId, JSON.stringify(sent), JSON.stringify(links), id)
     },
+    hasState: ({ id, state }: SigningDocument) =>
+      !!db
+        .prepare('SELECT 1 FROM signing_document WHERE id = ? AND state = ?')
+        .get(id, state),
+    /** Ignores replies to work the app has stopped following. */
     finish(
-      id: number,
+      { id, state: previous }: SigningDocument,
       state: 'signed' | 'declined' | 'cancelled',
       problem: string | null = null,
     ) {
       db.prepare(
-        'UPDATE signing_document SET state = ?, problem = ? WHERE id = ?',
-      ).run(state, problem, id)
+        'UPDATE signing_document SET state = ?, problem = ? WHERE id = ? AND state = ?',
+      ).run(state, problem, id, previous)
     },
     setProblem({ id, state }: SigningDocument, problem: string | null) {
       db.prepare(

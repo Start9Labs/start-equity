@@ -23,6 +23,8 @@ To have holders sign agreements, run Documenso or DocuSeal and connect it on the
 
 Keep the address the service puts in its links reachable until the agreements sent with it finish. When the environment names another installation, StartEquity finishes or stops the open agreements at the old one before it switches; an admin can give those up on the Agreements page.
 
+If upgrading from 0.1.23 with `SIGNING_SERVICE` and `SIGNING_ADDRESS` set, add `SIGNING_API_KEY` before starting 0.1.24. Use the key already connected to keep existing templates and agreements; the old connection did not store its address. Rotate the key after the first start.
+
 ## Develop
 
 See [AGENTS.md](AGENTS.md).

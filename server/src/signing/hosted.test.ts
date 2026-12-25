@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import type { AddressInfo } from 'node:net'
+import type { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 import { referenceCompany } from '@start-equity/engine/fixture/reference-company'
 import { createApp } from '../app.ts'
 import { setUser } from '../auth.ts'
 import { openDatabase } from '../db.ts'
-import { SigningError } from './service.ts'
-import { connect, hostedSigning } from './store.ts'
+import { SigningError, type DocumentStatus } from './service.ts'
+import { connect, hostedSigning, templateRef } from './store.ts'
 
 const PASSWORD = 'correct horse battery'
 const documenso = (port: number, apiKey: string) => ({
@@ -22,7 +23,10 @@ const docuseal = {
 function host(t: TestContext) {
   const db = openDatabase(':memory:')
   setUser(db, 'admin', PASSWORD, 'admin')
-  const service = { down: false }
+  const service = {
+    down: false,
+    cancel: undefined as ((id: string) => Promise<DocumentStatus>) | undefined,
+  }
   /** Restarts the app with this environment. */
   const run = async (env: Record<string, string>) => {
     const app = createApp(db, {
@@ -30,7 +34,8 @@ function host(t: TestContext) {
       connect: settings => ({
         ...connect(settings),
         templates: async () => [{ id: '1', name: settings.address }],
-        async cancel() {
+        async cancel(id) {
+          if (service.cancel) return service.cancel(id)
           if (service.down) throw new SigningError('down')
           return { state: 'declined' }
         },
@@ -117,6 +122,13 @@ test('the host’s service is connected by itself, and followed when it moves or
   assert.equal((await none.signing()).service, undefined)
 })
 
+function queueCancellation(db: DatabaseSync, connectionId: string, id: string) {
+  db.prepare(
+    `INSERT INTO signing_document (lineage, security_id, template, state, document_id)
+     VALUES (1, ?, ?, 'cancelling', ?)`,
+  ).run(id, templateRef(connectionId, '1'), id)
+}
+
 test('a service is replaced only once nothing is open there, or an admin gives that up', async t => {
   const { db, service, run } = host(t)
   const first = await run(documenso(1, 'a'))
@@ -125,37 +137,40 @@ test('a service is replaced only once nothing is open there, or an admin gives t
     note: 'Imported',
   })
   assert.equal(status, 200)
-  const open = () =>
-    db
-      .prepare(
-        `INSERT INTO signing_document (lineage, security_id, template, state, document_id)
-         VALUES (1, 'gone', 'x', 'cancelling', 'd')`,
-      )
-      .run()
+  const { service: connected } = await first.signing()
   await first.close()
 
   service.down = true
-  open()
+  queueCancellation(db, connected.id, 'gone')
   const waiting = await run(docuseal)
   const before = await waiting.signing()
   assert.deepEqual(
-    [before.service.kind, before.host.superseded, before.open],
+    [before.service.kind, before.host.superseded, before.open.length],
     ['documenso', true, 1],
   )
-  assert.equal((await waiting.call('DELETE', '/signing/service')).status, 409)
+  const disconnect = { connectionId: before.service.id }
   assert.equal(
-    (await waiting.call('DELETE', '/signing/service', { abandon: true }))
-      .status,
+    (await waiting.call('DELETE', '/signing/service', disconnect)).status,
+    409,
+  )
+  const abandon = { ...disconnect, abandon: before.open }
+  assert.equal(
+    (await waiting.call('DELETE', '/signing/service', abandon)).status,
     204,
   )
   const after = await waiting.signing()
   assert.deepEqual(
     [after.service.kind, after.host.superseded, after.open],
-    ['docuseal', false, 0],
+    ['docuseal', false, []],
   )
+  assert.equal(
+    (await waiting.call('DELETE', '/signing/service', abandon)).status,
+    409,
+  )
+  assert.equal((await waiting.signing()).service.id, after.service.id)
   await waiting.close()
 
-  open()
+  queueCancellation(db, after.service.id, 'next')
   const back = await run(documenso(1, 'a'))
   assert.equal((await back.signing()).service.kind, 'docuseal')
   service.down = false
@@ -194,6 +209,92 @@ test('a service an admin connected stays when the host wants none', async t => {
     kind: 'docuseal',
     address: null,
   })
+})
+
+test('an abandoned connection does not act on queued stops or late cancellation replies', async t => {
+  const { db, service, run } = host(t)
+  const app = await run(documenso(1, 'a'))
+  assert.equal(
+    (
+      await app.call('PUT', '/package', {
+        package: referenceCompany,
+        note: 'Imported',
+      })
+    ).status,
+    200,
+  )
+  const { service: connected } = await app.signing()
+  const started = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const attempted: string[] = []
+  service.cancel = async id => {
+    attempted.push(id)
+    started.resolve()
+    await release.promise
+    return { state: 'signed', on: '2025-01-01' }
+  }
+  queueCancellation(db, connected.id, 'first')
+  queueCancellation(db, connected.id, 'second')
+  try {
+    await app.call('DELETE', '/account/sessions')
+    await started.promise
+    const { open } = await app.signing()
+    assert.equal(
+      (
+        await app.call('DELETE', '/signing/service', {
+          connectionId: connected.id,
+          abandon: open,
+        })
+      ).status,
+      204,
+    )
+  } finally {
+    release.resolve()
+  }
+  assert.deepEqual((await app.signing()).documents, [])
+  assert.deepEqual(attempted, ['first'])
+})
+
+test('an admin can rotate the key once the host stops configuring signing', async t => {
+  const { run } = host(t)
+  const first = await run(documenso(1, 'a'))
+  const {
+    service: { id },
+  } = await first.signing()
+  await first.close()
+
+  const manual = await run({})
+  assert.deepEqual((await manual.signing()).service, {
+    id,
+    kind: 'documenso',
+    address: 'http://sign:1',
+  })
+  assert.equal(
+    (
+      await manual.call('PUT', '/signing/service', {
+        kind: 'documenso',
+        address: 'http://sign:1',
+        apiKey: 'b',
+      })
+    ).status,
+    204,
+  )
+  await manual.close()
+  const none = await run({ SIGNING_SERVICE: 'none' })
+  assert.equal((await none.signing()).service.id, id)
+})
+
+test('an upgraded connection with no saved address matches only its previous key', async t => {
+  for (const key of ['old', 'new']) {
+    const { db, run } = host(t)
+    db.exec(
+      `INSERT INTO signing_service (singleton, id, kind, api_key, hosted)
+       VALUES (1, 'legacy', 'documenso', 'old', 1)`,
+    )
+    const app = await run(documenso(1, key))
+    assert.equal((await app.signing()).service.id === 'legacy', key === 'old')
+    await app.close()
+  }
 })
 
 test('the environment names a whole service, an unavailable one, none, or says nothing', () => {

@@ -33,7 +33,7 @@ import {
 } from '@taiga-ui/layout'
 import { filter } from 'rxjs'
 import { TemplatePicker } from '../../components/template-picker'
-import { ApiService } from '../../services/api.service'
+import { ApiService, type SigningServiceKind } from '../../services/api.service'
 import { SigningService } from '../../services/signing.service'
 import { DRAFT_KINDS } from '../drafts/labels'
 import { CONNECT, SERVICE_NAMES } from './connect'
@@ -51,13 +51,15 @@ import { CONNECT, SERVICE_NAMES } from './connect'
                 <a tuiLink target="_blank" rel="noopener" [href]="address">
                   {{ address }}
                 </a>
-              } @else {
+              } @else if (signing.host()) {
                 Set up where StartEquity runs
+              } @else {
+                The service’s address is not configured
               }
             </p>
           </hgroup>
           <aside tuiAccessories>
-            @if (!signing.host()) {
+            @if (!signing.host() && service.address) {
               <button
                 tuiButton
                 appearance="secondary"
@@ -71,7 +73,7 @@ import { CONNECT, SERVICE_NAMES } from './connect'
               tuiButton
               appearance="flat-destructive"
               size="s"
-              (click)="disconnect()"
+              (click)="disconnect(service.id, service.kind)"
             >
               {{ startsOver() ? 'Start over' : 'Disconnect' }}
             </button>
@@ -83,7 +85,7 @@ import { CONNECT, SERVICE_NAMES } from './connect'
               StartEquity is now set up to use
               {{ host.kind ? names[host.kind] : 'no signing service' }}. It
               switches once no agreement is open in {{ names[service.kind] }}:
-              {{ signing.open() }} still to be signed or stopped.
+              {{ signing.open().length }} still to be signed or stopped.
             </div>
           }
         }
@@ -232,24 +234,29 @@ export default class Agreements {
     ),
   )
 
-  /** The host's own service comes back at once, as a new connection. */
   protected readonly startsOver = computed(() => {
     const host = this.signing.host()
     return !!host?.available && !host.superseded
   })
 
+  constructor() {
+    this.signing.refresh()
+  }
+
   protected connect() {
     this.dialogs.open(CONNECT).subscribe()
   }
 
-  protected disconnect() {
-    const open = this.signing.open()
-    const kind = this.signing.service()?.kind
-    const name = kind ? SERVICE_NAMES[kind] : ''
-    const forgets = this.startsOver()
-      ? `StartEquity connects to ${name} again as if for the first time. Do this if its data was replaced. Plans and drafts forget their templates.`
-      : 'Plans and drafts forget their templates. The service keeps its templates and documents, and signed copies stay attached.'
-    const action = this.startsOver() ? 'Start over' : 'Disconnect'
+  protected disconnect(connectionId: string, kind: SigningServiceKind) {
+    const abandon = this.signing.open()
+    const open = abandon.length
+    const name = SERVICE_NAMES[kind]
+    const startsOver = this.startsOver()
+    const action = startsOver ? 'Start over' : 'Disconnect'
+    const result = startsOver
+      ? `StartEquity connects to ${name} again as if for the first time. Do this if its signing data was replaced.`
+      : 'The service keeps its templates and documents.'
+    const forgets = `${result} Plans lose their default templates. Drafts using these templates need a different template or no template. Signed copies stay attached.`
     this.dialogs
       .open<boolean>(TUI_CONFIRM, {
         label: open
@@ -268,13 +275,13 @@ export default class Agreements {
       .pipe(filter(Boolean))
       .subscribe(() =>
         this.api
-          .disconnectSigning(!!open)
-          .then(() => this.signing.refresh())
+          .disconnectSigning(connectionId, abandon)
           .catch((error: Error) =>
             this.notifications
               .open(error.message, { appearance: 'negative', label: 'Failed' })
               .subscribe(),
-          ),
+          )
+          .finally(() => this.signing.refresh()),
       )
   }
 }
