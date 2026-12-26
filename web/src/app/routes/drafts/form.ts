@@ -20,7 +20,6 @@ import {
   isTerminationType,
   suggestedCustomId,
   withTransactions,
-  type DraftValue,
   windowProblemText,
   type SecurityKind,
 } from '@start-equity/engine'
@@ -671,7 +670,7 @@ export class DraftForm {
   protected readonly fields = toSignal(
     this.form.valueChanges.pipe(
       startWith(null),
-      map((): DraftValue => {
+      map(() => {
         const { date, expiration_date, vesting_start, windows, ...fields } =
           this.form.getRawValue()
         return {
