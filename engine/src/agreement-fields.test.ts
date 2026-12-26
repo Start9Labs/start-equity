@@ -7,7 +7,6 @@ import {
   agreementFieldNamed,
   agreementValues,
   amendmentValues,
-  changesLeftOut,
   isAgreementField,
 } from './agreement-fields.ts'
 import { draftTransactions, emptyDraft, type DraftValue } from './draft.ts'
@@ -252,7 +251,7 @@ test('R-AMEND-1: only the terms an agreement showed count, not the parties’ de
   )
 })
 
-test('an amendment names each change, and one effective date only when they share it', () => {
+test('R-AMEND-2: an amendment quotes each term exactly and each term’s effective date', () => {
   const quantity = { name: 'quantity', before: '1,000', after: '1,200' }
   const schedule = {
     name: 'vesting_schedule',
@@ -267,7 +266,7 @@ test('an amendment names each change, and one effective date only when they shar
   )
   assert.equal(
     both.get('changes'),
-    'Quantity changes from “1,000” to “1,200”, effective February 1, 2026. Vesting schedule changes from “All after 12 months” to nothing, effective March 1, 2026.',
+    'Quantity changes from “1,000” to “1,200”, effective February 1, 2026. Vesting schedule changes from “All after 12 months.” to nothing, effective March 1, 2026.',
   )
   assert.equal(both.has('effective_date'), false)
   assert.equal(
@@ -275,10 +274,6 @@ test('an amendment names each change, and one effective date only when they shar
     'February 1, 2026',
   )
   assert.equal(shown(quantity).has('effective_date'), false)
-  assert.deepEqual(changesLeftOut(['quantity'], [quantity, schedule]), [
-    'vesting_schedule',
-  ])
-  assert.deepEqual(changesLeftOut(['changes'], [quantity]), [])
   assert.equal(agreementFieldNamed('stock', 'Changes'), undefined)
   assert.equal(agreementFieldNamed('stock', 'Changes', true), 'changes')
 })

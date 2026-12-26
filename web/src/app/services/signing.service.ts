@@ -44,8 +44,6 @@ export class SigningService {
     this.loaded.hasValue() ? this.loaded.value().plans : undefined,
   )
   readonly documents = computed(() => this.data()?.documents ?? [])
-  /** What each outstanding security's holder signed, and the terms changed since. */
-  readonly signed = computed(() => this.data()?.signed ?? {})
   readonly error = computed(() => this.loaded.error()?.message ?? '')
 
   refresh(): void {
@@ -57,6 +55,15 @@ export class SigningService {
     return resource({
       params: () => this.service()?.id,
       loader: () => this.api.signingTemplates(),
+    })
+  }
+
+  /** Null confirms that the security has no signed terms. */
+  signedTerms(params: () => { id: string; basedOn: number } | undefined) {
+    return resource({
+      params,
+      loader: ({ params: { id, basedOn }, abortSignal }) =>
+        this.api.signedTerms(id, basedOn, abortSignal),
     })
   }
 

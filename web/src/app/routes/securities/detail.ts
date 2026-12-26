@@ -307,10 +307,12 @@ const typeLabel = ({ kind, instrumentType }: SecurityView): string =>
           </div>
         }
       }
-      @if (mine && amendmentUrl && todayView) {
+      @if (!admin && mine && agreement?.mismatch && todayView) {
         <div tuiNotification appearance="info">
-          Terms of this security changed after you signed its agreement. The
-          amendment shows what changed.
+          The security’s terms no longer match its signed agreement.
+          @if (amendmentUrl) {
+            The amendment shows what changed.
+          }
         </div>
       }
       @if (mine && pending && todayView) {

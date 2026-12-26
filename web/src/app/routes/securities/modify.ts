@@ -22,7 +22,6 @@ import {
   isOption,
   issuanceFields,
   issuanceKind,
-  modifyIssuance,
   MODIFICATION_REASONS,
   previewModification,
   referenceOf,
@@ -250,11 +249,11 @@ const day = (date: string) => (date ? TuiDay.jsonParse(date) : null)
               The amendment waiting to be signed will be replaced by one that
               also shows this change.
             </div>
-          } @else if (signing.service()) {
+          } @else if (signedTerms.value()?.sendable && signing.service()) {
             <app-template-picker
               #picker="templatePicker"
               label="Amendment to sign"
-              [changes]="unsigned()"
+              [amendment]="true"
               [control]="amendment"
               [kind]="kind"
               [values]="amended()"
@@ -268,6 +267,11 @@ const day = (date: string) => (date ? TuiDay.jsonParse(date) : null)
           </div>
         }
       }
+      @if (signedTerms.error(); as problem) {
+        <div tuiNotification appearance="negative">{{ problem.message }}</div>
+      } @else if (!signedTerms.hasValue()) {
+        <tui-loader />
+      }
       @if (error(); as error) {
         <div tuiNotification appearance="negative">{{ error }}</div>
       }
@@ -279,7 +283,13 @@ const day = (date: string) => (date ? TuiDay.jsonParse(date) : null)
         >
           Cancel
         </a>
-        <button tuiButton [loading]="saving()">Save change</button>
+        <button
+          tuiButton
+          [disabled]="!signedTerms.hasValue()"
+          [loading]="saving()"
+        >
+          Save change
+        </button>
       </footer>
     </form>
   `,
@@ -307,6 +317,7 @@ const day = (date: string) => (date ? TuiDay.jsonParse(date) : null)
     TuiIcon,
     TuiInput,
     TuiInputDate,
+    TuiLoader,
     TuiMapperPipe,
     TuiNotification,
     TuiSelect,
@@ -420,25 +431,24 @@ class ModifyForm {
   protected readonly kind = issuanceKind(this.issuance)
   protected readonly amendment = new FormControl('', { nonNullable: true })
   private readonly picker = viewChild<TemplatePicker>('picker')
+  protected readonly signedTerms = this.signing.signedTerms(() => ({
+    id: this.issuance.security_id,
+    basedOn: this.basedOn,
+  }))
   private readonly modified = computed(() => {
-    if (!this.preview().notices) return undefined
-    const { package: pkg, after } = modifyIssuance(
-      this.package,
-      this.issuance.security_id,
-      this.changes(),
-      this.context(),
-    )
-    return agreementValues(pkg, after)
+    const modified = this.preview().modified
+    return modified && agreementValues(modified.package, modified.after)
   })
   /** The signed terms the security would no longer match, each with the day it changed. */
   protected readonly unsigned = computed((): AgreementChange[] => {
-    const signed = this.signing.signed()[this.issuance.security_id]
+    const signed = this.signedTerms.hasValue() ? this.signedTerms.value() : null
     const now = this.modified()
-    if (!signed || !now) return []
+    const proposed = this.preview().modified
+    if (!signed || !now || !proposed) return []
     const before = agreementValues(this.package, this.issuance)
     const effective = this.amending()
       ? this.context().effective
-      : this.current()['date'] || this.issuance.date
+      : proposed.after.date
     return agreementChanges(signed.agreed, now).map(change =>
       before.get(change.name) !== now.get(change.name)
         ? { ...change, effective }
@@ -463,7 +473,8 @@ class ModifyForm {
     () =>
       !!this.capTable.snapshot()?.securities.get(this.issuance.security_id)
         ?.accepted &&
-      !this.signing.signed()[this.issuance.security_id] &&
+      this.signedTerms.hasValue() &&
+      this.signedTerms.value() === null &&
       documentsFor(this.package, referenceOf(this.issuance)).length > 0,
   )
 
@@ -516,7 +527,13 @@ class ModifyForm {
   protected async save() {
     tuiMarkControlAsTouchedAndValidate(this.form)
     const { reason, note } = this.form.getRawValue()
-    if (this.form.invalid || !reason || !this.preview().notices) return
+    if (
+      this.form.invalid ||
+      !reason ||
+      !this.preview().notices ||
+      !this.signedTerms.hasValue()
+    )
+      return
     this.saving.set(true)
     this.error.set('')
     try {

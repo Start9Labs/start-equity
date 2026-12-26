@@ -191,10 +191,13 @@ export type CapTable = {
 export type MyEquity = HolderEquity & { seq: number }
 
 export type OwnAgreement = {
-  state: 'sending' | 'pending' | 'declined' | 'suspended'
-  /** Whether it amends an agreement they signed, rather than accepting the security. */
+  /** Null when there is no current request. */
+  state: 'sending' | 'pending' | 'declined' | 'suspended' | null
+  /** Whether the current request amends an agreement they signed. */
   amendment: boolean
   url: string | null
+  /** The security no longer matches its signed agreement. */
+  mismatch?: true
 }
 
 export type SigningServiceKind = 'documenso' | 'docuseal'
@@ -256,11 +259,14 @@ export interface Signing {
   /** Each plan's default templates, by kind of security. */
   plans: Record<string, Partial<Record<SecurityKind, string>>>
   documents: SigningDocument[]
-  /** By outstanding security: the terms its signed agreement shows, and those changed since. */
-  signed: Record<
-    string,
-    { agreed: Record<string, string>; changes: AgreementChange[] }
-  >
+}
+
+/** What an agreement last showed and what changed at the requested ledger version. */
+export interface SignedTerms {
+  agreed: Record<string, string>
+  changes: AgreementChange[]
+  /** Whether the ledger still permits sending an amendment. */
+  sendable: boolean
 }
 
 export class ApiError extends Error {
@@ -395,6 +401,11 @@ export abstract class ApiService {
   abstract deleteDraft(id: string, revision: number): Promise<void>
   abstract issueDraft(edit: DraftEdit, basedOn: number): Promise<IssuedDraft>
   abstract signing(): Promise<Signing>
+  abstract signedTerms(
+    id: string,
+    basedOn: number,
+    signal: AbortSignal,
+  ): Promise<SignedTerms | null>
   abstract ownAgreement(
     id: string,
     basedOn: number,
@@ -752,6 +763,19 @@ export class LiveApiService implements ApiService {
 
   signing(): Promise<Signing> {
     return this.call('GET', '/_api/signing')
+  }
+
+  signedTerms(
+    id: string,
+    basedOn: number,
+    signal: AbortSignal,
+  ): Promise<SignedTerms | null> {
+    return this.call(
+      'GET',
+      `/_api/securities/${encodeURIComponent(id)}/amendment?basedOn=${basedOn}`,
+      undefined,
+      signal,
+    )
   }
 
   ownAgreement(

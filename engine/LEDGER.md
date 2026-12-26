@@ -446,16 +446,19 @@ later. An acceptance an admin records is unaffected, and ends the agreement.
 **R-AMEND-1.** Once an agreement is signed through the service, the terms it
 showed are what the parties agreed. A security matches it while each of those
 terms still reads the same; the parties' names and addresses don't count. A
-modification takes effect without waiting for a signature.
-(`agreementChanges`, agreement-fields.ts; `amendmentOf`, server/src/app.ts)
+modification takes effect without waiting for a signature. The mismatch is
+independent of whether an amendment has been requested.
+(`agreementChanges`, agreement-fields.ts; `compareSignedTerms`, server/src/app.ts)
 
 **R-AMEND-2.** An amendment is sent only for an accepted, outstanding security
-that no longer matches, and shows every changed term, in its Changes or in the
-term's own field. While unsigned it is replaced when the terms change again, and
-stopped when they match once more. Signed, it is attached, and every term agreed
-so far is agreed as it then reads. The acceptance keeps its date.
-(`signingSync`, `readTemplate`, server/src/signing/sync.ts; `changesLeftOut`,
-agreement-fields.ts)
+that no longer matches. Its Changes field gives each changed term's signed
+value, new value, and effective date: the one its edit names, else the day the
+edit was saved. It goes to the holder and, if anyone else signed the agreement,
+at least one other signer. An unsigned amendment is replaced when the terms change again and stopped when they match once more. An amendment signed
+before it could be stopped is attached before a replacement is sent. The latest
+signature establishes the values it agreed to, even if the ledger changed again
+before it was attached. The acceptance keeps its date.
+(`signingSync`, `readTemplate`, `agreementContents`, server/src/signing/sync.ts)
 
 ## 11. Terminations (TERM)
 

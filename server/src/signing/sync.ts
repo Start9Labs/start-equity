@@ -5,6 +5,7 @@ import {
   snapshot,
   unaccepted,
   type Package,
+  type Security,
   type SecurityIssuance,
   type SecurityKind,
 } from '@start-equity/engine'
@@ -13,9 +14,9 @@ import {
   agreementFieldLabel,
   agreementFieldNamed,
   agreementValues,
-  amendmentValues,
+  AMENDMENT_CHANGES,
   AMENDMENT_FIELDS,
-  changesLeftOut,
+  amendmentValues,
   type AgreementChange,
 } from '@start-equity/engine/agreement-fields'
 import { emailAddress } from '../auth.ts'
@@ -77,6 +78,8 @@ export function readTemplate(
       }
     used[id] = ours
   }
+  if (amendment && !Object.values(used).includes(AMENDMENT_CHANGES))
+    return { problem: 'Add a text field named “Changes” to the template.' }
   if (!Object.keys(used).length)
     return {
       problem:
@@ -89,6 +92,8 @@ export function readTemplate(
 export interface Amendment {
   agreed: Record<string, string>
   changes: AgreementChange[]
+  /** Whether anyone besides the holder signed it. */
+  countersigned: boolean
 }
 
 /** What an agreement showing these fields says now, or why one can't be made. */
@@ -98,6 +103,11 @@ export function agreementContents(
   names: readonly string[],
   amendment?: Amendment,
 ): Sent | { problem: string } {
+  const undated = amendment?.changes.filter(change => !change.effective)
+  if (undated?.length)
+    return {
+      problem: `No effective date is recorded for: ${undated.map(({ name }) => agreementFieldLabel(name)).join(', ')}.`,
+    }
   const now = agreementValues(pkg, issuance)
   const all = amendment ? amendmentValues(now, amendment.changes) : now
   const missing = names.filter(name => !all.has(name))
@@ -153,6 +163,7 @@ function isAccurate(
 export interface Ledger {
   package: Package
   lineage: number
+  seq: number
 }
 
 /** What a security's agreement said when signed against its terms now; undefined when none was signed. */
@@ -214,12 +225,14 @@ const signingTargets = (
   }
 }
 
+export const canAmend = (security: Security | undefined): boolean =>
+  security?.status === 'outstanding' && !!security.accepted
+
 const outstandingIds = (pkg: Package, today: string): ReadonlySet<string> =>
   new Set(
-    [...snapshot(pkg, today).securities.values()].flatMap(
-      ({ id, status, accepted }) =>
-        status === 'outstanding' && accepted ? [id] : [],
-    ),
+    [...snapshot(pkg, today).securities.values()]
+      .filter(canAmend)
+      .map(({ id }) => id),
   )
 
 /** A suspended request keeps its agreement without offering a signing link. */
@@ -290,6 +303,11 @@ export function signingSync({
       if (!want) store.finish(document, 'cancelled')
       return want?.state === 'eligible' ? want : undefined
     }
+    if (
+      document.amendment &&
+      store.hasCancellingAmendment(document.lineage, document.securityId)
+    )
+      return
     if (!target()) return
     const templateId = templateIdIn(connection, document.template)
     if (templateId === undefined)
@@ -308,13 +326,16 @@ export function signingSync({
     )
     if ('problem' in reading) throw new SigningError(reading.problem)
     const { holderSigner, others, fields } = reading
-    const shown = [...new Set(Object.values(fields))]
-    const leftOut = changesLeftOut(shown, amendment?.changes ?? [])
-    if (leftOut.length)
+    if (amendment?.countersigned && !others.length)
       throw new SigningError(
-        `The template doesn’t show what changed: ${leftOut.map(agreementFieldLabel).join(', ')}. Add a text field named “Changes” to it.`,
+        'Someone besides the holder signed the agreement. Add a signer for the company to the template.',
       )
-    const contents = agreementContents(pkg, issuance, shown, amendment)
+    const contents = agreementContents(
+      pkg,
+      issuance,
+      [...new Set(Object.values(fields))],
+      amendment,
+    )
     if ('problem' in contents) throw new SigningError(contents.problem)
     sending = true
     try {
@@ -342,18 +363,6 @@ export function signingSync({
     }
   }
 
-  const cancel = async (signing: SigningService, document: SigningDocument) => {
-    if (!store.hasState(document)) return
-    const { state } = await signing.cancel(document.documentId!)
-    store.finish(
-      document,
-      'cancelled',
-      state === 'signed'
-        ? 'An earlier agreement was signed before it could be stopped. It wasn’t recorded.'
-        : null,
-    )
-  }
-
   const reconcile = (document: SigningDocument) => {
     if (!store.hasState(document)) return undefined
     const { lineage, securityId, template, amendment } = document
@@ -366,26 +375,61 @@ export function signingSync({
     return undefined
   }
 
+  const attachmentTarget = (document: SigningDocument) => {
+    if (document.state !== 'cancelling') return reconcile(document)
+    if (!store.hasState(document)) return undefined
+    const ledger = latest()
+    if (!ledger || ledger.lineage !== document.lineage) return undefined
+    const issuance = issuanceOf(ledger.package, document.securityId)
+    return issuance && { pkg: ledger.package, issuance }
+  }
+
+  const recordSigned = async (
+    signing: SigningService,
+    document: SigningDocument,
+    signedOn: string,
+  ): Promise<boolean> => {
+    if (!attachmentTarget(document)) return false
+    const files = await signing.signed(document.documentId!)
+    const want = attachmentTarget(document)
+    if (!want) return false
+    const problem = accept(
+      document,
+      want.pkg,
+      want.issuance,
+      files,
+      signedOn || today(),
+    )
+    if (problem) throw new SigningError(problem)
+    return true
+  }
+
+  const cancel = async (signing: SigningService, document: SigningDocument) => {
+    if (!store.hasState(document)) return
+    const status = await signing.cancel(document.documentId!)
+    if (
+      status.state === 'signed' &&
+      document.amendment &&
+      (await recordSigned(signing, document, status.on))
+    )
+      return
+    store.finish(
+      document,
+      'cancelled',
+      status.state === 'signed'
+        ? 'An earlier agreement was signed before it could be stopped. It wasn’t recorded.'
+        : null,
+    )
+  }
+
   const check = async (signing: SigningService, document: SigningDocument) => {
     if (!reconcile(document)) return
     const status = await signing.status(document.documentId!)
-    if (!reconcile(document)) return
-    if (status.state === 'declined') {
-      store.finish(document, 'declined')
-    } else if (status.state === 'signed') {
-      const files = await signing.signed(document.documentId!)
-      const want = reconcile(document)
-      if (!want) return
-      const problem = accept(
-        document,
-        want.pkg,
-        want.issuance,
-        files,
-        status.on || today(),
-      )
-      if (problem) throw new SigningError(problem)
-    } else if (document.problem) {
-      store.setProblem(document, null)
+    if (status.state === 'signed') {
+      await recordSigned(signing, document, status.on)
+    } else if (reconcile(document)) {
+      if (status.state === 'declined') store.finish(document, 'declined')
+      else if (document.problem) store.setProblem(document, null)
     }
   }
 

@@ -143,8 +143,14 @@ export const AGREEMENT_FIELDS: readonly AgreementField[] = [
 ]
 
 const FIELDS = new Map(AGREEMENT_FIELDS.map(field => [field.name, field]))
+
+/** The template field that carries every changed term and its effective date. */
+export const AMENDMENT_CHANGES = 'changes'
 /** What only an amendment can show, beside the values of any agreement. */
-export const AMENDMENT_FIELDS: readonly string[] = ['changes', 'effective_date']
+export const AMENDMENT_FIELDS: readonly string[] = [
+  AMENDMENT_CHANGES,
+  'effective_date',
+]
 
 /** Whether an agreement for this kind of security can use the field. */
 export const isAgreementField = (kind: SecurityKind, name: string): boolean =>
@@ -388,8 +394,7 @@ export const agreementChanges = (
       : [{ name, before, after }]
   })
 
-const quoted = (value: string) =>
-  value ? `“${value.replace(/\.$/, '')}”` : 'nothing'
+const quoted = (value: string) => (value ? `“${value}”` : 'nothing')
 
 /** The changes in words, one sentence each. */
 export const describeAgreementChanges = (
@@ -411,16 +416,7 @@ export function amendmentValues(
   const effective = days.size === 1 ? date([...days][0]) : undefined
   return new Map([
     ...values,
-    ['changes', describeAgreementChanges(changes)],
+    [AMENDMENT_CHANGES, describeAgreementChanges(changes)],
     ...(effective ? [['effective_date', effective] as const] : []),
   ])
 }
-
-/** The changes an amendment showing these fields would leave out. */
-export const changesLeftOut = (
-  shown: readonly string[],
-  changes: readonly AgreementChange[],
-): string[] =>
-  shown.includes('changes')
-    ? []
-    : changes.flatMap(({ name }) => (shown.includes(name) ? [] : [name]))

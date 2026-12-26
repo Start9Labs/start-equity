@@ -145,18 +145,15 @@ interface Signing {
     problem: string | null
     amendment: boolean
   }[]
-  signed: Record<
-    string,
-    {
-      agreed: Record<string, string>
-      changes: {
-        name: string
-        before: string
-        after: string
-        effective?: string
-      }[]
-    }
-  >
+}
+
+interface SignedTerms {
+  changes: {
+    name: string
+    before: string
+    after: string
+    effective?: string
+  }[]
 }
 const documentsOf = async (securityId: string) =>
   (await json<Signing>('/signing')).documents.filter(
@@ -173,9 +170,10 @@ const mine = async (securityId: string, cookie = dev) => {
   const response = await ownAgreement(securityId, cookie)
   await done(response)
   return (await response.json()) as {
-    state: string
+    state: string | null
     amendment: boolean
     url: string | null
+    mismatch?: true
   } | null
 }
 const eventually = async (check: () => Promise<void>) => {
@@ -713,7 +711,9 @@ describe('signing agreements', () => {
         template: ref,
       })
     const signedState = async (id: string) =>
-      (await json<Signing>('/signing')).signed[id]
+      json<SignedTerms | null>(
+        `/securities/${id}/amendment?basedOn=${(await latest()).seq}`,
+      )
     const signed = async (id: string) => {
       await done(await issue(id))
       const { id: documentId } = await sentFor(id)
@@ -780,6 +780,12 @@ describe('signing agreements', () => {
       const original = await signed('sec-back')
       service.template = { fields: amendmentFields }
       await done(await change('sec-back', { quantity: '900' }))
+      assert.deepEqual(await mine('sec-back'), {
+        state: null,
+        amendment: false,
+        url: null,
+        mismatch: true,
+      })
       await done(await send('sec-back'))
       const { id } = await sentFor('sec-back', original)
       await done(await change('sec-back', { quantity: '1000' }))
@@ -793,24 +799,160 @@ describe('signing agreements', () => {
       await done(await send('sec-back', null))
       assert.deepEqual(await documentsOf('sec-back'), [])
       assert.equal((await signedState('sec-back'))?.changes.length, 1)
+      assert.equal((await mine('sec-back'))?.mismatch, true)
     })
 
-    test('R-AMEND-2: a template that leaves out what changed is not sent', async () => {
-      await signed('sec-out')
+    test('R-AMEND-2: a template showing only the new value and date is not sent', async () => {
+      const original = await signed('sec-out')
       service.template = {
         fields: [
-          { id: 'f1', name: 'Holder name', signerId: 'holder', crops: false },
+          { id: 'f2', name: 'Quantity', signerId: 'holder', crops: false },
+          amendmentFields[1]!,
         ],
       }
+      const { problem } = await json<{ problem: string }>(
+        `/signing/templates/${encodeURIComponent(template)}/stock?amendment`,
+      )
+      assert.match(problem, /text field named “Changes”/)
       await done(await change('sec-out', { quantity: '700' }))
       await done(await send('sec-out'))
-      await eventually(async () =>
-        assert.match(
-          (await documentsOf('sec-out'))[0]?.problem ?? '',
-          /doesn’t show what changed: Quantity/,
-        ),
-      )
+      await eventually(async () => {
+        const [document] = await documentsOf('sec-out')
+        assert.match(document?.problem ?? '', /text field named “Changes”/)
+        assert.equal(document?.documentId, null)
+      })
+      assert.equal(service.sent.get(original)?.status.state, 'signed')
       await done(await send('sec-out', null))
+    })
+
+    test('R-AMEND-2: an amendment to a countersigned agreement needs a countersigner', async () => {
+      const id = 'sec-amendment-countersigners'
+      const original = await signed(id)
+      service.template = {
+        fields: amendmentFields,
+        signers: [{ id: 'holder', name: 'Holder', email: null }],
+      }
+      await done(await change(id, { quantity: '900' }))
+      await done(await send(id))
+      await eventually(async () => {
+        const [document] = await documentsOf(id)
+        assert.match(document?.problem ?? '', /Add a signer for the company/)
+        assert.equal(document?.documentId, null)
+      })
+      // Whoever signs for the company now may not be who did then.
+      service.template = {
+        fields: amendmentFields,
+        signers: [
+          { id: 'holder', name: 'Holder', email: null },
+          { id: 'company', name: 'Company', email: 'new-boss@example.com' },
+        ],
+      }
+      const sent = await sentFor(id, original)
+      assert.equal(sent.request.signers.length, 2)
+      await done(await send(id, null))
+    })
+
+    test('R-AMEND-2: a completed amendment is recorded before its replacement is sent', async () => {
+      const id = 'sec-concurrent-amendment'
+      const original = await signed(id)
+      const acceptance = await isAccepted(id)
+      const attachments = (await latest()).package.documents.length
+      service.template = { fields: amendmentFields }
+      await done(await change(id, { quantity: '1200' }))
+      await done(await send(id))
+      const first = await sentFor(id, original)
+      service.down = true
+      try {
+        sign(first.id)
+        await done(await change(id, { quantity: '1300' }))
+      } finally {
+        service.down = false
+      }
+      const second = await sentFor(id, first.id)
+      assert.match(second.request.values['a1']!, /from “1,200” to “1,300”/)
+      assert.equal((await latest()).package.documents.length, attachments + 1)
+      assert.deepEqual(await isAccepted(id), acceptance)
+      await done(await send(id, null))
+    })
+
+    test('R-AMEND-2: a change whose edit names no date is dated the day it was saved', async () => {
+      const id = 'sec-undated'
+      const classId = 'cls-common'
+      const name = (await latest()).package.stockClasses.find(
+        c => c.id === classId,
+      )!.name
+      const rename = async (name: string) =>
+        done(
+          await call('PUT', `/objects/stockClass/${classId}`, {
+            basedOn: (await latest()).seq,
+            values: { name },
+          }),
+        )
+      service.template = {
+        fields: [
+          {
+            id: 'class',
+            name: 'Stock class',
+            signerId: 'holder',
+            crops: false,
+          },
+          {
+            id: 'quantity',
+            name: 'Quantity',
+            signerId: 'holder',
+            crops: false,
+          },
+        ],
+      }
+      await signed(id)
+      await done(
+        await change(id, { quantity: '1100' }, { effectiveDate: '2025-08-01' }),
+      )
+      await rename(`${name} renamed`)
+      try {
+        const status = await signedState(id)
+        assert.deepEqual(status?.changes, [
+          {
+            name: 'stock_class',
+            before: name,
+            after: `${name} renamed`,
+            effective: today,
+          },
+          {
+            name: 'quantity',
+            before: '1,000',
+            after: '1,100',
+            effective: '2025-08-01',
+          },
+        ])
+        service.template = { fields: amendmentFields }
+        await done(await send(id))
+        await eventually(async () => {
+          const [document] = await documentsOf(id)
+          assert.match(document?.problem ?? '', /value for: Effective date/)
+        })
+        service.template = { fields: [amendmentFields[0]!] }
+        await eventually(async () =>
+          assert.equal((await documentsOf(id))[0]?.state, 'pending'),
+        )
+        await done(await send(id, null))
+      } finally {
+        await rename(name)
+      }
+    })
+
+    test('R-AMEND-1: the Modify preview reads signed terms at its own ledger version', async () => {
+      const id = 'sec-amendment-preview'
+      await signed(id)
+      const { seq } = await latest()
+      assert.deepEqual((await signedState(id))?.changes, [])
+      await done(await change(id, { quantity: '800' }))
+      const outdated = await call(
+        'GET',
+        `/securities/${id}/amendment?basedOn=${seq}`,
+      )
+      assert.equal(outdated.status, 409)
+      assert.equal((await signedState(id))?.changes[0]?.after, '800')
     })
 
     test('nothing changes when the amendment sent with it can’t be', async () => {

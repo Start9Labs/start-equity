@@ -1,7 +1,6 @@
 import { Component, inject, signal } from '@angular/core'
 import { FormControl, ReactiveFormsModule } from '@angular/forms'
 import type { SecurityKind } from '@start-equity/engine'
-import type { AgreementChange } from '@start-equity/engine/agreement-fields'
 import {
   TuiButton,
   type TuiDialogContext,
@@ -19,10 +18,10 @@ import { TemplatePicker } from './template-picker'
   template: `
     <header tuiHeader>
       <h2 tuiTitle [id]="context.id">
-        {{ context.data.changes ? 'Send an amendment' : 'Send to sign' }}
+        {{ context.data.amendment ? 'Send an amendment' : 'Send to sign' }}
         <span tuiSubtitle>
           {{
-            context.data.changes
+            context.data.amendment
               ? 'The security keeps its terms and its acceptance while the amendment is unsigned.'
               : 'The holder accepts by signing it.'
           }}
@@ -32,11 +31,11 @@ import { TemplatePicker } from './template-picker'
     <form tuiForm="m" (submit.prevent)="submit(picker)">
       <app-template-picker
         #picker="templatePicker"
-        [changes]="context.data.changes"
+        [amendment]="context.data.amendment"
         [control]="control"
         [kind]="context.data.kind"
         [label]="
-          context.data.changes ? 'Amendment to sign' : 'Agreement to sign'
+          context.data.amendment ? 'Amendment to sign' : 'Agreement to sign'
         "
         [values]="context.data.values"
       />
@@ -79,7 +78,7 @@ class SendAgreementDialog {
         securityId: string
         kind: SecurityKind
         values: ReadonlyMap<string, string> | undefined
-        changes?: readonly AgreementChange[]
+        amendment: boolean
       }
     >
   >()

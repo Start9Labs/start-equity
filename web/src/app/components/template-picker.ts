@@ -3,11 +3,7 @@ import { toObservable, toSignal } from '@angular/core/rxjs-interop'
 import { type FormControl, ReactiveFormsModule } from '@angular/forms'
 import { WA_IS_MOBILE } from '@ng-web-apis/platform'
 import type { SecurityKind } from '@start-equity/engine'
-import {
-  agreementFieldLabel,
-  type AgreementChange,
-  changesLeftOut,
-} from '@start-equity/engine/agreement-fields'
+import { agreementFieldLabel } from '@start-equity/engine/agreement-fields'
 import {
   TuiInput,
   TuiLabel,
@@ -60,12 +56,6 @@ import { hasDistinctOptionLabels } from './select-labels'
           <div tuiNotification appearance="warning">
             It can’t be sent until these have a value:
             {{ missing().join(', ') }}
-          </div>
-        }
-        @if (leftOut().length) {
-          <div tuiNotification appearance="warning">
-            It doesn’t show what changed: {{ leftOut().join(', ') }}. Add a text
-            field named “Changes” to the template.
           </div>
         }
         <div tuiNotification appearance="info">
@@ -142,8 +132,7 @@ export class TemplatePicker {
   public readonly label = input('Agreement to sign')
   /** What the security says, once it says enough to check for missing values. */
   public readonly values = input<ReadonlyMap<string, string>>()
-  /** For an amendment, what it must show. */
-  public readonly changes = input<readonly AgreementChange[]>()
+  public readonly amendment = input(false)
 
   protected readonly chosen = toSignal(
     toObservable(this.control).pipe(
@@ -155,17 +144,11 @@ export class TemplatePicker {
     params: () => {
       const id = this.chosen()
       return id
-        ? { id, kind: this.kind(), amendment: !!this.changes() }
+        ? { id, kind: this.kind(), amendment: this.amendment() }
         : undefined
     },
     loader: ({ params: { id, kind, amendment }, abortSignal }) =>
       this.api.readTemplate(id, kind, amendment, abortSignal),
-  })
-  protected readonly leftOut = computed(() => {
-    const result = this.reading.hasValue() ? this.reading.value() : undefined
-    return result && 'fills' in result
-      ? this.names(changesLeftOut(result.fills, this.changes() ?? []))
-      : []
   })
   protected readonly missing = computed(() => {
     const values = this.values()

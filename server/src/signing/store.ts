@@ -221,6 +221,12 @@ export function signingStore(db: DatabaseSync) {
         .get(),
     /** Documents the service still has to be asked about. */
     unfinished: () => documents(`WHERE ${UNFINISHED} ORDER BY id`),
+    hasCancellingAmendment: (lineage: number, securityId: string) =>
+      !!db
+        .prepare(
+          "SELECT 1 FROM signing_document WHERE lineage = ? AND security_id = ? AND amendment = 1 AND state = 'cancelling' LIMIT 1",
+        )
+        .get(lineage, securityId),
     /** The chosen template survives a suspension of signing. */
     current: (lineage: number, securityId: string) =>
       documents(
@@ -233,17 +239,13 @@ export function signingStore(db: DatabaseSync) {
         `WHERE lineage = ? AND (state IN ('sending', 'pending', 'declined') OR problem IS NOT NULL) ORDER BY id`,
         lineage,
       ),
-    /** What the holders of a cap table last signed, by security. */
-    signed: (lineage: number) =>
-      new Map(
-        documents(
-          `WHERE lineage = ? AND state = 'signed' AND sent IS NOT NULL ORDER BY id`,
-          lineage,
-        ).map(({ securityId, sent }) => [
-          securityId,
-          sent!.agreed ?? sent!.values,
-        ]),
-      ),
+    /** What the security's holder last signed. */
+    lastSigned: (lineage: number, securityId: string) =>
+      documents(
+        `WHERE lineage = ? AND security_id = ? AND state = 'signed' AND sent IS NOT NULL ORDER BY id DESC LIMIT 1`,
+        lineage,
+        securityId,
+      )[0],
     /** Asks for a document; the next sync sends it. */
     request(
       lineage: number,

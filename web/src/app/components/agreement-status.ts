@@ -121,6 +121,9 @@ const STATES: Record<string, string> = {
         </div>
       }
     }
+    @if (signedTerms.error(); as error) {
+      <div tuiNotification appearance="warning">{{ error.message }}</div>
+    }
     @for (document of problems(); track document.id) {
       <div tuiNotification appearance="warning">{{ document.problem }}</div>
     }
@@ -152,7 +155,7 @@ const STATES: Record<string, string> = {
   `,
   host: {
     '[class._empty]':
-      '!open() && !sendable() && !amending() && !problems().length',
+      '!open() && !sendable() && !amending() && !problems().length && !signedTerms.error()',
   },
   providers: [
     tuiCardOptionsProvider({ space: 'compact', appearance: 'floating' }),
@@ -193,15 +196,24 @@ export class AgreementStatus {
     this.documents().filter(d => d.problem),
   )
   protected readonly label = agreementFieldLabel
-  protected readonly changes = computed(
-    () => this.signing.signed()[this.securityId()]?.changes ?? [],
+  protected readonly signedTerms = this.signing.signedTerms(() => {
+    const basedOn = this.capTable.packageSeq()
+    return basedOn == null ? undefined : { id: this.securityId(), basedOn }
+  })
+  protected readonly changes = computed(() =>
+    this.signedTerms.hasValue()
+      ? (this.signedTerms.value()?.changes ?? [])
+      : [],
   )
   protected readonly amending = computed(
     () => !!this.changes().length || !!this.open()?.amendment,
   )
   protected readonly sendable = computed(
     () =>
-      (this.canSend() || !!this.changes().length) &&
+      (this.canSend() ||
+        (this.signedTerms.hasValue() &&
+          this.signedTerms.value()?.sendable &&
+          this.changes().length > 0)) &&
       this.open()?.state !== 'suspended' &&
       !!this.signing.service(),
   )
@@ -222,15 +234,17 @@ export class AgreementStatus {
       (tx): tx is SecurityIssuance =>
         isIssuance(tx) && tx.security_id === securityId,
     )
-    const changes = this.changes().length ? this.changes() : undefined
+    const changes = this.changes()
+    const amendment = changes.length > 0
     const values = pkg && issuance && agreementValues(pkg, issuance)
     this.dialogs
       .open<boolean>(SEND_AGREEMENT, {
         data: {
           securityId,
           kind: this.kind(),
-          changes,
-          values: values && changes ? amendmentValues(values, changes) : values,
+          amendment,
+          values:
+            values && amendment ? amendmentValues(values, changes) : values,
         },
       })
       .pipe(filter(Boolean))

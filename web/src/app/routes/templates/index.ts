@@ -9,6 +9,7 @@ import {
 } from '@start-equity/engine/agreement-fields'
 import {
   TuiButton,
+  TuiCheckbox,
   TuiDialogService,
   TuiIcon,
   TuiLabel,
@@ -180,11 +181,20 @@ import { CONNECT, SERVICE_NAMES } from './connect'
               <tui-data-list-wrapper *tuiDropdown [items]="kinds" />
             }
           </tui-textfield>
+          <label tuiLabel>
+            <input
+              type="checkbox"
+              tuiCheckbox
+              name="amendment"
+              [(ngModel)]="amendment"
+            />
+            Amendment template
+          </label>
           <app-template-picker
             label="Check a template"
-            [changes]="kind() === 'amendment' ? [] : undefined"
+            [amendment]="amendment()"
             [control]="template"
-            [kind]="securityKind()"
+            [kind]="kind()"
           />
         </form>
         <h3 tuiHeader="body-l">Values</h3>
@@ -241,6 +251,7 @@ import { CONNECT, SERVICE_NAMES } from './connect'
     TuiBlockStatus,
     TuiButton,
     TuiCardLarge,
+    TuiCheckbox,
     TuiChevron,
     TuiDataListWrapper,
     TuiForm,
@@ -264,26 +275,16 @@ export default class Templates {
   protected readonly signing = inject(SigningService)
   protected readonly names = SERVICE_NAMES
   protected readonly isMobile = inject(WA_IS_MOBILE)
-  protected readonly kinds = [
-    ...(Object.keys(DRAFT_KINDS) as SecurityKind[]),
-    'amendment' as const,
-  ]
-  protected readonly kindName = (kind: SecurityKind | 'amendment') =>
-    kind === 'amendment' ? 'Amendment' : DRAFT_KINDS[kind]
-  protected readonly kind = signal<SecurityKind | 'amendment'>(
-    'equity_compensation',
-  )
-  /** An amendment can show any value its security has; awards have the most. */
-  protected readonly securityKind = computed(() => {
-    const kind = this.kind()
-    return kind === 'amendment' ? 'equity_compensation' : kind
-  })
+  protected readonly kinds = Object.keys(DRAFT_KINDS) as SecurityKind[]
+  protected readonly kindName = (kind: SecurityKind) => DRAFT_KINDS[kind]
+  protected readonly kind = signal<SecurityKind>('equity_compensation')
+  protected readonly amendment = signal(false)
   protected readonly template = new FormControl('', { nonNullable: true })
   protected readonly fields = computed(() =>
     [
-      ...(this.kind() === 'amendment' ? AMENDMENT_FIELDS : []),
+      ...(this.amendment() ? AMENDMENT_FIELDS : []),
       ...AGREEMENT_FIELDS.filter(({ kinds }) =>
-        kinds.includes(this.securityKind()),
+        kinds.includes(this.kind()),
       ).map(({ name }) => name),
     ].map(agreementFieldLabel),
   )
