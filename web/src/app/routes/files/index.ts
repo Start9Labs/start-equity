@@ -76,7 +76,7 @@ function attachment(
   }
   switch (object.object_type) {
     case 'ISSUER':
-      return { label: 'Company', link: null }
+      return { label: 'Company', link: ['/company'] }
     case 'STAKEHOLDER':
       return {
         label: object.name.legal_name,

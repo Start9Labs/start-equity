@@ -78,6 +78,7 @@ export const routes: Routes = [
             path: 'securities',
             loadComponent: () => import('./routes/securities'),
           },
+          { path: 'company', loadComponent: () => import('./routes/company') },
           {
             path: 'stock-classes',
             loadComponent: () => import('./routes/stock-classes'),

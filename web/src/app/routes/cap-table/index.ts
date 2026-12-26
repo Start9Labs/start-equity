@@ -12,7 +12,6 @@ import {
   TuiTitle,
 } from '@taiga-ui/core'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
-import { OBJECT_FORM } from '../../components/object-form'
 import { matches, Search, searchText } from '../../components/search'
 import { SortBy } from '../../components/sort'
 import {
@@ -22,7 +21,6 @@ import {
   QuantityPipe,
 } from '../../pipes/format'
 import { CapTableService } from '../../services/cap-table.service'
-import { SessionService } from '../../services/session.service'
 import { EXPORT } from './export'
 
 interface Row {
@@ -56,16 +54,6 @@ interface Row {
           </span>
         </hgroup>
         <aside tuiAccessories>
-          @if (admin()) {
-            <button
-              tuiButton
-              appearance="secondary"
-              size="s"
-              (click)="editCompany()"
-            >
-              Edit company
-            </button>
-          }
           <button
             tuiButton
             appearance="secondary"
@@ -274,15 +262,7 @@ interface Row {
 })
 export default class CapTable {
   private readonly dialogs = inject(TuiDialogService)
-  private readonly session = inject(SessionService)
   protected readonly service = inject(CapTableService)
-  protected readonly admin = computed(
-    () => this.session.user()?.role === 'admin',
-  )
-
-  protected editCompany() {
-    this.dialogs.open(OBJECT_FORM, { data: { kind: 'issuer' } }).subscribe()
-  }
 
   protected export() {
     this.dialogs.open(EXPORT).subscribe()

@@ -359,6 +359,7 @@ export default class Shell {
         ? [{ name: 'Import OCF', icon: '@tui.package', link: 'import-ocf' }]
         : []),
       ...group('Company', '@tui.building-2', [
+        { name: 'Details', link: 'company' },
         { name: 'Stock classes', link: 'stock-classes' },
         { name: 'Plans', link: 'plans' },
         { name: 'Vesting schedules', link: 'vesting-schedules' },
