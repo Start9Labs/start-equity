@@ -2,9 +2,12 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   AGREEMENT_FIELDS,
+  agreementChanges,
   agreementFieldLabel,
   agreementFieldNamed,
   agreementValues,
+  amendmentValues,
+  changesLeftOut,
   isAgreementField,
 } from './agreement-fields.ts'
 import { draftTransactions, emptyDraft, type DraftValue } from './draft.ts'
@@ -229,4 +232,53 @@ test('a singular agreement date requires the start conditions to agree', () => {
     ),
     'November 1, 2025',
   )
+})
+
+test('R-AMEND-1: only the terms an agreement showed count, not the parties’ details', () => {
+  const now = new Map([
+    ['quantity', '1,200'],
+    ['holder_address', '2 New St'],
+    ['exercise_price', '$2.00'],
+  ])
+  assert.deepEqual(
+    agreementChanges(
+      { quantity: '1,000', holder_address: '1 Old St', expiration_date: 'x' },
+      now,
+    ),
+    [
+      { name: 'quantity', before: '1,000', after: '1,200' },
+      { name: 'expiration_date', before: 'x', after: '' },
+    ],
+  )
+})
+
+test('an amendment names each change, and one effective date only when they share it', () => {
+  const quantity = { name: 'quantity', before: '1,000', after: '1,200' }
+  const schedule = {
+    name: 'vesting_schedule',
+    before: 'All after 12 months.',
+    after: '',
+  }
+  const shown = (...changes: Parameters<typeof amendmentValues>[1]) =>
+    amendmentValues(new Map(), changes)
+  const both = shown(
+    { ...quantity, effective: '2026-02-01' },
+    { ...schedule, effective: '2026-03-01' },
+  )
+  assert.equal(
+    both.get('changes'),
+    'Quantity changes from “1,000” to “1,200”, effective February 1, 2026. Vesting schedule changes from “All after 12 months” to nothing, effective March 1, 2026.',
+  )
+  assert.equal(both.has('effective_date'), false)
+  assert.equal(
+    shown({ ...quantity, effective: '2026-02-01' }).get('effective_date'),
+    'February 1, 2026',
+  )
+  assert.equal(shown(quantity).has('effective_date'), false)
+  assert.deepEqual(changesLeftOut(['quantity'], [quantity, schedule]), [
+    'vesting_schedule',
+  ])
+  assert.deepEqual(changesLeftOut(['changes'], [quantity]), [])
+  assert.equal(agreementFieldNamed('stock', 'Changes'), undefined)
+  assert.equal(agreementFieldNamed('stock', 'Changes', true), 'changes')
 })

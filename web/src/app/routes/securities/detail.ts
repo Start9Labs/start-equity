@@ -176,7 +176,8 @@ const typeLabel = ({ kind, instrumentType }: SecurityView): string =>
           mine &&
           exercises.latest(security.id)?.status !== 'pending' &&
           security.exerciseTerms;
-        @let ownAction = mine && (pending || canExercise);
+        @let amendmentUrl = agreement?.amendment ? agreement?.url : null;
+        @let ownAction = mine && (pending || canExercise || amendmentUrl);
         @if (admin || ownAction) {
           <aside tuiAccessories>
             @if (admin) {
@@ -242,6 +243,17 @@ const typeLabel = ({ kind, instrumentType }: SecurityView): string =>
                   Exercise
                 </button>
               }
+              @if (amendmentUrl) {
+                <a
+                  tuiButton
+                  size="s"
+                  target="_blank"
+                  rel="noopener"
+                  [href]="amendmentUrl"
+                >
+                  Sign amendment
+                </a>
+              }
               @if (pending && agreement?.url; as url) {
                 <a
                   tuiButton
@@ -294,6 +306,12 @@ const typeLabel = ({ kind, instrumentType }: SecurityView): string =>
             {{ request.requestedAt.slice(0, 10) }}: {{ request.reason }}
           </div>
         }
+      }
+      @if (mine && amendmentUrl && todayView) {
+        <div tuiNotification appearance="info">
+          Terms of this security changed after you signed its agreement. The
+          amendment shows what changed.
+        </div>
       }
       @if (mine && pending && todayView) {
         @if (toSign.error(); as error) {
@@ -653,7 +671,7 @@ export default class SecurityDetail {
     params: () => {
       const security = this.security()
       const basedOn = this.service.viewSeq()
-      return security?.awaitingAcceptance &&
+      return security?.status === 'outstanding' &&
         security.stakeholderId === this.service.ownStakeholder() &&
         this.service.asOf() === this.today &&
         basedOn != null

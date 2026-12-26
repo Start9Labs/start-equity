@@ -4,6 +4,7 @@ import { WA_IS_MOBILE } from '@ng-web-apis/platform'
 import type { SecurityKind } from '@start-equity/engine'
 import {
   AGREEMENT_FIELDS,
+  AMENDMENT_FIELDS,
   agreementFieldLabel,
 } from '@start-equity/engine/agreement-fields'
 import {
@@ -122,6 +123,11 @@ import { CONNECT, SERVICE_NAMES } from './connect'
             Give every other signer, such as the company, an email address in
             the template.
           </li>
+          <li>
+            To have a change to a signed security signed, make an amendment with
+            a text field named “Changes”. It lists each changed term as signed
+            and as it is now.
+          </li>
           @if (service.kind === 'documenso') {
             <li>
               Set each text field’s overflow to Auto in its advanced settings,
@@ -176,8 +182,9 @@ import { CONNECT, SERVICE_NAMES } from './connect'
           </tui-textfield>
           <app-template-picker
             label="Check a template"
+            [changes]="kind() === 'amendment' ? [] : undefined"
             [control]="template"
-            [kind]="kind()"
+            [kind]="securityKind()"
           />
         </form>
         <h3 tuiHeader="body-l">Values</h3>
@@ -257,14 +264,28 @@ export default class Templates {
   protected readonly signing = inject(SigningService)
   protected readonly names = SERVICE_NAMES
   protected readonly isMobile = inject(WA_IS_MOBILE)
-  protected readonly kinds = Object.keys(DRAFT_KINDS) as SecurityKind[]
-  protected readonly kindName = (kind: SecurityKind) => DRAFT_KINDS[kind]
-  protected readonly kind = signal<SecurityKind>('equity_compensation')
+  protected readonly kinds = [
+    ...(Object.keys(DRAFT_KINDS) as SecurityKind[]),
+    'amendment' as const,
+  ]
+  protected readonly kindName = (kind: SecurityKind | 'amendment') =>
+    kind === 'amendment' ? 'Amendment' : DRAFT_KINDS[kind]
+  protected readonly kind = signal<SecurityKind | 'amendment'>(
+    'equity_compensation',
+  )
+  /** An amendment can show any value its security has; awards have the most. */
+  protected readonly securityKind = computed(() => {
+    const kind = this.kind()
+    return kind === 'amendment' ? 'equity_compensation' : kind
+  })
   protected readonly template = new FormControl('', { nonNullable: true })
   protected readonly fields = computed(() =>
-    AGREEMENT_FIELDS.filter(({ kinds }) => kinds.includes(this.kind())).map(
-      ({ name }) => agreementFieldLabel(name),
-    ),
+    [
+      ...(this.kind() === 'amendment' ? AMENDMENT_FIELDS : []),
+      ...AGREEMENT_FIELDS.filter(({ kinds }) =>
+        kinds.includes(this.securityKind()),
+      ).map(({ name }) => name),
+    ].map(agreementFieldLabel),
   )
 
   /** The host's service reconnects at once, so an admin has nothing to disconnect. */

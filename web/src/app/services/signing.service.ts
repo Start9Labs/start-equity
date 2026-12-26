@@ -44,6 +44,8 @@ export class SigningService {
     this.loaded.hasValue() ? this.loaded.value().plans : undefined,
   )
   readonly documents = computed(() => this.data()?.documents ?? [])
+  /** What each outstanding security's holder signed, and the terms changed since. */
+  readonly signed = computed(() => this.data()?.signed ?? {})
   readonly error = computed(() => this.loaded.error()?.message ?? '')
 
   refresh(): void {

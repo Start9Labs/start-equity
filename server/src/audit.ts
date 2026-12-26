@@ -1,5 +1,9 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
-import type { FieldChange, ModificationReason } from '@start-equity/engine'
+import type {
+  FieldChange,
+  ModificationReason,
+  SecurityIssuance,
+} from '@start-equity/engine'
 import { transact } from './db.ts'
 
 interface AuditEntry {
@@ -83,6 +87,21 @@ export function auditLog(db: DatabaseSync) {
       return transact(db, () => operation(record))
     },
     activity: () => list('', [], 500),
+    /** A security's modifications as issuances before and after, newest first. */
+    modifications: (id: string, lineage: number) =>
+      db
+        .prepare(
+          `SELECT "before", "after", effective_date AS effectiveDate FROM audit_log
+           WHERE action = 'security.modified' AND subject = ? AND package_seq >= ?
+             AND "before" IS NOT NULL AND "after" IS NOT NULL
+           ORDER BY id DESC`,
+        )
+        .all(id, lineage)
+        .map(row => ({
+          before: JSON.parse(String(row['before'])) as SecurityIssuance,
+          after: JSON.parse(String(row['after'])) as SecurityIssuance,
+          effectiveDate: row['effectiveDate'] as string | null,
+        })),
     /** Holders see changes within their ownership, without free-text details. */
     securityChanges(id: string, lineage: number, holder?: string) {
       const stakeholder = holder ?? null

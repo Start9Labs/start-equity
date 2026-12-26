@@ -1,6 +1,7 @@
 import {
   awaitingAcceptanceIds,
   issuanceKind,
+  issuanceOf,
   snapshot,
   unaccepted,
   type Package,
@@ -8,9 +9,14 @@ import {
   type SecurityKind,
 } from '@start-equity/engine'
 import {
+  agreementChanges,
   agreementFieldLabel,
   agreementFieldNamed,
   agreementValues,
+  amendmentValues,
+  AMENDMENT_FIELDS,
+  changesLeftOut,
+  type AgreementChange,
 } from '@start-equity/engine/agreement-fields'
 import { emailAddress } from '../auth.ts'
 import {
@@ -41,6 +47,7 @@ export interface TemplateReading {
 export function readTemplate(
   { fields, signers }: TemplateDetails,
   kind: SecurityKind,
+  amendment = false,
 ): TemplateReading | { problem: string } {
   const holder =
     signers.find(({ name }) => /^holder$/i.test(name.trim())) ??
@@ -59,7 +66,7 @@ export function readTemplate(
   const used: Record<string, string> = Object.create(null)
   const left: string[] = []
   for (const { id, name, crops } of fields) {
-    const ours = agreementFieldNamed(kind, name)
+    const ours = agreementFieldNamed(kind, name, amendment)
     if (!ours) {
       left.push(name)
       continue
@@ -78,13 +85,21 @@ export function readTemplate(
   return { holderSigner: holder.id, others, fields: used, left }
 }
 
+/** What a security's signed agreement says, and what has changed since. */
+export interface Amendment {
+  agreed: Record<string, string>
+  changes: AgreementChange[]
+}
+
 /** What an agreement showing these fields says now, or why one can't be made. */
 export function agreementContents(
   pkg: Package,
   issuance: SecurityIssuance,
   names: readonly string[],
+  amendment?: Amendment,
 ): Sent | { problem: string } {
-  const all = agreementValues(pkg, issuance)
+  const now = agreementValues(pkg, issuance)
+  const all = amendment ? amendmentValues(now, amendment.changes) : now
   const missing = names.filter(name => !all.has(name))
   if (missing.length)
     return {
@@ -98,6 +113,13 @@ export function agreementContents(
     stakeholderId: issuance.stakeholder_id,
     holder: { name, email },
     values: Object.fromEntries(names.map(name => [name, all.get(name)!])),
+    ...(amendment && {
+      agreed: Object.fromEntries(
+        [...Object.keys(amendment.agreed), ...names]
+          .filter(name => !AMENDMENT_FIELDS.includes(name))
+          .map(name => [name, now.get(name) ?? '']),
+      ),
+    }),
   }
 }
 
@@ -106,11 +128,19 @@ function isAccurate(
   pkg: Package,
   issuance: SecurityIssuance,
   sent: Sent | null,
+  amendment?: Amendment,
 ): boolean {
   if (!sent) return false
-  const now = agreementContents(pkg, issuance, Object.keys(sent.values))
+  const now = agreementContents(
+    pkg,
+    issuance,
+    Object.keys(sent.values),
+    amendment,
+  )
   return (
     !('problem' in now) &&
+    !agreementChanges(sent.agreed ?? {}, agreementValues(pkg, issuance))
+      .length &&
     now.stakeholderId === sent.stakeholderId &&
     now.holder.name === sent.holder.name &&
     now.holder.email === sent.holder.email &&
@@ -120,16 +150,44 @@ function isAccurate(
   )
 }
 
-interface Ledger {
+export interface Ledger {
   package: Package
   lineage: number
 }
 
-const signingTargets = (ledger: Ledger | undefined, today: string) => {
+/** What a security's agreement said when signed against its terms now; undefined when none was signed. */
+export type AmendmentOf = (
+  ledger: Ledger,
+  issuance: SecurityIssuance,
+) => Amendment | undefined
+
+const signingTargets = (
+  ledger: Ledger | undefined,
+  today: string,
+  amendmentOf: AmendmentOf,
+) => {
+  let outstanding: ReadonlySet<string> | undefined
+  const amending = (ledger: Ledger, document: SigningDocument) => {
+    const pkg = ledger.package
+    const issuance = issuanceOf(pkg, document.securityId)
+    const amendment = issuance && amendmentOf(ledger, issuance)
+    if (!amendment?.changes.length) return undefined
+    outstanding ??= outstandingIds(pkg, today)
+    if (!outstanding.has(document.securityId))
+      return { state: 'suspended' as const }
+    return {
+      state: 'eligible' as const,
+      pkg,
+      issuance: issuance!,
+      amendment,
+      accurate: isAccurate(pkg, issuance!, document.sent, amendment),
+    }
+  }
   let unresolved: Map<string, SecurityIssuance> | undefined
   const waitingByDay = new Map<string, ReadonlySet<string>>()
   return (document: SigningDocument) => {
     if (!ledger || ledger.lineage !== document.lineage) return undefined
+    if (document.amendment) return amending(ledger, document)
     const pkg = ledger.package
     unresolved ??= new Map(
       unaccepted(pkg).map(
@@ -150,14 +208,27 @@ const signingTargets = (ledger: Ledger | undefined, today: string) => {
       state: 'eligible' as const,
       pkg,
       issuance,
+      amendment: undefined,
       accurate: isAccurate(pkg, issuance, document.sent),
     }
   }
 }
 
+const outstandingIds = (pkg: Package, today: string): ReadonlySet<string> =>
+  new Set(
+    [...snapshot(pkg, today).securities.values()].flatMap(
+      ({ id, status, accepted }) =>
+        status === 'outstanding' && accepted ? [id] : [],
+    ),
+  )
+
 /** A suspended request keeps its agreement without offering a signing link. */
-export const signingView = (ledger: Ledger | undefined, today: string) => {
-  const target = signingTargets(ledger, today)
+export const signingView = (
+  ledger: Ledger | undefined,
+  today: string,
+  amendmentOf: AmendmentOf,
+) => {
+  const target = signingTargets(ledger, today, amendmentOf)
   return (document: SigningDocument) => {
     const { state } = document
     if (state !== 'sending' && state !== 'pending' && state !== 'declined')
@@ -178,7 +249,8 @@ export interface SyncOptions {
   today: () => string
   /** Runs the changes in one transaction. */
   transact: (change: () => void) => void
-  /** Attaches the signed files and records the holder's acceptance, or says why it can't. */
+  amendmentOf: AmendmentOf
+  /** Attaches the signed files, and records the holder's acceptance unless they amend, or says why it can't. */
   accept: (
     document: SigningDocument,
     pkg: Package,
@@ -199,10 +271,11 @@ export function signingSync({
   latest,
   today,
   transact,
+  amendmentOf,
   accept,
 }: SyncOptions) {
   const targetNow = (document: SigningDocument) =>
-    signingTargets(latest(), today())(document)
+    signingTargets(latest(), today(), amendmentOf)(document)
 
   let sending = false
   const send = async (
@@ -227,13 +300,21 @@ export function signingSync({
     // Anything may have changed while the service answered.
     const want = target()
     if (!want) return
-    const { pkg, issuance } = want
-    const reading = readTemplate(template, issuanceKind(issuance))
+    const { pkg, issuance, amendment } = want
+    const reading = readTemplate(
+      template,
+      issuanceKind(issuance),
+      document.amendment,
+    )
     if ('problem' in reading) throw new SigningError(reading.problem)
     const { holderSigner, others, fields } = reading
-    const contents = agreementContents(pkg, issuance, [
-      ...new Set(Object.values(fields)),
-    ])
+    const shown = [...new Set(Object.values(fields))]
+    const leftOut = changesLeftOut(shown, amendment?.changes ?? [])
+    if (leftOut.length)
+      throw new SigningError(
+        `The template doesn’t show what changed: ${leftOut.map(agreementFieldLabel).join(', ')}. Add a text field named “Changes” to it.`,
+      )
+    const contents = agreementContents(pkg, issuance, shown, amendment)
     if ('problem' in contents) throw new SigningError(contents.problem)
     sending = true
     try {
@@ -275,12 +356,12 @@ export function signingSync({
 
   const reconcile = (document: SigningDocument) => {
     if (!store.hasState(document)) return undefined
-    const { lineage, securityId, template } = document
+    const { lineage, securityId, template, amendment } = document
     const want = targetNow(document)
     if (want?.state === 'eligible' && want.accurate) return want
     transact(() => {
       store.withdraw(lineage, securityId)
-      if (want) store.request(lineage, securityId, template)
+      if (want) store.request(lineage, securityId, template, amendment)
     })
     return undefined
   }
@@ -361,7 +442,7 @@ export function signingSync({
   }
   /** Includes eligible documents that have not been sent yet. */
   const openAgreements = () => {
-    const target = signingTargets(latest(), today())
+    const target = signingTargets(latest(), today(), amendmentOf)
     return store
       .unfinished()
       .filter(

@@ -143,6 +143,9 @@ export const AGREEMENT_FIELDS: readonly AgreementField[] = [
 ]
 
 const FIELDS = new Map(AGREEMENT_FIELDS.map(field => [field.name, field]))
+/** What only an amendment can show, beside the values of any agreement. */
+export const AMENDMENT_FIELDS: readonly string[] = ['changes', 'effective_date']
+
 /** Whether an agreement for this kind of security can use the field. */
 export const isAgreementField = (kind: SecurityKind, name: string): boolean =>
   FIELDS.get(name)?.kinds.includes(kind) ?? false
@@ -151,6 +154,7 @@ export const isAgreementField = (kind: SecurityKind, name: string): boolean =>
 export const agreementFieldNamed = (
   kind: SecurityKind,
   text: string,
+  amendment = false,
 ): string | undefined => {
   const name = text
     .toLowerCase()
@@ -158,7 +162,10 @@ export const agreementFieldNamed = (
     .split(/[^a-z0-9]+/)
     .filter(Boolean)
     .join('_')
-  return isAgreementField(kind, name) ? name : undefined
+  return isAgreementField(kind, name) ||
+    (amendment && AMENDMENT_FIELDS.includes(name))
+    ? name
+    : undefined
 }
 
 /** What people call the field, and can name a template's field. */
@@ -351,3 +358,69 @@ export function agreementValues(
     ),
   )
 }
+
+/** A term that no longer says what the signed agreement does. A missing value is empty. */
+export interface AgreementChange {
+  name: string
+  before: string
+  after: string
+  /** When the modification that changed it took effect. */
+  effective?: IsoDate
+}
+
+/** Who the parties are and where to reach them, which can change without an amendment. */
+const PARTIES: ReadonlySet<string> = new Set([
+  'company_name',
+  'holder_name',
+  'holder_email',
+  'holder_address',
+])
+
+/** What changed among the terms an agreement showed when it was signed (R-AMEND-1). */
+export const agreementChanges = (
+  agreed: Readonly<Record<string, string>>,
+  now: ReadonlyMap<string, string>,
+): AgreementChange[] =>
+  Object.entries(agreed).flatMap(([name, before]) => {
+    const after = now.get(name) ?? ''
+    return PARTIES.has(name) || after === before
+      ? []
+      : [{ name, before, after }]
+  })
+
+const quoted = (value: string) =>
+  value ? `“${value.replace(/\.$/, '')}”` : 'nothing'
+
+/** The changes in words, one sentence each. */
+export const describeAgreementChanges = (
+  changes: readonly AgreementChange[],
+): string =>
+  changes
+    .map(
+      ({ name, before, after, effective }) =>
+        `${agreementFieldLabel(name)} changes from ${quoted(before)} to ${quoted(after)}${effective ? `, effective ${date(effective)}` : ''}.`,
+    )
+    .join(' ')
+
+/** The security's values, with what only an amendment shows. Changes that took effect on different days have no one effective date. */
+export function amendmentValues(
+  values: ReadonlyMap<string, string>,
+  changes: readonly AgreementChange[],
+): Map<string, string> {
+  const days = new Set(changes.map(({ effective }) => effective))
+  const effective = days.size === 1 ? date([...days][0]) : undefined
+  return new Map([
+    ...values,
+    ['changes', describeAgreementChanges(changes)],
+    ...(effective ? [['effective_date', effective] as const] : []),
+  ])
+}
+
+/** The changes an amendment showing these fields would leave out. */
+export const changesLeftOut = (
+  shown: readonly string[],
+  changes: readonly AgreementChange[],
+): string[] =>
+  shown.includes('changes')
+    ? []
+    : changes.flatMap(({ name }) => (shown.includes(name) ? [] : [name]))
