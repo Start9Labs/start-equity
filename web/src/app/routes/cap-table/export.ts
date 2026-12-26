@@ -1,4 +1,5 @@
-import { Component, inject, signal } from '@angular/core'
+import { Component, inject, linkedSignal, signal } from '@angular/core'
+import { toSignal } from '@angular/core/rxjs-interop'
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
 import { WA_IS_MOBILE } from '@ng-web-apis/platform'
 import {
@@ -36,11 +37,12 @@ type Format = keyof typeof FORMATS
 
 @Component({
   template: `
+    @let ocf = format() === 'ocf';
     <header tuiHeader>
       <h2 tuiTitle [id]="context.id">
         Export
         <span tuiSubtitle>
-          @if (form.controls.format.value === 'ocf') {
+          @if (ocf) {
             Every record behind the cap table, to back up or move to other
             software that reads the format. Attached files aren’t included;
             download them from the Files page.
@@ -73,7 +75,7 @@ type Format = keyof typeof FORMATS
             <tui-data-list-wrapper *tuiDropdown [items]="formats" />
           }
         </tui-textfield>
-        @if (form.controls.format.value !== 'ocf') {
+        @if (!ocf) {
           <tui-textfield>
             <label tuiLabel>As of</label>
             <input tuiInputDate formControlName="asOf" />
@@ -81,7 +83,7 @@ type Format = keyof typeof FORMATS
           </tui-textfield>
         }
       </fieldset>
-      @if (form.controls.format.value !== 'ocf') {
+      @if (!ocf) {
         <ng-container formGroupName="tabs">
           @for (tab of tabs; track tab) {
             <label tuiLabel>
@@ -135,7 +137,6 @@ class ExportDialog {
   protected readonly formats = Object.keys(FORMATS) as Format[]
   protected readonly formatName = (format: Format) => FORMATS[format]
   protected readonly saving = signal(false)
-  protected readonly error = signal('')
   protected readonly form = this.fb.group({
     asOf: [TuiDay.jsonParse(this.capTable.asOf()) as TuiDay | null],
     format: ['xlsx' as Format],
@@ -145,6 +146,14 @@ class ExportDialog {
         boolean
       >,
     ),
+  })
+
+  protected readonly format = toSignal(this.form.controls.format.valueChanges, {
+    initialValue: this.form.controls.format.value,
+  })
+  protected readonly error = linkedSignal({
+    source: this.format,
+    computation: () => '',
   })
 
   protected async download() {
@@ -163,7 +172,7 @@ class ExportDialog {
         : this.capTable.exportReport(asOf!.toJSON(), chosen, format))
       this.context.$implicit.complete()
     } catch (error) {
-      this.error.set((error as Error).message)
+      if (this.format() === format) this.error.set((error as Error).message)
     } finally {
       this.saving.set(false)
     }

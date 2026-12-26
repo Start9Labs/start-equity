@@ -102,7 +102,7 @@ const group = (
         @for (route of routes(); track route.name) {
           @if (route.items; as items) {
             <tui-aside-group
-              [open]="openGroups().includes(route.name)"
+              [open]="openGroups().has(route.name)"
               (openChange)="toggle(route.name, $event)"
             >
               <button
@@ -382,27 +382,33 @@ export default class Shell {
     ]
   })
 
+  private readonly currentPath = computed(
+    () => this.navigation()?.urlAfterRedirects.split(/[?#]/, 1)[0],
+  )
   private readonly currentGroup = computed(() => {
-    const page = this.navigation()?.urlAfterRedirects.split(/[/?#]/)[1]
+    const page = this.currentPath()?.split('/')[1]
     return this.routes().find(route =>
       route.items?.some(item => item.link === page),
     )?.name
   })
 
-  /** Groups stay as the user left them, and going to a page opens its group. */
-  protected readonly openGroups = linkedSignal<string | undefined, string[]>({
-    source: this.currentGroup,
-    computation: (current, previous) => [
-      ...(previous?.value ?? []),
-      ...(current ? [current] : []),
-    ],
+  /** Changing pages opens the destination group. Query edits preserve expansion. */
+  protected readonly openGroups = linkedSignal({
+    source: () => ({ path: this.currentPath(), group: this.currentGroup() }),
+    computation: ({ group }, previous): ReadonlySet<string> => {
+      const names = new Set(previous?.value)
+      if (group) names.add(group)
+      return names
+    },
   })
 
   protected toggle(name: string, open: boolean) {
-    this.openGroups.update(names => [
-      ...names.filter(other => other !== name),
-      ...(open ? [name] : []),
-    ])
+    this.openGroups.update(names => {
+      const next = new Set(names)
+      if (open) next.add(name)
+      else next.delete(name)
+      return next
+    })
   }
 
   protected readonly open = linkedSignal<string[], boolean>({
