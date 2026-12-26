@@ -302,6 +302,12 @@ const draftEdit = (req: Request, res: Response) => {
     res.status(400).json({ error: 'Expected draft fields and their revision' })
     return undefined
   }
+  if (fields.vesting_start === undefined) {
+    res
+      .status(409)
+      .json({ error: 'Reload this draft before saving or issuing it.' })
+    return undefined
+  }
   return {
     id: String(req.params['id']),
     fields,

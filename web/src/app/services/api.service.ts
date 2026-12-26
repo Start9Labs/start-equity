@@ -97,7 +97,8 @@ export interface Draft {
 
 export interface DraftEdit {
   id: string
-  fields: DraftValue
+  /** Sends the vesting start even when unset. */
+  fields: DraftValue & { vesting_start: string }
   /** Null for an unsaved draft. */
   revision: number | null
 }

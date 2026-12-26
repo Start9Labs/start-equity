@@ -111,6 +111,12 @@ describe('security lifecycle', () => {
     assert.equal((await save(started, invalid.revision)).status, 204)
     const [ready] = await listDrafts(admin)
     assert.equal(ready.problem, null)
+    const { vesting_start: _, ...beforeUpgrade } = started
+    for (const stale of [save, issue]) {
+      const result = await stale(beforeUpgrade, ready.revision)
+      assert.equal(result.status, 409)
+      assert.match((await result.json()).error, /Reload this draft/)
+    }
     assert.equal((await issue(started, incomplete.revision)).status, 409)
     assert.equal((await save(unfinished, incomplete.revision)).status, 409)
     assert.equal(
