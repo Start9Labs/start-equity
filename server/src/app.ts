@@ -8,7 +8,7 @@ import {
   documentCollectionProblem,
   documentName,
   documentsForHolder,
-  draftIssuance,
+  draftTransactions,
   EngineError,
   exercisable,
   exercise,
@@ -860,17 +860,21 @@ export function createApp(
   ):
     | { problem: string }
     | {
-        issuance: SecurityIssuance
+        transactions: ReturnType<typeof draftTransactions>
         pkg: Package
       } => {
     try {
-      const issuance = draftIssuance(pkg, id, fields)
-      const appended = prepareAppend(pkg, [issuance], today)
+      const transactions = draftTransactions(pkg, id, fields)
+      const appended = prepareAppend(pkg, transactions, today)
       if ('problem' in appended) return appended
       const problem =
         fields.agreement_template &&
-        templateProblem(appended.pkg, issuance, fields.agreement_template)
-      return problem ? { problem } : { ...appended, issuance }
+        templateProblem(
+          appended.pkg,
+          transactions[0],
+          fields.agreement_template,
+        )
+      return problem ? { problem } : { ...appended, transactions }
     } catch (error) {
       if (error instanceof EngineError) return { problem: error.message }
       throw error
@@ -2622,6 +2626,7 @@ export function createApp(
         res.status(422).json({ error: prepared.problem })
         return
       }
+      const [issuance] = prepared.transactions
       const saved = commitAppend(req, row.lineage, record => {
         const current = drafts.current(edit.id)
         if (
@@ -2635,15 +2640,15 @@ export function createApp(
         const { user } = req as Authed
         const seq = saveVersion(
           prepared.pkg,
-          `Issued ${prepared.issuance.custom_id}`,
+          `Issued ${issuance.custom_id}`,
           user.id,
           false,
         )
         record(user, {
           action: 'security.issued',
           subject: edit.id,
-          label: prepared.issuance.custom_id,
-          after: prepared.issuance,
+          label: issuance.custom_id,
+          after: issuance,
           packageSeq: seq,
         })
         if (edit.fields.agreement_template)
@@ -2651,14 +2656,14 @@ export function createApp(
         return {
           seq,
           package: prepared.pkg,
-          transactions: [prepared.issuance],
+          transactions: prepared.transactions,
         }
       })
       if (!saved) {
         draftConflict(res)
         return
       }
-      res.json({ seq: saved.seq, issuance: prepared.issuance })
+      res.json({ seq: saved.seq, transactions: saved.transactions })
     })
     .get('/_api/signing', authenticate, admin, (_req, res) => {
       const connection = signing.connection()

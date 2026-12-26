@@ -11,13 +11,15 @@ import { WA_IS_MOBILE } from '@ng-web-apis/platform'
 import {
   defaultDraftWindows,
   draftFieldProblems,
-  draftIssuance,
   draftPriceLabel,
+  draftStartConditions,
+  draftTransactions,
   emptyDraft,
   isIsoDate,
   isOptionType,
   isTerminationType,
   suggestedCustomId,
+  withTransactions,
   type DraftValue,
   windowProblemText,
   type SecurityKind,
@@ -52,6 +54,7 @@ import {
   TuiDataListWrapper,
   TuiInputDate,
   TuiSelect,
+  TuiTooltip,
 } from '@taiga-ui/kit'
 import { TuiCardLarge, TuiForm, TuiHeader } from '@taiga-ui/layout'
 import { combineLatest, map, merge, startWith } from 'rxjs'
@@ -421,6 +424,21 @@ const label =
             <tui-data-list-wrapper *tuiDropdown [items]="termsIds()" />
           }
         </tui-textfield>
+        @if (hasVestingStart()) {
+          <tui-textfield>
+            <label tuiLabel>Vesting start</label>
+            <input
+              tuiInputDate
+              formControlName="vesting_start"
+              [tuiValidator]="problems().vesting_start | tuiMapper: validator"
+            />
+            <tui-icon
+              tuiTooltip="When the vesting schedule starts counting. Blank means the issue date."
+            />
+            <tui-calendar *tuiDropdown />
+          </tui-textfield>
+          <tui-error formControlName="vesting_start" />
+        }
       </ng-template>
       <ng-template #amounts let-price>
         <fieldset>
@@ -560,6 +578,7 @@ const label =
     TuiSelect,
     TuiTextfield,
     TuiTitle,
+    TuiTooltip,
     TuiValidator,
   ],
 })
@@ -636,6 +655,7 @@ export class DraftForm {
     stock_class_id: [this.initial.stock_class_id],
     stock_plan_id: [this.initial.stock_plan_id],
     vesting_terms_id: [this.initial.vesting_terms_id],
+    vesting_start: [day(this.initial.vesting_start ?? '')],
     issuance_type: [this.initial.issuance_type],
     compensation_type: [this.initial.compensation_type],
     windows: windowsForm(this.fb, this.initial.windows),
@@ -652,7 +672,7 @@ export class DraftForm {
     this.form.valueChanges.pipe(
       startWith(null),
       map((): DraftValue => {
-        const { date, expiration_date, windows, ...fields } =
+        const { date, expiration_date, vesting_start, windows, ...fields } =
           this.form.getRawValue()
         return {
           ...fields,
@@ -661,6 +681,7 @@ export class DraftForm {
           stakeholder_id: fields.stakeholder_id ?? '',
           date: date?.toJSON() ?? '',
           expiration_date: expiration_date?.toJSON() ?? '',
+          vesting_start: vesting_start?.toJSON() ?? '',
         }
       }),
     ),
@@ -715,7 +736,11 @@ export class DraftForm {
     )
       return undefined
     try {
-      return agreementValues(pkg, draftIssuance(pkg, this.securityId, fields))
+      const transactions = draftTransactions(pkg, this.securityId, fields)
+      return agreementValues(
+        withTransactions(pkg, transactions),
+        transactions[0],
+      )
     } catch {
       return undefined
     }
@@ -755,6 +780,10 @@ export class DraftForm {
   protected readonly problems = computed(() => {
     const pkg = this.capTable.package()
     return pkg ? draftFieldProblems(pkg, this.fields()) : {}
+  })
+  protected readonly hasVestingStart = computed(() => {
+    const pkg = this.capTable.package()
+    return !!pkg && draftStartConditions(pkg, this.fields()).length > 0
   })
   protected readonly validator = engineValidator
 

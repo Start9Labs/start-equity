@@ -103,10 +103,15 @@ describe('security lifecycle', () => {
     assert.match(invalid.problem ?? '', /Not valid OCF/)
     assert.equal((await issue(invalidPrice, invalid.revision)).status, 422)
 
-    assert.equal((await save(fields, invalid.revision)).status, 204)
+    const started = {
+      ...fields,
+      vesting_terms_id: 'vt-4y-1y',
+      vesting_start: '2025-05-01',
+    }
+    assert.equal((await save(started, invalid.revision)).status, 204)
     const [ready] = await listDrafts(admin)
     assert.equal(ready.problem, null)
-    assert.equal((await issue(fields, incomplete.revision)).status, 409)
+    assert.equal((await issue(started, incomplete.revision)).status, 409)
     assert.equal((await save(unfinished, incomplete.revision)).status, 409)
     assert.equal(
       (
@@ -119,12 +124,17 @@ describe('security lifecycle', () => {
       ).status,
       409,
     )
-    assert.deepEqual((await listDrafts(admin))[0].fields, fields)
+    assert.deepEqual((await listDrafts(admin))[0].fields, started)
     assert.equal(await latestSeq(admin), basedOn)
 
-    const issued = await issue(fields, ready.revision)
+    const issued = await issue(started, ready.revision)
     assert.equal(issued.status, 200)
-    const { seq, issuance } = await issued.json()
+    const {
+      seq,
+      transactions: [issuance, start],
+    } = await issued.json()
+    assert.equal(start.object_type, 'TX_VESTING_START')
+    assert.equal(start.date, '2025-05-01')
     assert.equal(seq, basedOn + 1)
     assert.equal(issuance.custom_id, 'CS-8')
     assert.deepEqual(await listDrafts(admin), [])

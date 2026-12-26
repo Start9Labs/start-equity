@@ -76,6 +76,10 @@ export const AGREEMENT_FIELDS: readonly AgreementField[] = [
     kinds: PLANNED,
   },
   {
+    name: 'vesting_start_date',
+    kinds: PLANNED,
+  },
+  {
     name: 'price_per_share',
     kinds: STOCK,
   },
@@ -225,6 +229,29 @@ function vestingOf(pkg: Package, issuance: SecurityIssuance) {
   return 'Fully vested on the issue date.'
 }
 
+/** The recorded vesting start, or the issue date (R-VEST-3); none for a schedule without one. */
+function vestingStartOf(
+  pkg: Package,
+  issuance: SecurityIssuance,
+): IsoDate | undefined {
+  if (explicitVestings(issuance)) return undefined
+  const id = effectiveVestingTermsId(issuance)
+  if (!id) return vestingOf(pkg, issuance) && issuance.date
+  const start = pkg.vestingTerms
+    .find(t => t.id === id)
+    ?.vesting_conditions.find(c => c.trigger.type === 'VESTING_START_DATE')
+  return (
+    start &&
+    (pkg.transactions.find(
+      tx =>
+        tx.object_type === 'TX_VESTING_START' &&
+        tx.security_id === issuance.security_id &&
+        tx.vesting_condition_id === start.id,
+    )?.date ??
+      issuance.date)
+  )
+}
+
 function kindValues(
   pkg: Package,
   issuance: SecurityIssuance,
@@ -315,6 +342,7 @@ export function agreementValues(
     plan_name: pkg.stockPlans.find(p => p.id === planId)?.plan_name,
     ...((PLANNED as readonly string[]).includes(kind) && {
       vesting_schedule: vestingOf(pkg, issuance),
+      vesting_start_date: date(vestingStartOf(pkg, issuance)),
     }),
     ...kindValues(pkg, issuance),
   }

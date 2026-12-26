@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import {
   draftFieldProblems,
   draftIssuance,
+  draftTransactions,
   emptyDraft,
   isDraftValue,
   type DraftValue,
@@ -11,7 +12,8 @@ import { referenceCompany } from './fixture/reference-company.ts'
 import { securityViews } from './holder.ts'
 import { snapshot } from './ledger.ts'
 import { assertValidOcf } from './ocf/validate.testing.ts'
-import { EngineError } from './package.ts'
+import { retraction } from './issue.ts'
+import { EngineError, withTransactions } from './package.ts'
 
 const drafts: DraftValue[] = [
   {
@@ -228,4 +230,59 @@ test('an option draft records its windows per termination type', () => {
   assert.equal(isDraftValue({ ...option, windows: [{ reason: 'X' }] }), false)
   const { windows: _, ...noWindows } = option
   assert.equal(isDraftValue({ ...noWindows, window_days: '90' }), false)
+})
+
+test('a vesting start apart from the issue date is recorded with the issuance', () => {
+  const granted = {
+    ...drafts[1]!,
+    vesting_terms_id: 'vt-4y-1y',
+    vesting_start: '2025-02-01',
+  }
+  const vested = (fields: DraftValue, on: string) => {
+    const pkg = withTransactions(
+      referenceCompany,
+      draftTransactions(referenceCompany, 'new', fields),
+    )
+    assertValidOcf(pkg)
+    return snapshot(pkg, on).securities.get('new')!.vested.toFixed()
+  }
+  assert.equal(vested(granted, '2026-02-01'), '5000')
+  assert.equal(vested({ ...granted, vesting_start: '' }, '2026-02-01'), '0')
+  assert.equal(vested({ ...granted, vesting_start: '' }, '2027-01-15'), '5000')
+
+  const count = (fields: Partial<DraftValue>) =>
+    draftTransactions(referenceCompany, 'new', { ...granted, ...fields }).length
+  assert.equal(count({}), 2)
+  assert.equal(count({ vesting_start: granted.date }), 1)
+  assert.equal(count({ vesting_terms_id: '' }), 1)
+
+  assert.deepEqual(
+    draftFieldProblems(referenceCompany, {
+      ...granted,
+      vesting_start: 'soon',
+    }),
+    { vesting_start: 'Vesting start must be a date' },
+  )
+  const { vesting_start: _, ...older } = granted
+  assert.ok(isDraftValue(older))
+  assert.equal(draftTransactions(referenceCompany, 'new', older).length, 1)
+})
+
+test('a security with a recorded vesting start can still be retracted', () => {
+  const pkg = withTransactions(
+    referenceCompany,
+    draftTransactions(referenceCompany, 'new', {
+      ...drafts[1]!,
+      vesting_terms_id: 'vt-4y-1y',
+      vesting_start: '2025-02-01',
+    }),
+  )
+  const security = snapshot(pkg, '2026-02-01').securities.get('new')!
+  const after = withTransactions(pkg, [
+    retraction(security, 'r', '2026-02-01', 'Wrong terms'),
+  ])
+  assert.equal(
+    snapshot(after, '2026-02-01').securities.get('new')!.status,
+    'retracted',
+  )
 })

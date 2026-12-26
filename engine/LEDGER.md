@@ -243,6 +243,11 @@ vestings override it.
 (`vestingScheduleReferences`, `vestingScheduleEdit`, `removeVestingSchedule`,
 `saveObject`, objects.ts)
 
+**R-VEST-13.** A draft's vesting start, if it has one other than its issue date,
+is recorded with the issuance on each start condition of its schedule. A blank
+one records nothing, so vesting starts on the issue date (R-VEST-3).
+(`draftTransactions`, draft.ts)
+
 ## 6. Early exercise (EARLY)
 
 **R-EARLY-1.** Each exercise of an early grant links its resulting stock to the

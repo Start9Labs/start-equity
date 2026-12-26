@@ -123,7 +123,8 @@ export interface RoundEdit {
 
 export interface IssuedDraft {
   seq: number
-  issuance: SecurityIssuance
+  /** The issuance, then any vesting start recorded with it. */
+  transactions: [SecurityIssuance, ...Transaction[]]
 }
 
 /** One recorded change: who made it, when, and to what. */

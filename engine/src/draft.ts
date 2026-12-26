@@ -22,6 +22,7 @@ import {
   type SecurityIssuance,
   type StockIssuanceType,
   type TerminationWindow,
+  type VestingStart,
 } from './ocf/index.ts'
 import { EngineError, type Package } from './package.ts'
 import {
@@ -70,11 +71,14 @@ export interface DraftValue {
   seniority: string
   /** The signing service's template to send once issued, or empty for none. Absent on older drafts. */
   agreement_template?: string
+  /** When vesting starts, or empty for the issue date. Absent on older drafts. */
+  vesting_start?: string
 }
 
 const ADDED_FIELDS: ReadonlySet<string> = new Set([
   'early_exercisable',
   'agreement_template',
+  'vesting_start',
 ] satisfies (keyof DraftValue)[])
 
 export const emptyDraft = (
@@ -103,6 +107,7 @@ export const emptyDraft = (
   mfn: false,
   seniority: '1',
   agreement_template: '',
+  vesting_start: '',
 })
 
 export const isDraftKind = (kind: unknown): kind is SecurityKind =>
@@ -205,6 +210,19 @@ function checkDraftIso(
   }
 }
 
+/** The conditions a draft's vesting start dates, empty when its schedule has none. */
+export const draftStartConditions = (
+  pkg: Package,
+  { kind, vesting_terms_id }: Pick<DraftValue, 'kind' | 'vesting_terms_id'>,
+) =>
+  kind === 'stock' || kind === 'equity_compensation'
+    ? (pkg.vestingTerms
+        .find(t => t.id === vesting_terms_id)
+        ?.vesting_conditions.filter(
+          c => c.trigger.type === 'VESTING_START_DATE',
+        ) ?? [])
+    : []
+
 /** Why each editable field would stop the draft issuing, in form order, before any ledger checks. */
 export function draftFieldProblems(
   pkg: Package,
@@ -247,6 +265,12 @@ export function draftFieldProblems(
     (v.kind === 'stock' || v.kind === 'warrant') &&
       !v.stock_class_id &&
       `${v.kind === 'warrant' ? 'Exercisable for' : 'Stock class'} is required`,
+  )
+  check(
+    'vesting_start',
+    !!v.vesting_start &&
+      draftStartConditions(pkg, v).length > 0 &&
+      dateProblem('Vesting start', v.vesting_start, false),
   )
   if (v.kind === 'equity_compensation') {
     check('expiration_date', dateProblem('Expires', v.expiration_date, true))
@@ -392,4 +416,25 @@ export function draftIssuance(
         ),
       }
   }
+}
+
+/** The draft's issuance, then the vesting start it sets apart from the issue date (R-VEST-13). */
+export function draftTransactions(
+  pkg: Package,
+  securityId: string,
+  v: DraftValue,
+): [SecurityIssuance, ...VestingStart[]] {
+  const issuance = draftIssuance(pkg, securityId, v)
+  const date = v.vesting_start
+  if (!date || date === v.date) return [issuance]
+  return [
+    issuance,
+    ...draftStartConditions(pkg, v).map(({ id }): VestingStart => ({
+      id: `tx-${securityId}-start-${id}`,
+      object_type: 'TX_VESTING_START',
+      security_id: securityId,
+      date,
+      vesting_condition_id: id,
+    })),
+  ]
 }
