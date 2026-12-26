@@ -15,6 +15,7 @@ import type {
   TerminationInput,
   Transaction,
 } from '@start-equity/engine'
+import type { AgreementChange } from '@start-equity/engine/agreement-fields'
 import type {
   ClosingInput,
   LaterClosingInput,
@@ -190,8 +191,13 @@ export type CapTable = {
 export type MyEquity = HolderEquity & { seq: number }
 
 export type OwnAgreement = {
-  state: 'sending' | 'pending' | 'declined' | 'suspended'
+  /** Null when there is no current request. */
+  state: 'sending' | 'pending' | 'declined' | 'suspended' | null
+  /** Whether the current request amends an agreement they signed. */
+  amendment: boolean
   url: string | null
+  /** The security no longer matches its signed agreement. */
+  mismatch?: true
 }
 
 export type SigningServiceKind = 'documenso' | 'docuseal'
@@ -218,6 +224,8 @@ export type TemplateReading = { name: string } & (
 export interface SigningDocument {
   id: number
   securityId: string
+  /** Whether it amends an agreement already signed. */
+  amendment: boolean
   state:
     | 'sending'
     | 'pending'
@@ -251,6 +259,14 @@ export interface Signing {
   /** Each plan's default templates, by kind of security. */
   plans: Record<string, Partial<Record<SecurityKind, string>>>
   documents: SigningDocument[]
+}
+
+/** What an agreement last showed and what changed at the requested ledger version. */
+export interface SignedTerms {
+  agreed: Record<string, string>
+  changes: AgreementChange[]
+  /** Whether the ledger still permits sending an amendment. */
+  sendable: boolean
 }
 
 export class ApiError extends Error {
@@ -301,6 +317,7 @@ export abstract class ApiService {
     reason: ModificationReason,
     effectiveDate: string | undefined,
     note: string,
+    amendment?: SigningTemplate,
   ): Promise<CapTableVersion>
   /** Modifications in the current lineage, newest first. */
   abstract securityChanges(
@@ -384,6 +401,11 @@ export abstract class ApiService {
   abstract deleteDraft(id: string, revision: number): Promise<void>
   abstract issueDraft(edit: DraftEdit, basedOn: number): Promise<IssuedDraft>
   abstract signing(): Promise<Signing>
+  abstract signedTerms(
+    id: string,
+    basedOn: number,
+    signal: AbortSignal,
+  ): Promise<SignedTerms | null>
   abstract ownAgreement(
     id: string,
     basedOn: number,
@@ -404,6 +426,7 @@ export abstract class ApiService {
   abstract readTemplate(
     id: string,
     kind: SecurityKind,
+    amendment: boolean,
     signal: AbortSignal,
   ): Promise<TemplateReading>
   abstract setPlanAgreement(
@@ -570,6 +593,7 @@ export class LiveApiService implements ApiService {
     reason: ModificationReason,
     effectiveDate: string | undefined,
     note: string,
+    amendment?: SigningTemplate,
   ): Promise<CapTableVersion> {
     return this.call('PUT', `/_api/securities/${encodeURIComponent(id)}`, {
       basedOn,
@@ -577,6 +601,10 @@ export class LiveApiService implements ApiService {
       reason,
       effectiveDate,
       note,
+      amendment: amendment && {
+        template: amendment.id,
+        name: amendment.name,
+      },
     })
   }
 
@@ -737,6 +765,19 @@ export class LiveApiService implements ApiService {
     return this.call('GET', '/_api/signing')
   }
 
+  signedTerms(
+    id: string,
+    basedOn: number,
+    signal: AbortSignal,
+  ): Promise<SignedTerms | null> {
+    return this.call(
+      'GET',
+      `/_api/securities/${encodeURIComponent(id)}/amendment?basedOn=${basedOn}`,
+      undefined,
+      signal,
+    )
+  }
+
   ownAgreement(
     id: string,
     basedOn: number,
@@ -775,11 +816,12 @@ export class LiveApiService implements ApiService {
   readTemplate(
     id: string,
     kind: SecurityKind,
+    amendment: boolean,
     signal: AbortSignal,
   ): Promise<TemplateReading> {
     return this.call(
       'GET',
-      `/_api/signing/templates/${encodeURIComponent(id)}/${kind}`,
+      `/_api/signing/templates/${encodeURIComponent(id)}/${kind}${amendment ? '?amendment' : ''}`,
       undefined,
       signal,
     )

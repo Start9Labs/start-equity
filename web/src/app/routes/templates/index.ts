@@ -4,10 +4,12 @@ import { WA_IS_MOBILE } from '@ng-web-apis/platform'
 import type { SecurityKind } from '@start-equity/engine'
 import {
   AGREEMENT_FIELDS,
+  AMENDMENT_FIELDS,
   agreementFieldLabel,
 } from '@start-equity/engine/agreement-fields'
 import {
   TuiButton,
+  TuiCheckbox,
   TuiDialogService,
   TuiIcon,
   TuiLabel,
@@ -122,6 +124,11 @@ import { CONNECT, SERVICE_NAMES } from './connect'
             Give every other signer, such as the company, an email address in
             the template.
           </li>
+          <li>
+            To have a change to a signed security signed, make an amendment with
+            a text field named “Changes”. It lists each changed term as signed
+            and as it is now.
+          </li>
           @if (service.kind === 'documenso') {
             <li>
               Set each text field’s overflow to Auto in its advanced settings,
@@ -174,8 +181,18 @@ import { CONNECT, SERVICE_NAMES } from './connect'
               <tui-data-list-wrapper *tuiDropdown [items]="kinds" />
             }
           </tui-textfield>
+          <label tuiLabel>
+            <input
+              type="checkbox"
+              tuiCheckbox
+              name="amendment"
+              [(ngModel)]="amendment"
+            />
+            Amendment template
+          </label>
           <app-template-picker
             label="Check a template"
+            [amendment]="amendment()"
             [control]="template"
             [kind]="kind()"
           />
@@ -234,6 +251,7 @@ import { CONNECT, SERVICE_NAMES } from './connect'
     TuiBlockStatus,
     TuiButton,
     TuiCardLarge,
+    TuiCheckbox,
     TuiChevron,
     TuiDataListWrapper,
     TuiForm,
@@ -260,11 +278,15 @@ export default class Templates {
   protected readonly kinds = Object.keys(DRAFT_KINDS) as SecurityKind[]
   protected readonly kindName = (kind: SecurityKind) => DRAFT_KINDS[kind]
   protected readonly kind = signal<SecurityKind>('equity_compensation')
+  protected readonly amendment = signal(false)
   protected readonly template = new FormControl('', { nonNullable: true })
   protected readonly fields = computed(() =>
-    AGREEMENT_FIELDS.filter(({ kinds }) => kinds.includes(this.kind())).map(
-      ({ name }) => agreementFieldLabel(name),
-    ),
+    [
+      ...(this.amendment() ? AMENDMENT_FIELDS : []),
+      ...AGREEMENT_FIELDS.filter(({ kinds }) =>
+        kinds.includes(this.kind()),
+      ).map(({ name }) => name),
+    ].map(agreementFieldLabel),
   )
 
   /** The host's service reconnects at once, so an admin has nothing to disconnect. */

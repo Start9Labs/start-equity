@@ -12,7 +12,11 @@ import {
   type SecurityIssuance,
   type SecurityKind,
 } from '@start-equity/engine'
-import { agreementValues } from '@start-equity/engine/agreement-fields'
+import {
+  agreementFieldLabel,
+  agreementValues,
+  amendmentValues,
+} from '@start-equity/engine/agreement-fields'
 import {
   TuiButton,
   TuiDialogService,
@@ -26,6 +30,7 @@ import {
   TuiCardLarge,
   tuiCardOptionsProvider,
   TuiHeader,
+  TuiList,
 } from '@taiga-ui/layout'
 import { filter } from 'rxjs'
 import { CapTableService } from '../services/cap-table.service'
@@ -39,17 +44,19 @@ const STATES: Record<string, string> = {
   suspended: 'Signing is paused while the security isn’t outstanding.',
 }
 
-/** For admins: where an unaccepted security's agreement stands, its signing links, and what to do next. */
+/** For admins: where a security's agreement or its amendment stands, its signing links, and what to do next. */
 @Component({
   selector: 'app-agreement-status',
   template: `
     <header tuiHeader="body-l">
       <tui-icon icon="@tui.signature" />
       <h3 tuiTitle>
-        Agreement
+        {{ amending() ? 'Amendment' : 'Agreement' }}
         <span tuiSubtitle>
           @if (open(); as document) {
             {{ states[document.state] }}
+          } @else if (amending()) {
+            The signed agreement doesn’t match the security’s terms.
           } @else if (canSend()) {
             None. The holder accepts without signing.
           } @else {
@@ -86,11 +93,37 @@ const STATES: Record<string, string> = {
             [disabled]="busy()"
             (click)="send()"
           >
-            {{ open() ? 'Send again' : 'Send to sign' }}
+            {{
+              open()
+                ? 'Send again'
+                : amending()
+                  ? 'Send an amendment'
+                  : 'Send to sign'
+            }}
           </button>
         }
       </aside>
     </header>
+    @if (amending()) {
+      <ul tuiList="s">
+        @for (change of changes(); track change.name) {
+          <li>
+            {{ label(change.name) }}: signed as
+            {{ change.before || 'nothing' }}, now
+            {{ change.after || 'nothing' }}
+          </li>
+        }
+      </ul>
+      @if (signing.service() === null) {
+        <div tuiNotification appearance="info">
+          No signing service is connected. Have the change signed elsewhere and
+          attach it below.
+        </div>
+      }
+    }
+    @if (signedTerms.error(); as error) {
+      <div tuiNotification appearance="warning">{{ error.message }}</div>
+    }
     @for (document of problems(); track document.id) {
       <div tuiNotification appearance="warning">{{ document.problem }}</div>
     }
@@ -121,7 +154,8 @@ const STATES: Record<string, string> = {
     }
   `,
   host: {
-    '[class._empty]': '!open() && !sendable() && !problems().length',
+    '[class._empty]':
+      '!open() && !sendable() && !amending() && !problems().length && !signedTerms.error()',
   },
   providers: [
     tuiCardOptionsProvider({ space: 'compact', appearance: 'floating' }),
@@ -133,13 +167,14 @@ const STATES: Record<string, string> = {
     TuiHeader,
     TuiIcon,
     TuiLink,
+    TuiList,
     TuiNotification,
     TuiTitle,
   ],
 })
 export class AgreementStatus {
   private readonly document = inject(DOCUMENT)
-  private readonly signing = inject(SigningService)
+  protected readonly signing = inject(SigningService)
   private readonly capTable = inject(CapTableService)
   private readonly dialogs = inject(TuiDialogService)
 
@@ -152,15 +187,33 @@ export class AgreementStatus {
   )
   protected readonly open = computed(() =>
     this.documents().find(
-      d => d.state === 'suspended' || (this.canSend() && d.state in STATES),
+      d =>
+        d.state === 'suspended' ||
+        ((d.amendment || this.canSend()) && d.state in STATES),
     ),
   )
   protected readonly problems = computed(() =>
     this.documents().filter(d => d.problem),
   )
+  protected readonly label = agreementFieldLabel
+  protected readonly signedTerms = this.signing.signedTerms(() => {
+    const basedOn = this.capTable.packageSeq()
+    return basedOn == null ? undefined : { id: this.securityId(), basedOn }
+  })
+  protected readonly changes = computed(() =>
+    this.signedTerms.hasValue()
+      ? (this.signedTerms.value()?.changes ?? [])
+      : [],
+  )
+  protected readonly amending = computed(
+    () => !!this.changes().length || !!this.open()?.amendment,
+  )
   protected readonly sendable = computed(
     () =>
-      this.canSend() &&
+      (this.canSend() ||
+        (this.signedTerms.hasValue() &&
+          this.signedTerms.value()?.sendable &&
+          this.changes().length > 0)) &&
       this.open()?.state !== 'suspended' &&
       !!this.signing.service(),
   )
@@ -181,12 +234,17 @@ export class AgreementStatus {
       (tx): tx is SecurityIssuance =>
         isIssuance(tx) && tx.security_id === securityId,
     )
+    const changes = this.changes()
+    const amendment = changes.length > 0
+    const values = pkg && issuance && agreementValues(pkg, issuance)
     this.dialogs
       .open<boolean>(SEND_AGREEMENT, {
         data: {
           securityId,
           kind: this.kind(),
-          values: pkg && issuance && agreementValues(pkg, issuance),
+          amendment,
+          values:
+            values && amendment ? amendmentValues(values, changes) : values,
         },
       })
       .pipe(filter(Boolean))

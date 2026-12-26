@@ -58,6 +58,9 @@ const ACTIONS: Record<string, string> = {
   'signing_service.disconnected': 'Disconnected the signing service',
   'agreement.sent': 'Sent an agreement to sign for',
   'agreement.stopped': 'Stopped the agreement for',
+  'amendment.sent': 'Sent an amendment to sign for',
+  'amendment.stopped': 'Stopped the amendment for',
+  'amendment.signed': 'Attached the signed amendment of',
   'plan_agreement.changed': 'Changed the agreements of',
 }
 

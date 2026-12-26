@@ -132,6 +132,7 @@ export class TemplatePicker {
   public readonly label = input('Agreement to sign')
   /** What the security says, once it says enough to check for missing values. */
   public readonly values = input<ReadonlyMap<string, string>>()
+  public readonly amendment = input(false)
 
   protected readonly chosen = toSignal(
     toObservable(this.control).pipe(
@@ -142,10 +143,12 @@ export class TemplatePicker {
   protected readonly reading = resource({
     params: () => {
       const id = this.chosen()
-      return id ? { id, kind: this.kind() } : undefined
+      return id
+        ? { id, kind: this.kind(), amendment: this.amendment() }
+        : undefined
     },
-    loader: ({ params: { id, kind }, abortSignal }) =>
-      this.api.readTemplate(id, kind, abortSignal),
+    loader: ({ params: { id, kind, amendment }, abortSignal }) =>
+      this.api.readTemplate(id, kind, amendment, abortSignal),
   })
   protected readonly missing = computed(() => {
     const values = this.values()

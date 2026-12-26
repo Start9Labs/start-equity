@@ -13,20 +13,30 @@ import { injectContext, PolymorpheusComponent } from '@taiga-ui/polymorpheus'
 import { SigningService } from '../services/signing.service'
 import { TemplatePicker } from './template-picker'
 
-/** Picks the agreement to send an unaccepted security's holder. Completes with true once asked for. */
+/** Picks the agreement to send an unaccepted security's holder, or the amendment of a signed one. Completes with true once asked for. */
 @Component({
   template: `
     <header tuiHeader>
       <h2 tuiTitle [id]="context.id">
-        Send to sign
-        <span tuiSubtitle>The holder accepts by signing it.</span>
+        {{ context.data.amendment ? 'Send an amendment' : 'Send to sign' }}
+        <span tuiSubtitle>
+          {{
+            context.data.amendment
+              ? 'The security keeps its terms and its acceptance while the amendment is unsigned.'
+              : 'The holder accepts by signing it.'
+          }}
+        </span>
       </h2>
     </header>
     <form tuiForm="m" (submit.prevent)="submit(picker)">
       <app-template-picker
         #picker="templatePicker"
+        [amendment]="context.data.amendment"
         [control]="control"
         [kind]="context.data.kind"
+        [label]="
+          context.data.amendment ? 'Amendment to sign' : 'Agreement to sign'
+        "
         [values]="context.data.values"
       />
       @if (error(); as error) {
@@ -68,6 +78,7 @@ class SendAgreementDialog {
         securityId: string
         kind: SecurityKind
         values: ReadonlyMap<string, string> | undefined
+        amendment: boolean
       }
     >
   >()

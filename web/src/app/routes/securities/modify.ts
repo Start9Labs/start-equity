@@ -1,4 +1,11 @@
-import { Component, computed, inject, input, signal } from '@angular/core'
+import {
+  Component,
+  computed,
+  inject,
+  input,
+  signal,
+  viewChild,
+} from '@angular/core'
 import { toSignal } from '@angular/core/rxjs-interop'
 import {
   FormControl,
@@ -9,17 +16,27 @@ import {
 import { ActivatedRoute, Router, RouterLink } from '@angular/router'
 import { WA_IS_MOBILE } from '@ng-web-apis/platform'
 import {
+  documentsFor,
   draftWindows,
   isIssuance,
   isOption,
   issuanceFields,
+  issuanceKind,
   MODIFICATION_REASONS,
   previewModification,
+  referenceOf,
   windowsValue,
   type ModificationContext,
   type ModificationReason,
   type SecurityIssuance,
 } from '@start-equity/engine'
+import {
+  type AgreementChange,
+  agreementChanges,
+  agreementFieldLabel,
+  agreementValues,
+  amendmentValues,
+} from '@start-equity/engine/agreement-fields'
 import {
   TuiDay,
   TuiMapperPipe,
@@ -60,8 +77,10 @@ import {
   windowsForm,
 } from '../../components/exercise-windows'
 import { hasDistinctOptionLabels } from '../../components/select-labels'
+import { TemplatePicker } from '../../components/template-picker'
 import { engineValidator, required } from '../../components/validators'
 import { CapTableService, ledgerToday } from '../../services/cap-table.service'
+import { SigningService } from '../../services/signing.service'
 import { COMPENSATION_TYPES, ISSUANCE_TYPES } from '../drafts/labels'
 
 const day = (date: string) => (date ? TuiDay.jsonParse(date) : null)
@@ -216,6 +235,42 @@ const day = (date: string) => (date ? TuiDay.jsonParse(date) : null)
         @for (notice of notices; track notice) {
           <div tuiNotification appearance="info">{{ notice }}</div>
         }
+        @if (unsigned().length) {
+          <div tuiNotification appearance="warning">
+            The signed agreement will no longer match:
+            @for (change of unsigned(); track change.name; let last = $last) {
+              {{ label(change.name) }} was signed as
+              {{ change.before || 'nothing' }}{{ last ? '.' : ';' }}
+            }
+            The change takes effect when you save it, signed or not.
+          </div>
+          @if (openAmendment()) {
+            <div tuiNotification appearance="info">
+              The amendment waiting to be signed will be replaced by one that
+              also shows this change.
+            </div>
+          } @else if (signedTerms.value()?.sendable && signing.service()) {
+            <app-template-picker
+              #picker="templatePicker"
+              label="Amendment to sign"
+              [amendment]="true"
+              [control]="amendment"
+              [kind]="kind"
+              [values]="amended()"
+            />
+          }
+        } @else if (signedElsewhere()) {
+          <div tuiNotification appearance="info">
+            StartEquity can’t tell what this security’s signed agreement says.
+            If it shows what you’re changing, have the change signed and attach
+            it.
+          </div>
+        }
+      }
+      @if (signedTerms.error(); as problem) {
+        <div tuiNotification appearance="negative">{{ problem.message }}</div>
+      } @else if (!signedTerms.hasValue()) {
+        <tui-loader />
       }
       @if (error(); as error) {
         <div tuiNotification appearance="negative">{{ error }}</div>
@@ -228,7 +283,13 @@ const day = (date: string) => (date ? TuiDay.jsonParse(date) : null)
         >
           Cancel
         </a>
-        <button tuiButton [loading]="saving()">Save change</button>
+        <button
+          tuiButton
+          [disabled]="!signedTerms.hasValue()"
+          [loading]="saving()"
+        >
+          Save change
+        </button>
       </footer>
     </form>
   `,
@@ -242,6 +303,7 @@ const day = (date: string) => (date ? TuiDay.jsonParse(date) : null)
     ExerciseWindow,
     ReactiveFormsModule,
     RouterLink,
+    TemplatePicker,
     TuiButton,
     TuiButtonLoading,
     TuiCardLarge,
@@ -255,6 +317,7 @@ const day = (date: string) => (date ? TuiDay.jsonParse(date) : null)
     TuiIcon,
     TuiInput,
     TuiInputDate,
+    TuiLoader,
     TuiMapperPipe,
     TuiNotification,
     TuiSelect,
@@ -363,6 +426,58 @@ class ModifyForm {
     ),
   )
 
+  protected readonly signing = inject(SigningService)
+  protected readonly label = agreementFieldLabel
+  protected readonly kind = issuanceKind(this.issuance)
+  protected readonly amendment = new FormControl('', { nonNullable: true })
+  private readonly picker = viewChild<TemplatePicker>('picker')
+  protected readonly signedTerms = this.signing.signedTerms(() => ({
+    id: this.issuance.security_id,
+    basedOn: this.basedOn,
+  }))
+  private readonly modified = computed(() => {
+    const modified = this.preview().modified
+    return modified && agreementValues(modified.package, modified.after)
+  })
+  /** The signed terms the security would no longer match, each with the day it changed. */
+  protected readonly unsigned = computed((): AgreementChange[] => {
+    const signed = this.signedTerms.hasValue() ? this.signedTerms.value() : null
+    const now = this.modified()
+    const proposed = this.preview().modified
+    if (!signed || !now || !proposed) return []
+    const before = agreementValues(this.package, this.issuance)
+    const effective = this.amending()
+      ? this.context().effective
+      : proposed.after.date
+    return agreementChanges(signed.agreed, now).map(change =>
+      before.get(change.name) !== now.get(change.name)
+        ? { ...change, effective }
+        : (signed.changes.find(({ name }) => name === change.name) ?? change),
+    )
+  })
+  protected readonly amended = computed(() => {
+    const now = this.modified()
+    return now && amendmentValues(now, this.unsigned())
+  })
+  protected readonly openAmendment = computed(() =>
+    this.signing
+      .documents()
+      .some(
+        d =>
+          d.securityId === this.issuance.security_id &&
+          d.amendment &&
+          (d.state === 'sending' || d.state === 'pending'),
+      ),
+  )
+  protected readonly signedElsewhere = computed(
+    () =>
+      !!this.capTable.snapshot()?.securities.get(this.issuance.security_id)
+        ?.accepted &&
+      this.signedTerms.hasValue() &&
+      this.signedTerms.value() === null &&
+      documentsFor(this.package, referenceOf(this.issuance)).length > 0,
+  )
+
   protected options(type: string, optional: boolean): string[] {
     switch (type) {
       case 'stockClass':
@@ -412,7 +527,13 @@ class ModifyForm {
   protected async save() {
     tuiMarkControlAsTouchedAndValidate(this.form)
     const { reason, note } = this.form.getRawValue()
-    if (this.form.invalid || !reason || !this.preview().notices) return
+    if (
+      this.form.invalid ||
+      !reason ||
+      !this.preview().notices ||
+      !this.signedTerms.hasValue()
+    )
+      return
     this.saving.set(true)
     this.error.set('')
     try {
@@ -423,6 +544,7 @@ class ModifyForm {
         reason,
         this.amending() ? this.context().effective : undefined,
         note,
+        this.unsigned().length ? this.picker()?.template() : undefined,
       )
       await this.router.navigate(['/securities', this.issuance.security_id])
     } catch (error) {

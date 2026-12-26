@@ -94,6 +94,8 @@ export interface Sent {
   holder: { name: string; email: string }
   /** By StartEquity's field name. */
   values: Record<string, string>
+  /** For an amendment, every term agreed once it is signed, shown on it or not. */
+  agreed?: Record<string, string>
 }
 
 export interface SigningLink {
@@ -107,6 +109,8 @@ export interface SigningDocument {
   lineage: number
   securityId: string
   template: string
+  /** Whether it amends an agreement already signed. */
+  amendment: boolean
   state:
     'sending' | 'pending' | 'cancelling' | 'signed' | 'declined' | 'cancelled'
   documentId: string | null
@@ -115,15 +119,17 @@ export interface SigningDocument {
   problem: string | null
 }
 
-const DOCUMENT = `SELECT id, lineage, security_id AS securityId, template, state,
+const DOCUMENT = `SELECT id, lineage, security_id AS securityId, template, amendment, state,
   document_id AS documentId, sent, links, problem FROM signing_document`
 const UNFINISHED = "state IN ('sending', 'pending', 'cancelling')"
 const documentOf = (row: {
+  amendment: number
   sent: string | null
   links: string | null
 }): SigningDocument =>
   ({
     ...row,
+    amendment: row.amendment === 1,
     sent: row.sent && JSON.parse(row.sent),
     links: row.links && JSON.parse(row.links),
   }) as unknown as SigningDocument
@@ -215,6 +221,12 @@ export function signingStore(db: DatabaseSync) {
         .get(),
     /** Documents the service still has to be asked about. */
     unfinished: () => documents(`WHERE ${UNFINISHED} ORDER BY id`),
+    hasCancellingAmendment: (lineage: number, securityId: string) =>
+      !!db
+        .prepare(
+          "SELECT 1 FROM signing_document WHERE lineage = ? AND security_id = ? AND amendment = 1 AND state = 'cancelling' LIMIT 1",
+        )
+        .get(lineage, securityId),
     /** The chosen template survives a suspension of signing. */
     current: (lineage: number, securityId: string) =>
       documents(
@@ -227,11 +239,23 @@ export function signingStore(db: DatabaseSync) {
         `WHERE lineage = ? AND (state IN ('sending', 'pending', 'declined') OR problem IS NOT NULL) ORDER BY id`,
         lineage,
       ),
+    /** What the security's holder last signed. */
+    lastSigned: (lineage: number, securityId: string) =>
+      documents(
+        `WHERE lineage = ? AND security_id = ? AND state = 'signed' AND sent IS NOT NULL ORDER BY id DESC LIMIT 1`,
+        lineage,
+        securityId,
+      )[0],
     /** Asks for a document; the next sync sends it. */
-    request(lineage: number, securityId: string, template: string) {
+    request(
+      lineage: number,
+      securityId: string,
+      template: string,
+      amendment = false,
+    ) {
       db.prepare(
-        "INSERT INTO signing_document (lineage, security_id, template, state) VALUES (?, ?, ?, 'sending')",
-      ).run(lineage, securityId, template)
+        "INSERT INTO signing_document (lineage, security_id, template, amendment, state) VALUES (?, ?, ?, ?, 'sending')",
+      ).run(lineage, securityId, template, amendment ? 1 : 0)
     },
     /** Stops the document a holder is to sign; the next sync tells the service. */
     withdraw(lineage: number, securityId: string) {

@@ -48,6 +48,7 @@ import {
   type CapTable,
   type DraftEdit,
   type ExerciseApproval,
+  type SigningTemplate,
 } from './api.service'
 import { newEntityId } from './entity-id'
 import { SessionService } from './session.service'
@@ -304,6 +305,7 @@ export class CapTableService {
     reason: ModificationReason,
     effectiveDate: string | undefined,
     note: string,
+    amendment?: SigningTemplate,
   ): Promise<void> {
     this.loadedLedger(basedOn)
     const { package: pkg, seq } = await this.api.modifySecurity(
@@ -313,6 +315,7 @@ export class CapTableService {
       reason,
       effectiveDate,
       note,
+      amendment,
     )
     if (seq > (this.packageSeq() ?? 0)) this.acceptPackage(pkg, seq)
   }

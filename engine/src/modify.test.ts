@@ -654,8 +654,8 @@ describe('amending an option’s exercise period', () => {
     assert.equal(isoDisqualification(option(amended.package)), '2025-12-31')
     assert.match(amended.notices.join(' '), /below the fair market value/)
     assert.deepEqual(
-      previewModification(pkg, 'sec-opt-1', changes, amendment),
-      { notices: amended.notices },
+      previewModification(pkg, 'sec-opt-1', changes, amendment).notices,
+      amended.notices,
     )
   })
 

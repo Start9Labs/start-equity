@@ -126,6 +126,10 @@ import { repurchaseTermsStore } from './repurchase-terms.ts'
 import { exerciseStore } from './exercises.ts'
 import { roundStore } from './rounds.ts'
 import { fileStore } from './files.ts'
+import {
+  agreementChanges,
+  agreementValues,
+} from '@start-equity/engine/agreement-fields'
 import { SigningError } from './signing/service.ts'
 import {
   connect as connectService,
@@ -142,9 +146,12 @@ import {
 } from './signing/store.ts'
 import {
   agreementContents,
+  canAmend,
   readTemplate,
   signingSync,
   signingView,
+  type Amendment,
+  type Ledger,
 } from './signing/sync.ts'
 import type { Mailer } from './mail.ts'
 import type { Sso, SsoPending, SsoSettings } from './sso.ts'
@@ -791,7 +798,59 @@ export function createApp(
     return { seq, package: next, transactions }
   }
 
-  /** Attaches a signed agreement and records its holder's acceptance in one version. */
+  const compareSignedTerms = (
+    { package: pkg, lineage }: Pick<Ledger, 'package' | 'lineage'>,
+    issuance: SecurityIssuance,
+  ): Amendment | undefined => {
+    const signed = signing.lastSigned(lineage, issuance.security_id)
+    if (!signed?.sent) return undefined
+    const { sent, links } = signed
+    const agreed = sent.agreed ?? sent.values
+    return {
+      agreed,
+      changes: agreementChanges(agreed, agreementValues(pkg, issuance)),
+      countersigned: !!links?.some(link => !link.holder),
+    }
+  }
+
+  /** Each change with the day the edit that made it took effect, or was saved when it names none. */
+  const amendmentOf = (ledger: Ledger, issuance: SecurityIssuance) => {
+    const comparison = compareSignedTerms(ledger, issuance)
+    if (!comparison?.changes.length) return comparison
+    const id = issuance.security_id
+    const dates = audit.modificationDates(id, ledger.lineage)
+    const undated = new Set(comparison.changes)
+    let seq = ledger.seq
+    let savedOn = ''
+    const versions = db
+      .prepare(
+        'SELECT seq, package, created_at FROM package_version WHERE seq >= ? AND seq <= ? ORDER BY seq DESC',
+      )
+      .iterate(ledger.lineage, seq)
+    for (const version of versions) {
+      const pkg = JSON.parse(String(version['package'])) as Package
+      const before = issuanceOf(pkg, id)
+      if (!before) break
+      let values: ReadonlyMap<string, string>
+      try {
+        values = agreementValues(pkg, before)
+      } catch (error) {
+        if (!(error instanceof EngineError)) throw error
+        break
+      }
+      for (const change of undated) {
+        if ((values.get(change.name) ?? '') === change.after) continue
+        change.effective = dates.get(seq) ?? savedOn
+        undated.delete(change)
+      }
+      if (!undated.size) break
+      seq = Number(version['seq'])
+      savedOn = String(version['created_at']).slice(0, 10)
+    }
+    return comparison
+  }
+
+  /** Attaches a signed document, with its holder's acceptance unless it amends, in one version. */
   const acceptSigned = (
     document: SigningDocument,
     pkg: Package,
@@ -802,13 +861,18 @@ export function createApp(
     if (!files) return 'Documents are not stored on this server'
     const today = utcToday()
     const earliest = issuance.date > signedOn ? issuance.date : signedOn
-    if (earliest > today) return 'Signed. It is recorded on the issue date.'
-    const accepted = acceptance(
-      { id: document.securityId, kind: issuanceKind(issuance) },
-      randomUUID(),
-      earliest,
-    )
-    const appended = prepareAppend(pkg, [accepted], today)
+    if (!document.amendment && earliest > today)
+      return 'Signed. It is recorded on the issue date.'
+    const accepted = document.amendment
+      ? []
+      : [
+          acceptance(
+            { id: document.securityId, kind: issuanceKind(issuance) },
+            randomUUID(),
+            earliest,
+          ),
+        ]
+    const appended = prepareAppend(pkg, accepted, today)
     if ('problem' in appended) return appended.problem
     const attached = prepareDocuments(
       appended.pkg,
@@ -826,11 +890,20 @@ export function createApp(
     audit.write(record => {
       const { seq } = saveAppend(
         attached.pkg,
-        [accepted],
-        `${issuance.custom_id} accepted by signing its agreement`,
+        accepted,
+        document.amendment
+          ? `Amendment of ${issuance.custom_id} signed`
+          : `${issuance.custom_id} accepted by signing its agreement`,
         null,
         record,
       )
+      if (document.amendment)
+        record(null, {
+          action: 'amendment.signed',
+          subject: document.securityId,
+          label: issuance.custom_id,
+          packageSeq: seq,
+        })
       for (const doc of attached.added) {
         record(null, {
           action: 'document.added',
@@ -857,6 +930,21 @@ export function createApp(
       return 'The agreement’s template is no longer available. Choose another.'
     const contents = agreementContents(pkg, issuance, [])
     return 'problem' in contents ? contents.problem : undefined
+  }
+
+  /** Why the amendment can't be sent to a security's holder, as far as StartEquity can tell alone. */
+  const amendmentProblem = (
+    ledger: Pick<Ledger, 'package' | 'lineage'>,
+    issuance: SecurityIssuance,
+    template: unknown,
+  ): string | undefined => {
+    if (!compareSignedTerms(ledger, issuance)?.changes.length)
+      return 'The security’s terms match its signed agreement'
+    const security = snapshot(ledger.package, utcToday()).securities.get(
+      issuance.security_id,
+    )
+    if (!canAmend(security)) return 'The security isn’t outstanding'
+    return templateProblem(ledger.package, issuance, template)
   }
 
   const prepareDraft = (
@@ -898,6 +986,7 @@ export function createApp(
     latest,
     today: utcToday,
     transact: change => transact(db, change),
+    amendmentOf,
     accept: acceptSigned,
   })
   const followHost = () => {
@@ -1858,6 +1947,7 @@ export function createApp(
         reason,
         effectiveDate = today,
         note: inputNote = '',
+        amendment,
       } = req.body ?? {}
       if (
         !changes ||
@@ -1894,6 +1984,17 @@ export function createApp(
         res.status(422).json({ error: problem })
         return
       }
+      const unsendable =
+        amendment &&
+        amendmentProblem(
+          { package: modified.package, lineage: row.lineage },
+          modified.after,
+          amendment.template,
+        )
+      if (unsendable) {
+        res.status(422).json({ error: unsendable })
+        return
+      }
       const { user } = req as Authed
       const label = modified.after.custom_id
       const note = inputNote.trim()
@@ -1918,6 +2019,16 @@ export function createApp(
           after: modified.after,
           packageSeq: seq,
         })
+        if (amendment) {
+          signing.withdraw(row.lineage, id)
+          signing.request(row.lineage, id, amendment.template, true)
+          record(user, {
+            action: 'amendment.sent',
+            subject: id,
+            label,
+            note: String(amendment.name ?? '').slice(0, 200),
+          })
+        }
         return seq
       })
       res.json({ seq, package: modified.package })
@@ -2665,7 +2776,7 @@ export function createApp(
     .get('/_api/signing', authenticate, admin, (_req, res) => {
       const connection = signing.connection()
       const row = latest()
-      const viewFor = signingView(row, utcToday())
+      const viewFor = signingView(row, utcToday(), amendmentOf)
       const open = openAgreements()
       res.set('Cache-Control', 'no-store').json({
         service: connection && {
@@ -2686,9 +2797,18 @@ export function createApp(
         plans: signing.planDefaults(row?.lineage ?? 0),
         documents: row
           ? signing.documents(row.lineage).map(document => {
-              const { id, securityId, documentId, problem } = document
+              const { id, securityId, documentId, problem, amendment } =
+                document
               const { state, links } = viewFor(document)
-              return { id, securityId, documentId, problem, state, links }
+              return {
+                id,
+                securityId,
+                documentId,
+                problem,
+                amendment,
+                state,
+                links,
+              }
             })
           : [],
       })
@@ -2812,7 +2932,11 @@ export function createApp(
           reach(connection).template(id),
         )
         if (!found) return
-        const reading = readTemplate(found.done, kind)
+        const reading = readTemplate(
+          found.done,
+          kind,
+          req.query['amendment'] !== undefined,
+        )
         res.json({
           name: found.done.name,
           ...('problem' in reading
@@ -2864,6 +2988,32 @@ export function createApp(
       })
       res.sendStatus(204)
     })
+    .get('/_api/securities/:id/amendment', authenticate, admin, (req, res) => {
+      const basedOn = req.query['basedOn']
+      const row = observedVersion(
+        typeof basedOn === 'string' ? Number(basedOn) : undefined,
+        res,
+      )
+      if (!row) return
+      const id = String(req.params['id'])
+      const issuance = issuanceOf(row.package, id)
+      if (!issuance) {
+        res.status(404).json({ error: 'No such security' })
+        return
+      }
+      const amendment = amendmentOf(row, issuance)
+      const security =
+        amendment && snapshot(row.package, utcToday()).securities.get(id)
+      res.set('Cache-Control', 'no-store').json(
+        amendment
+          ? {
+              agreed: amendment.agreed,
+              changes: amendment.changes,
+              sendable: canAmend(security),
+            }
+          : null,
+      )
+    })
     .get('/_api/securities/:id/agreement', authenticate, (req, res) => {
       const row = latest()
       const { user } = req as Authed
@@ -2882,14 +3032,20 @@ export function createApp(
         return
       }
       const document = signing.current(row.lineage, id)
-      const view = document && signingView(row, utcToday())(document)
+      const view =
+        document && signingView(row, utcToday(), amendmentOf)(document)
+      const mismatch = !!compareSignedTerms(row, issuance)?.changes.length
       res.set('Cache-Control', 'no-store').json(
         document && view
           ? {
               state: view.state,
+              amendment: document.amendment,
               url: view.links?.find(link => link.holder)?.url ?? null,
+              ...(mismatch && { mismatch }),
             }
-          : null,
+          : mismatch
+            ? { state: null, amendment: false, url: null, mismatch }
+            : null,
       )
     })
     .put('/_api/securities/:id/agreement', authenticate, admin, (req, res) => {
@@ -2898,23 +3054,33 @@ export function createApp(
       if (!row) return
       const id = String(req.params['id'])
       const issuance = issuanceOf(row.package, id)
-      if (!issuance || !unaccepted(row.package).includes(issuance)) {
-        res
-          .status(409)
-          .json({ error: 'The security isn’t awaiting acceptance' })
+      const open = signing.current(row.lineage, id)
+      const amend =
+        !!issuance &&
+        (template === null
+          ? !!open?.amendment
+          : !!compareSignedTerms(row, issuance)?.changes.length)
+      if (
+        !issuance ||
+        (!amend && !unaccepted(row.package).includes(issuance))
+      ) {
+        res.status(409).json({ error: 'The security has nothing to be signed' })
         return
       }
       const problem =
-        template !== null && templateProblem(row.package, issuance, template)
+        template !== null &&
+        (amend
+          ? amendmentProblem(row, issuance, template)
+          : templateProblem(row.package, issuance, template))
       if (problem) {
         res.status(422).json({ error: problem })
         return
       }
       audit.write(record => {
         signing.withdraw(row.lineage, id)
-        if (template !== null) signing.request(row.lineage, id, template)
+        if (template !== null) signing.request(row.lineage, id, template, amend)
         record((req as Authed).user, {
-          action: template === null ? 'agreement.stopped' : 'agreement.sent',
+          action: `${amend ? 'amendment' : 'agreement'}.${template === null ? 'stopped' : 'sent'}`,
           subject: id,
           label: issuance.custom_id,
           note:

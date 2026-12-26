@@ -58,6 +58,15 @@ export class SigningService {
     })
   }
 
+  /** Null confirms that the security has no signed terms. */
+  signedTerms(params: () => { id: string; basedOn: number } | undefined) {
+    return resource({
+      params,
+      loader: ({ params: { id, basedOn }, abortSignal }) =>
+        this.api.signedTerms(id, basedOn, abortSignal),
+    })
+  }
+
   async setPlanAgreement(
     planId: string,
     kind: 'stock' | 'equity_compensation',

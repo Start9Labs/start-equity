@@ -832,11 +832,26 @@ function reviewIsoExtension(
 }
 
 type ModificationPreview =
-  | { fieldProblems: Record<string, string>; problem?: never; notices?: never }
-  | { problem: string; fieldProblems?: never; notices?: never }
-  | { notices: string[]; fieldProblems?: never; problem?: never }
+  | {
+      fieldProblems: Record<string, string>
+      problem?: never
+      notices?: never
+      modified?: never
+    }
+  | {
+      problem: string
+      fieldProblems?: never
+      notices?: never
+      modified?: never
+    }
+  | {
+      notices: string[]
+      modified: { package: Package; after: SecurityIssuance }
+      fieldProblems?: never
+      problem?: never
+    }
 
-/** The field errors, ledger error, or notices for the same proposed modification. */
+/** The validated modification and its notices, or why it cannot be saved. */
 export function previewModification(
   pkg: Package,
   securityId: string,
@@ -856,16 +871,15 @@ export function previewModification(
   if (!Object.keys(changes).length)
     return { problem: 'Nothing has changed yet' }
   try {
-    const { package: next, notices } = modifyIssuance(
-      pkg,
-      securityId,
-      changes,
-      context,
-    )
+    const {
+      package: next,
+      after,
+      notices,
+    } = modifyIssuance(pkg, securityId, changes, context)
     validateLedger(next, context.today)
     validateShareChange(pkg, next)
     validateVestedRepurchases(pkg, next)
-    return { notices }
+    return { notices, modified: { package: next, after } }
   } catch (error) {
     if (error instanceof ModificationFieldError)
       return { fieldProblems: { [error.key]: error.message } }

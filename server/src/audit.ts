@@ -83,6 +83,18 @@ export function auditLog(db: DatabaseSync) {
       return transact(db, () => operation(record))
     },
     activity: () => list('', [], 500),
+    /** The effective date of each recorded modification, by package version. */
+    modificationDates: (id: string, lineage: number) =>
+      new Map(
+        db
+          .prepare(
+            `SELECT package_seq AS seq, effective_date AS effectiveDate FROM audit_log
+             WHERE action = 'security.modified' AND subject = ? AND package_seq >= ?
+               AND effective_date IS NOT NULL`,
+          )
+          .all(id, lineage)
+          .map(row => [Number(row['seq']), String(row['effectiveDate'])]),
+      ),
     /** Holders see changes within their ownership, without free-text details. */
     securityChanges(id: string, lineage: number, holder?: string) {
       const stakeholder = holder ?? null
