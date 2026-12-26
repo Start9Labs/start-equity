@@ -23,6 +23,11 @@ import {
 import type { Package } from './package.ts'
 import { roundTerms } from './round.ts'
 import { describeVestingTerms } from './terms.ts'
+import {
+  securityVestingTransactions,
+  vestingStartConditions,
+  vestingStartDate,
+} from './vesting.ts'
 import { describeWindows } from './windows.ts'
 
 /** What an agreement can show, and the kinds of security that have it. */
@@ -73,6 +78,10 @@ export const AGREEMENT_FIELDS: readonly AgreementField[] = [
   },
   {
     name: 'vesting_schedule',
+    kinds: PLANNED,
+  },
+  {
+    name: 'vesting_start_date',
     kinds: PLANNED,
   },
   {
@@ -200,17 +209,33 @@ function addressOf({ addresses }: Stakeholder): string | undefined {
     .replace(/\s+/g, ' ')
 }
 
-function vestingOf(pkg: Package, issuance: SecurityIssuance) {
+/** A scheduled security has a start date only when its starts agree. */
+function vestingValues(pkg: Package, issuance: SecurityIssuance) {
   const vestings = explicitVestings(issuance)
   if (vestings) {
-    return vestings
-      .map(({ amount, date: day }) => `${quantity(amount)} on ${date(day)}`)
-      .join('; ')
+    return {
+      vesting_schedule: vestings
+        .map(({ amount, date: day }) => `${quantity(amount)} on ${date(day)}`)
+        .join('; '),
+    }
   }
   const id = effectiveVestingTermsId(issuance)
   if (id) {
     const terms = pkg.vestingTerms.find(t => t.id === id)
-    return terms && describeVestingTerms(terms)
+    if (!terms) return {}
+    const transactions = securityVestingTransactions(
+      pkg.transactions,
+      issuance.security_id,
+    )
+    const starts = new Set(
+      vestingStartConditions(terms).map(condition =>
+        vestingStartDate(transactions, condition.id, issuance.date),
+      ),
+    )
+    return {
+      vesting_schedule: describeVestingTerms(terms),
+      vesting_start_date: starts.size === 1 ? date([...starts][0]) : undefined,
+    }
   }
   if (
     issuance.object_type === 'TX_STOCK_ISSUANCE' &&
@@ -221,8 +246,11 @@ function vestingOf(pkg: Package, issuance: SecurityIssuance) {
     ) &&
     snapshot(pkg, issuance.date).securities.get(issuance.security_id)?.vestsWith
   )
-    return undefined
-  return 'Fully vested on the issue date.'
+    return {}
+  return {
+    vesting_schedule: 'Fully vested on the issue date.',
+    vesting_start_date: date(issuance.date),
+  }
 }
 
 function kindValues(
@@ -313,9 +341,8 @@ export function agreementValues(
     security_id: issuance.custom_id,
     issue_date: date(issuance.date),
     plan_name: pkg.stockPlans.find(p => p.id === planId)?.plan_name,
-    ...((PLANNED as readonly string[]).includes(kind) && {
-      vesting_schedule: vestingOf(pkg, issuance),
-    }),
+    ...((PLANNED as readonly string[]).includes(kind) &&
+      vestingValues(pkg, issuance)),
     ...kindValues(pkg, issuance),
   }
   return new Map(

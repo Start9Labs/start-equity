@@ -3,10 +3,12 @@ import { dec, Decimal, sum, ZERO } from './decimal.ts'
 import {
   effectiveVestingTermsId,
   explicitVestings,
+  isVestingTransaction,
   vestingCliffInstallment,
   type AllocationType,
   type IsoDate,
   type SecurityIssuance,
+  type Transaction,
   type Vesting,
   type VestingCondition,
   type VestingTerms,
@@ -44,6 +46,46 @@ export function issuanceVesting(
     vestings: explicitVestings(issuance),
   }
 }
+
+export const vestingStartConditions = (terms: VestingTerms | undefined) =>
+  terms?.vesting_conditions.filter(
+    c => c.trigger.type === 'VESTING_START_DATE',
+  ) ?? []
+
+export const securityVestingTransactions = (
+  transactions: readonly Transaction[],
+  securityId: string,
+) =>
+  transactions.filter(
+    (tx): tx is VestingTransaction =>
+      isVestingTransaction(tx) && tx.security_id === securityId,
+  )
+
+/** The earliest recorded occurrence. Transactions belong to one security. */
+export function recordedVestingDate(
+  transactions: readonly VestingTransaction[],
+  conditionId: string,
+  type: 'TX_VESTING_START' | 'TX_VESTING_EVENT',
+): IsoDate | undefined {
+  let date: IsoDate | undefined
+  for (const tx of transactions) {
+    if (
+      tx.object_type === type &&
+      tx.vesting_condition_id === conditionId &&
+      (date === undefined || tx.date < date)
+    )
+      date = tx.date
+  }
+  return date
+}
+
+export const vestingStartDate = (
+  transactions: readonly VestingTransaction[],
+  conditionId: string,
+  issuanceDate: IsoDate,
+) =>
+  recordedVestingDate(transactions, conditionId, 'TX_VESTING_START') ??
+  issuanceDate
 
 /** The security's dated vesting tranches; untriggered conditions have none. */
 export function vestingSchedule({
@@ -129,22 +171,16 @@ function fromTerms(
     const { trigger } = condition
     switch (trigger.type) {
       case 'VESTING_START_DATE':
-        return [
-          transactions.find(
-            tx =>
-              tx.object_type === 'TX_VESTING_START' &&
-              tx.vesting_condition_id === condition.id,
-          )?.date ?? issuanceDate,
-        ]
+        return [vestingStartDate(transactions, condition.id, issuanceDate)]
       case 'VESTING_SCHEDULE_ABSOLUTE':
         return [trigger.date]
       case 'VESTING_EVENT': {
-        const event = transactions.find(
-          tx =>
-            tx.object_type === 'TX_VESTING_EVENT' &&
-            tx.vesting_condition_id === condition.id,
+        const event = recordedVestingDate(
+          transactions,
+          condition.id,
+          'TX_VESTING_EVENT',
         )
-        return event ? [event.date] : []
+        return event ? [event] : []
       }
       case 'VESTING_SCHEDULE_RELATIVE': {
         const { period } = trigger

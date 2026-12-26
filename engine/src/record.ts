@@ -46,6 +46,7 @@ import {
   vestedRepurchaseBalance,
   type VestedRepurchaseBalance,
 } from './stock-balance.ts'
+import { recordedVestingDate, securityVestingTransactions } from './vesting.ts'
 
 /** Mints the ID of each object a builder adds. */
 export type NewId = () => string
@@ -446,19 +447,15 @@ export function recordedConditions(
   const termsId = issuance && effectiveVestingTermsId(issuance)
   const terms = pkg.vestingTerms.find(t => t.id === termsId)
   if (!terms) return []
-  const recorded = new Map(
-    pkg.transactions.flatMap(tx =>
-      (tx.object_type === 'TX_VESTING_START' ||
-        tx.object_type === 'TX_VESTING_EVENT') &&
-      tx.security_id === securityId
-        ? [[tx.vesting_condition_id, tx.date] as const]
-        : [],
-    ),
-  )
+  const transactions = securityVestingTransactions(pkg.transactions, securityId)
   return terms.vesting_conditions.flatMap(condition => {
     const { type } = condition.trigger
     if (type !== 'VESTING_START_DATE' && type !== 'VESTING_EVENT') return []
-    const date = recorded.get(condition.id)
+    const date = recordedVestingDate(
+      transactions,
+      condition.id,
+      vestingTriggerType(type),
+    )
     return [
       {
         id: condition.id,
@@ -469,6 +466,9 @@ export function recordedConditions(
     ]
   })
 }
+
+const vestingTriggerType = (type: PendingCondition['type']) =>
+  type === 'VESTING_START_DATE' ? 'TX_VESTING_START' : 'TX_VESTING_EVENT'
 
 /** Records the date a start or event condition was met. */
 export function vestingTrigger(
@@ -489,10 +489,7 @@ export function vestingTrigger(
   if (condition.type === 'VESTING_EVENT') vestingOn(pkg, securityId, date)
   const tx: Transaction = {
     id: newId(),
-    object_type:
-      condition.type === 'VESTING_START_DATE'
-        ? 'TX_VESTING_START'
-        : 'TX_VESTING_EVENT',
+    object_type: vestingTriggerType(condition.type),
     security_id: securityId,
     date,
     vesting_condition_id: condition.id,
