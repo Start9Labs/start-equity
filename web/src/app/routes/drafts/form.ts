@@ -433,7 +433,7 @@ const label =
               [tuiValidator]="problems().vesting_start | tuiMapper: validator"
             />
             <tui-icon
-              tuiTooltip="When the vesting schedule starts counting. Blank means the issue date."
+              tuiTooltip="When the schedule starts counting, on or before the issue date. Blank means the issue date."
             />
             <tui-calendar *tuiDropdown />
           </tui-textfield>

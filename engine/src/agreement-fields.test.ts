@@ -11,7 +11,12 @@ import { draftTransactions, emptyDraft, type DraftValue } from './draft.ts'
 import { referenceCompany as pkg } from './fixture/reference-company.ts'
 import { warrantExerciseTriggers } from './issue.ts'
 import type { SecurityKind } from './ledger.ts'
-import type { EquityCompensationIssuance } from './ocf/index.ts'
+import type {
+  EquityCompensationIssuance,
+  VestingCondition,
+  VestingStart,
+  VestingTerms,
+} from './ocf/index.ts'
 import { withTransactions } from './package.ts'
 
 const holder = pkg.stakeholders[0]!
@@ -163,5 +168,65 @@ test('the vesting start is the recorded one, else the issue date', () => {
   assert.equal(
     agreementFieldNamed('stock', 'Vesting start date'),
     'vesting_start_date',
+  )
+})
+
+test('a singular agreement date requires the start conditions to agree', () => {
+  const condition = (id: string): VestingCondition => ({
+    id,
+    trigger: { type: 'VESTING_START_DATE' },
+    quantity: '500',
+    next_condition_ids: [],
+  })
+  const terms: VestingTerms = {
+    ...pkg.vestingTerms[0]!,
+    id: 'two-starts',
+    vesting_conditions: [condition('first'), condition('second')],
+  }
+  const base = { ...pkg, vestingTerms: [...pkg.vestingTerms, terms] }
+  const [issuance] = draftTransactions(base, 'sec-new', {
+    ...emptyDraft('stock', 'USD'),
+    stakeholder_id: holder.id,
+    custom_id: 'NEW-1',
+    date: '2026-03-01',
+    stock_class_id: stockClass.id,
+    quantity: '1000',
+    price: '1',
+    vesting_terms_id: terms.id,
+  })
+  const start = (
+    id: string,
+    condition: string,
+    date: string,
+  ): VestingStart => ({
+    id,
+    object_type: 'TX_VESTING_START',
+    security_id: issuance.security_id,
+    vesting_condition_id: condition,
+    date,
+  })
+  const agreementStart = (...starts: VestingStart[]) =>
+    agreementValues(
+      withTransactions(base, [issuance, ...starts]),
+      issuance,
+    ).get('vesting_start_date')
+  const first = start('first', 'first', '2025-11-01')
+  assert.equal(agreementStart(), 'March 1, 2026')
+  assert.equal(agreementStart(first), undefined)
+  assert.equal(
+    agreementStart(first, start('second', 'second', '2025-11-01')),
+    'November 1, 2025',
+  )
+  assert.equal(
+    agreementStart(first, start('second', 'second', '2025-12-01')),
+    undefined,
+  )
+  assert.equal(
+    agreementStart(
+      start('later-first', 'first', '2025-12-01'),
+      first,
+      start('second', 'second', '2025-11-01'),
+    ),
+    'November 1, 2025',
   )
 })

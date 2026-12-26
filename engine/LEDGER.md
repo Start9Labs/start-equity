@@ -243,10 +243,10 @@ vestings override it.
 (`vestingScheduleReferences`, `vestingScheduleEdit`, `removeVestingSchedule`,
 `saveObject`, objects.ts)
 
-**R-VEST-13.** A draft's vesting start, if it has one other than its issue date,
-is recorded with the issuance on each start condition of its schedule. A blank
-one records nothing, so vesting starts on the issue date (R-VEST-3).
-(`draftTransactions`, draft.ts)
+**R-VEST-13.** A draft with start conditions may set a vesting start no later
+than its issue date. An earlier date is recorded on each start condition with
+the issuance. A blank or equal date records nothing (R-VEST-3).
+(`draftFieldProblems`, `draftTransactions`, draft.ts)
 
 ## 6. Early exercise (EARLY)
 

@@ -25,6 +25,7 @@ import {
   type VestingStart,
 } from './ocf/index.ts'
 import { EngineError, type Package } from './package.ts'
+import { vestingStartConditions } from './vesting.ts'
 import {
   isTerminationType,
   windowPeriodProblem,
@@ -216,12 +217,21 @@ export const draftStartConditions = (
   { kind, vesting_terms_id }: Pick<DraftValue, 'kind' | 'vesting_terms_id'>,
 ) =>
   kind === 'stock' || kind === 'equity_compensation'
-    ? (pkg.vestingTerms
-        .find(t => t.id === vesting_terms_id)
-        ?.vesting_conditions.filter(
-          c => c.trigger.type === 'VESTING_START_DATE',
-        ) ?? [])
+    ? vestingStartConditions(
+        pkg.vestingTerms.find(t => t.id === vesting_terms_id),
+      )
     : []
+
+function draftVestingStartProblem(pkg: Package, v: DraftValue): string | false {
+  const start = v.vesting_start
+  if (!start || !draftStartConditions(pkg, v).length) return false
+  return (
+    dateProblem('Vesting start', start, false) ||
+    (isIsoDate(v.date) &&
+      start > v.date &&
+      'Vesting start must be on or before the issue date')
+  )
+}
 
 /** Why each editable field would stop the draft issuing, in form order, before any ledger checks. */
 export function draftFieldProblems(
@@ -266,12 +276,7 @@ export function draftFieldProblems(
       !v.stock_class_id &&
       `${v.kind === 'warrant' ? 'Exercisable for' : 'Stock class'} is required`,
   )
-  check(
-    'vesting_start',
-    !!v.vesting_start &&
-      draftStartConditions(pkg, v).length > 0 &&
-      dateProblem('Vesting start', v.vesting_start, false),
-  )
+  check('vesting_start', draftVestingStartProblem(pkg, v))
   if (v.kind === 'equity_compensation') {
     check('expiration_date', dateProblem('Expires', v.expiration_date, true))
     for (const window of draftWindows(v.windows)) {

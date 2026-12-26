@@ -139,6 +139,21 @@ describe('security lifecycle', () => {
     assert.equal(issuance.custom_id, 'CS-8')
     assert.deepEqual(await listDrafts(admin), [])
     assert.equal((await save(unfinished, ready.revision)).status, 409)
+    const { entries } = await (
+      await call('GET', '/activity', undefined, admin)
+    ).json()
+    assert.deepEqual(
+      entries
+        .filter((entry: { packageSeq: number }) => entry.packageSeq === seq)
+        .map(({ action, subject }: { action: string; subject: string }) => [
+          action,
+          subject,
+        ]),
+      [
+        ['security.vesting', 'new'],
+        ['security.issued', 'new'],
+      ],
+    )
 
     assert.equal(
       (

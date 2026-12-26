@@ -268,6 +268,18 @@ test('a vesting start apart from the issue date is recorded with the issuance', 
   assert.equal(draftTransactions(referenceCompany, 'new', older).length, 1)
 })
 
+test('R-VEST-13: a draft cannot issue with a later vesting start', () => {
+  const draft = { ...drafts[0]!, vesting_start: '2027-06-01' }
+  const problem = 'Vesting start must be on or before the issue date'
+  assert.equal(
+    draftFieldProblems(referenceCompany, draft).vesting_start,
+    problem,
+  )
+  assert.throws(() => draftTransactions(referenceCompany, 'new', draft), {
+    message: problem,
+  })
+})
+
 test('a security with a recorded vesting start can still be retracted', () => {
   const pkg = withTransactions(
     referenceCompany,

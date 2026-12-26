@@ -774,6 +774,7 @@ export function createApp(
       record(user, {
         action: auditAction(tx),
         ...auditSubject(next, tx),
+        ...(isIssuance(tx) && { after: tx }),
         note:
           'reason_text' in tx && typeof tx.reason_text === 'string'
             ? tx.reason_text
@@ -2638,26 +2639,16 @@ export function createApp(
         if (current && !drafts.discard(edit.id, current.revision))
           return undefined
         const { user } = req as Authed
-        const seq = saveVersion(
+        const saved = saveAppend(
           prepared.pkg,
+          prepared.transactions,
           `Issued ${issuance.custom_id}`,
-          user.id,
-          false,
+          user,
+          record,
         )
-        record(user, {
-          action: 'security.issued',
-          subject: edit.id,
-          label: issuance.custom_id,
-          after: issuance,
-          packageSeq: seq,
-        })
         if (edit.fields.agreement_template)
           signing.request(row.lineage, edit.id, edit.fields.agreement_template)
-        return {
-          seq,
-          package: prepared.pkg,
-          transactions: prepared.transactions,
-        }
+        return saved
       })
       if (!saved) {
         draftConflict(res)
