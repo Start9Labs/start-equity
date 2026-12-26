@@ -129,6 +129,30 @@ import { CONNECT, SERVICE_NAMES } from './connect'
             </li>
           }
         </ul>
+        <h3 tuiHeader="body-l">Need a starting point?</h3>
+        <ul tuiList="s">
+          <li>
+            <a
+              tuiLink
+              target="_blank"
+              rel="noopener"
+              href="https://www.clerky.com/blog/stock-plan-used-by-yc-companies"
+            >
+              Y Combinator and Clerky’s stock plan forms
+            </a>
+          </li>
+          <li>
+            <a
+              tuiLink
+              target="_blank"
+              rel="noopener"
+              href="https://www.ycombinator.com/safe"
+            >
+              Y Combinator’s SAFE
+            </a>
+          </li>
+          <li>Have a lawyer review any agreement before you use it.</li>
+        </ul>
         <form tuiForm="m">
           <tui-textfield
             tuiChevron
@@ -189,7 +213,7 @@ import { CONNECT, SERVICE_NAMES } from './connect'
       </tui-block-status>
     } @else if (signing.error(); as error) {
       <tui-block-status size="l">
-        <h2>Agreements couldn’t be loaded</h2>
+        <h2>Templates couldn’t be loaded</h2>
         <span>{{ error }}</span>
       </tui-block-status>
     } @else {
@@ -225,7 +249,7 @@ import { CONNECT, SERVICE_NAMES } from './connect'
     TuiTitle,
   ],
 })
-export default class Agreements {
+export default class Templates {
   private readonly api = inject(ApiService)
   private readonly dialogs = inject(TuiDialogService)
   private readonly notifications = inject(TuiNotificationService)

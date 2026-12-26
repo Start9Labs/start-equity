@@ -23,6 +23,7 @@ import {
 } from '../../pipes/format'
 import { CapTableService } from '../../services/cap-table.service'
 import { SessionService } from '../../services/session.service'
+import { EXPORT } from './export'
 
 interface Row {
   stakeholder: Stakeholder
@@ -54,8 +55,8 @@ interface Row {
             }}
           </span>
         </hgroup>
-        @if (admin()) {
-          <aside tuiAccessories>
+        <aside tuiAccessories>
+          @if (admin()) {
             <button
               tuiButton
               appearance="secondary"
@@ -64,8 +65,17 @@ interface Row {
             >
               Edit company
             </button>
-          </aside>
-        }
+          }
+          <button
+            tuiButton
+            appearance="secondary"
+            size="s"
+            iconStart="@tui.download"
+            (click)="export()"
+          >
+            Export
+          </button>
+        </aside>
       </header>
       <section class="totals">
         <div tuiCardLarge="compact" appearance="floating">
@@ -226,6 +236,11 @@ interface Row {
       <tui-block-status size="l">
         <h2>The cap table couldn't be computed</h2>
         <span>{{ error }}</span>
+        @if (service.package()) {
+          <button tuiButton appearance="secondary" (click)="export()">
+            Export
+          </button>
+        }
       </tui-block-status>
     } @else {
       <tui-loader size="l" />
@@ -267,6 +282,10 @@ export default class CapTable {
 
   protected editCompany() {
     this.dialogs.open(OBJECT_FORM, { data: { kind: 'issuer' } }).subscribe()
+  }
+
+  protected export() {
+    this.dialogs.open(EXPORT).subscribe()
   }
 
   protected readonly classes = computed(() => {
