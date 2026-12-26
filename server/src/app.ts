@@ -8,7 +8,7 @@ import {
   documentCollectionProblem,
   documentName,
   documentsForHolder,
-  draftIssuance,
+  draftTransactions,
   EngineError,
   exercisable,
   exercise,
@@ -300,6 +300,12 @@ const draftEdit = (req: Request, res: Response) => {
     (revision !== null && !isDraftRevision(revision))
   ) {
     res.status(400).json({ error: 'Expected draft fields and their revision' })
+    return undefined
+  }
+  if (fields.vesting_start === undefined) {
+    res
+      .status(409)
+      .json({ error: 'Reload this draft before saving or issuing it.' })
     return undefined
   }
   return {
@@ -774,6 +780,7 @@ export function createApp(
       record(user, {
         action: auditAction(tx),
         ...auditSubject(next, tx),
+        ...(isIssuance(tx) && { after: tx }),
         note:
           'reason_text' in tx && typeof tx.reason_text === 'string'
             ? tx.reason_text
@@ -860,17 +867,21 @@ export function createApp(
   ):
     | { problem: string }
     | {
-        issuance: SecurityIssuance
+        transactions: ReturnType<typeof draftTransactions>
         pkg: Package
       } => {
     try {
-      const issuance = draftIssuance(pkg, id, fields)
-      const appended = prepareAppend(pkg, [issuance], today)
+      const transactions = draftTransactions(pkg, id, fields)
+      const appended = prepareAppend(pkg, transactions, today)
       if ('problem' in appended) return appended
       const problem =
         fields.agreement_template &&
-        templateProblem(appended.pkg, issuance, fields.agreement_template)
-      return problem ? { problem } : { ...appended, issuance }
+        templateProblem(
+          appended.pkg,
+          transactions[0],
+          fields.agreement_template,
+        )
+      return problem ? { problem } : { ...appended, transactions }
     } catch (error) {
       if (error instanceof EngineError) return { problem: error.message }
       throw error
@@ -2622,6 +2633,7 @@ export function createApp(
         res.status(422).json({ error: prepared.problem })
         return
       }
+      const [issuance] = prepared.transactions
       const saved = commitAppend(req, row.lineage, record => {
         const current = drafts.current(edit.id)
         if (
@@ -2633,32 +2645,22 @@ export function createApp(
         if (current && !drafts.discard(edit.id, current.revision))
           return undefined
         const { user } = req as Authed
-        const seq = saveVersion(
+        const saved = saveAppend(
           prepared.pkg,
-          `Issued ${prepared.issuance.custom_id}`,
-          user.id,
-          false,
+          prepared.transactions,
+          `Issued ${issuance.custom_id}`,
+          user,
+          record,
         )
-        record(user, {
-          action: 'security.issued',
-          subject: edit.id,
-          label: prepared.issuance.custom_id,
-          after: prepared.issuance,
-          packageSeq: seq,
-        })
         if (edit.fields.agreement_template)
           signing.request(row.lineage, edit.id, edit.fields.agreement_template)
-        return {
-          seq,
-          package: prepared.pkg,
-          transactions: [prepared.issuance],
-        }
+        return saved
       })
       if (!saved) {
         draftConflict(res)
         return
       }
-      res.json({ seq: saved.seq, issuance: prepared.issuance })
+      res.json({ seq: saved.seq, transactions: saved.transactions })
     })
     .get('/_api/signing', authenticate, admin, (_req, res) => {
       const connection = signing.connection()
