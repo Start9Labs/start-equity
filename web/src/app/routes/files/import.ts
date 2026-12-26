@@ -97,7 +97,7 @@ interface Row {
       <header tuiHeader="body-l">
         <tui-icon icon="@tui.folder-input" />
         <hgroup tuiTitle>
-          <h2>Import a folder of documents</h2>
+          <h2>Import a folder of files</h2>
           <p tuiSubtitle>
             Review the suggested attachments before importing. Choose a target
             for any file with more than one match.
@@ -212,7 +212,7 @@ interface Row {
         }
         <footer>
           @if (progress() === null) {
-            <a tuiButton appearance="flat" routerLink="/documents">Cancel</a>
+            <a tuiButton appearance="flat" routerLink="/files">Cancel</a>
           }
           <button
             tuiButton
@@ -369,7 +369,7 @@ export default class ImportDocuments {
         }),
         uploaded => this.progress.set(uploaded),
       )
-      if (!this.destroyRef.destroyed) await this.router.navigate(['/documents'])
+      if (!this.destroyRef.destroyed) await this.router.navigate(['/files'])
     } catch (error) {
       this.error.set((error as Error).message)
     } finally {

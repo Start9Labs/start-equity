@@ -10,7 +10,7 @@ import { TuiDay } from '@taiga-ui/cdk'
 import {
   TuiButton,
   TuiCheckbox,
-  TuiIcon,
+  type TuiDialogContext,
   TuiLabel,
   TuiNotification,
   TuiTextfield,
@@ -23,41 +23,37 @@ import {
   TuiInputDate,
   TuiSelect,
 } from '@taiga-ui/kit'
-import { TuiCardLarge, TuiForm, TuiHeader } from '@taiga-ui/layout'
-import { CapTableService } from '../services/cap-table.service'
+import { TuiForm, TuiHeader } from '@taiga-ui/layout'
+import { injectContext, PolymorpheusComponent } from '@taiga-ui/polymorpheus'
+import { CapTableService } from '../../services/cap-table.service'
 
 const FORMATS = {
   xlsx: 'Excel workbook',
   csv: 'CSV, one file per tab',
+  ocf: 'Open Cap Format',
 } as const
 type Format = keyof typeof FORMATS
 
 @Component({
   template: `
-    <form
-      tuiCardLarge
-      appearance="floating"
-      tuiForm="m"
-      [formGroup]="form"
-      (submit.prevent)="download()"
-    >
-      <header tuiHeader="body-l">
-        <tui-icon icon="@tui.file-spreadsheet" />
-        <hgroup tuiTitle>
-          <h2>Reports</h2>
-          <p tuiSubtitle>
+    <header tuiHeader>
+      <h2 tuiTitle [id]="context.id">
+        Export
+        <span tuiSubtitle>
+          @if (form.controls.format.value === 'ocf') {
+            Every record behind the cap table, to back up or move to other
+            software that reads the format. Attached files aren’t included;
+            download them from the Files page.
+          } @else {
             The cap table as of a date. The first four tabs follow the Open Cap
             Table Coalition's OCX layout; the ledgers list every security by
             class and plan.
-          </p>
-        </hgroup>
-      </header>
+          }
+        </span>
+      </h2>
+    </header>
+    <form tuiForm="m" [formGroup]="form" (submit.prevent)="download()">
       <fieldset>
-        <tui-textfield>
-          <label tuiLabel>As of</label>
-          <input tuiInputDate formControlName="asOf" />
-          <tui-calendar *tuiDropdown />
-        </tui-textfield>
         <tui-textfield
           tuiChevron
           [stringify]="formatName"
@@ -77,40 +73,49 @@ type Format = keyof typeof FORMATS
             <tui-data-list-wrapper *tuiDropdown [items]="formats" />
           }
         </tui-textfield>
-      </fieldset>
-      <ng-container formGroupName="tabs">
-        @for (tab of tabs; track tab) {
-          <label tuiLabel>
-            <input type="checkbox" tuiCheckbox [formControlName]="tab" />
-            {{ labels[tab] }}
-          </label>
+        @if (form.controls.format.value !== 'ocf') {
+          <tui-textfield>
+            <label tuiLabel>As of</label>
+            <input tuiInputDate formControlName="asOf" />
+            <tui-calendar *tuiDropdown />
+          </tui-textfield>
         }
-      </ng-container>
+      </fieldset>
+      @if (form.controls.format.value !== 'ocf') {
+        <ng-container formGroupName="tabs">
+          @for (tab of tabs; track tab) {
+            <label tuiLabel>
+              <input type="checkbox" tuiCheckbox [formControlName]="tab" />
+              {{ labels[tab] }}
+            </label>
+          }
+        </ng-container>
+      }
       @if (error(); as error) {
         <div tuiNotification appearance="negative">{{ error }}</div>
       }
       <footer>
+        <button
+          tuiButton
+          appearance="flat"
+          type="button"
+          (click)="context.$implicit.complete()"
+        >
+          Cancel
+        </button>
         <button tuiButton [loading]="saving()">Download</button>
       </footer>
     </form>
-  `,
-  styles: `
-    :host {
-      display: block;
-      max-inline-size: 44rem;
-    }
   `,
   imports: [
     ReactiveFormsModule,
     TuiButton,
     TuiButtonLoading,
-    TuiCardLarge,
     TuiCheckbox,
     TuiChevron,
     TuiDataListWrapper,
     TuiForm,
     TuiHeader,
-    TuiIcon,
     TuiInputDate,
     TuiLabel,
     TuiNotification,
@@ -119,10 +124,11 @@ type Format = keyof typeof FORMATS
     TuiTitle,
   ],
 })
-export default class Reports {
+class ExportDialog {
   private readonly capTable = inject(CapTableService)
   private readonly fb = inject(NonNullableFormBuilder)
 
+  protected readonly context = injectContext<TuiDialogContext>()
   protected readonly isMobile = inject(WA_IS_MOBILE)
   protected readonly tabs = REPORT_TABS
   protected readonly labels = REPORT_TAB_LABELS
@@ -142,14 +148,20 @@ export default class Reports {
   })
 
   protected async download() {
+    if (this.saving()) return
     const { asOf, format, tabs } = this.form.getRawValue()
     const chosen = REPORT_TABS.filter(tab => tabs[tab])
-    if (!asOf) return this.error.set('Choose a date')
-    if (!chosen.length) return this.error.set('Choose at least one tab')
+    if (format !== 'ocf') {
+      if (!asOf) return this.error.set('Choose a date')
+      if (!chosen.length) return this.error.set('Choose at least one tab')
+    }
     this.saving.set(true)
     this.error.set('')
     try {
-      await this.capTable.exportReport(asOf.toJSON(), chosen, format)
+      await (format === 'ocf'
+        ? this.capTable.exportOcf()
+        : this.capTable.exportReport(asOf!.toJSON(), chosen, format))
+      this.context.$implicit.complete()
     } catch (error) {
       this.error.set((error as Error).message)
     } finally {
@@ -157,3 +169,5 @@ export default class Reports {
     }
   }
 }
+
+export const EXPORT = new PolymorpheusComponent(ExportDialog)

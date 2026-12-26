@@ -104,16 +104,12 @@ export const routes: Routes = [
             loadComponent: () => import('./routes/vesting-schedules'),
           },
           {
-            path: 'documents',
-            loadComponent: () => import('./routes/documents'),
+            path: 'files',
+            loadComponent: () => import('./routes/files'),
           },
           {
             path: 'exercises',
             loadComponent: () => import('./routes/exercises'),
-          },
-          {
-            path: 'reports',
-            loadComponent: () => import('./routes/reports'),
           },
           {
             path: '',
@@ -125,8 +121,8 @@ export const routes: Routes = [
               },
               { path: 'users', loadComponent: () => import('./routes/users') },
               {
-                path: 'documents/import',
-                loadComponent: () => import('./routes/documents/import'),
+                path: 'files/import',
+                loadComponent: () => import('./routes/files/import'),
               },
               {
                 path: 'activity',
@@ -137,8 +133,8 @@ export const routes: Routes = [
                 loadComponent: () => import('./routes/securities/modify'),
               },
               {
-                path: 'agreements',
-                loadComponent: () => import('./routes/agreements'),
+                path: 'templates',
+                loadComponent: () => import('./routes/templates'),
               },
               {
                 path: 'drafts',

@@ -5,7 +5,6 @@ import {
   NavigationEnd,
   Router,
   RouterLink,
-  RouterLinkActive,
   RouterOutlet,
 } from '@angular/router'
 import { TuiDay } from '@taiga-ui/cdk'
@@ -14,24 +13,39 @@ import {
   TUI_DARK_MODE,
   TuiButton,
   TuiIcon,
-  TuiNotificationService,
   TuiScrollbar,
   TuiTextfield,
 } from '@taiga-ui/core'
-import { TuiBadgeNotification, TuiInputDate } from '@taiga-ui/kit'
+import { TuiBadgeNotification, TuiChevron, TuiInputDate } from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiNavigation } from '@taiga-ui/layout'
 import { filter } from 'rxjs'
 import { CapTableService } from '../services/cap-table.service'
 import { SessionService } from '../services/session.service'
 import { Logo } from './logo'
 
+interface NavItem {
+  name: string
+  link: string
+}
+
 interface NavRoute {
   name: string
   icon: string
-  link: string | string[]
+  link?: string | string[]
+  items?: readonly NavItem[]
   /** Securities waiting for the signed-in account's acceptance. */
   waiting?: number
 }
+
+/** A group of pages, or its page alone when the account sees only one. */
+const group = (
+  name: string,
+  icon: string,
+  items: readonly NavItem[],
+): NavRoute[] =>
+  items.length > 1
+    ? [{ name, icon, items }]
+    : items.map(item => ({ ...item, icon }))
 
 @Component({
   template: `
@@ -65,17 +79,6 @@ interface NavRoute {
       >
         Switch theme
       </button>
-      @if (service.package() && session.user()?.role !== 'holder') {
-        <button
-          tuiIconButton
-          appearance="flat-grayscale"
-          type="button"
-          iconStart="@tui.download"
-          (click)="exportOcf()"
-        >
-          Export OCF
-        </button>
-      }
       <a
         tuiIconButton
         appearance="flat-grayscale"
@@ -97,20 +100,46 @@ interface NavRoute {
     <section>
       <aside [tuiNavigationAside]="open()">
         @for (route of routes(); track route.name) {
-          <a
-            tuiAsideItem
-            routerLinkActive="active"
-            [iconStart]="route.icon"
-            [queryParams]="{ q: null }"
-            [routerLink]="route.link"
-          >
-            {{ route.name }}
-            @if (route.waiting) {
-              <tui-badge-notification size="s">
-                {{ route.waiting }}
-              </tui-badge-notification>
-            }
-          </a>
+          @if (route.items; as items) {
+            <tui-aside-group
+              [open]="openGroups().includes(route.name)"
+              (openChange)="toggle(route.name, $event)"
+            >
+              <button
+                tuiAsideItem
+                tuiChevron
+                type="button"
+                [iconStart]="route.icon"
+              >
+                {{ route.name }}
+                <ng-template>
+                  @for (item of items; track item.name) {
+                    <a
+                      tuiAsideItem
+                      [queryParams]="{ q: null }"
+                      [routerLink]="item.link"
+                    >
+                      {{ item.name }}
+                    </a>
+                  }
+                </ng-template>
+              </button>
+            </tui-aside-group>
+          } @else {
+            <a
+              tuiAsideItem
+              [iconStart]="route.icon"
+              [queryParams]="{ q: null }"
+              [routerLink]="route.link"
+            >
+              {{ route.name }}
+              @if (route.waiting) {
+                <tui-badge-notification size="s">
+                  {{ route.waiting }}
+                </tui-badge-notification>
+              }
+            </a>
+          }
         }
         <footer>
           <button
@@ -237,6 +266,7 @@ interface NavRoute {
     }
 
     :host-context(tui-root._mobile) {
+      h1,
       .issuer,
       .as-of span {
         display: none;
@@ -267,9 +297,9 @@ interface NavRoute {
     FormsModule,
     TuiBadgeNotification,
     RouterLink,
-    RouterLinkActive,
     RouterOutlet,
     TuiButton,
+    TuiChevron,
     TuiIcon,
     TuiInputDate,
     TuiNavigation,
@@ -318,54 +348,61 @@ export default class Shell {
     return user?.role === 'holder' ? mine : [...mine, ...this.capTableRoutes()]
   })
 
-  private readonly capTableRoutes = computed((): NavRoute[] => [
-    { name: 'Cap table', icon: '@tui.chart-pie', link: 'cap-table' },
-    { name: 'Stakeholders', icon: '@tui.users', link: 'stakeholders' },
-    { name: 'Securities', icon: '@tui.scroll-text', link: 'securities' },
-    { name: 'Stock classes', icon: '@tui.layers', link: 'stock-classes' },
-    { name: 'Valuations', icon: '@tui.badge-dollar-sign', link: 'valuations' },
-    { name: 'Plans', icon: '@tui.briefcase-business', link: 'plans' },
-    {
-      name: 'Vesting schedules',
-      icon: '@tui.calendar-clock',
-      link: 'vesting-schedules',
-    },
-    { name: 'Documents', icon: '@tui.files', link: 'documents' },
-    ...(this.service.package()
-      ? [{ name: 'Reports', icon: '@tui.file-spreadsheet', link: 'reports' }]
-      : []),
-    ...(this.service.package()
-      ? [{ name: 'Exercises', icon: '@tui.hand-coins', link: 'exercises' }]
-      : []),
-    ...(this.session.user()?.role === 'admin' && this.service.package() === null
-      ? [{ name: 'Import OCF', icon: '@tui.package', link: 'import-ocf' }]
-      : []),
-    ...(this.session.user()?.role === 'admin' && this.service.package()
-      ? [
-          { name: 'Drafts', icon: '@tui.file-pen', link: 'drafts' },
-          { name: 'Agreements', icon: '@tui.signature', link: 'agreements' },
-          { name: 'Pro formas', icon: '@tui.calculator', link: 'rounds' },
-        ]
-      : []),
-    ...(this.session.user()?.role === 'admin'
-      ? [
-          { name: 'Users', icon: '@tui.user-cog', link: 'users' },
-          { name: 'Activity', icon: '@tui.history', link: 'activity' },
-        ]
-      : []),
-  ])
+  private readonly capTableRoutes = computed((): NavRoute[] => {
+    const admin = this.session.user()?.role === 'admin'
+    const pkg = this.service.package()
+    return [
+      { name: 'Cap table', icon: '@tui.chart-pie', link: 'cap-table' },
+      { name: 'Stakeholders', icon: '@tui.users', link: 'stakeholders' },
+      { name: 'Securities', icon: '@tui.scroll-text', link: 'securities' },
+      ...(admin && pkg === null
+        ? [{ name: 'Import OCF', icon: '@tui.package', link: 'import-ocf' }]
+        : []),
+      ...group('Company', '@tui.building-2', [
+        { name: 'Stock classes', link: 'stock-classes' },
+        { name: 'Plans', link: 'plans' },
+        { name: 'Vesting schedules', link: 'vesting-schedules' },
+        { name: 'Valuations', link: 'valuations' },
+      ]),
+      ...group('Transactions', '@tui.arrow-left-right', [
+        ...(admin && pkg ? [{ name: 'Drafts', link: 'drafts' }] : []),
+        ...(pkg ? [{ name: 'Exercises', link: 'exercises' }] : []),
+        ...(admin && pkg ? [{ name: 'Pro formas', link: 'rounds' }] : []),
+      ]),
+      ...group('Documents', '@tui.files', [
+        { name: 'Files', link: 'files' },
+        ...(admin && pkg ? [{ name: 'Templates', link: 'templates' }] : []),
+      ]),
+      ...(admin
+        ? group('Admin', '@tui.settings', [
+            { name: 'Users', link: 'users' },
+            { name: 'Activity', link: 'activity' },
+          ])
+        : []),
+    ]
+  })
 
-  private readonly notifications = inject(TuiNotificationService)
+  private readonly currentGroup = computed(() => {
+    const page = this.navigation()?.urlAfterRedirects.split(/[/?#]/)[1]
+    return this.routes().find(route =>
+      route.items?.some(item => item.link === page),
+    )?.name
+  })
 
-  protected exportOcf() {
-    this.service.exportOcf().catch((error: Error) =>
-      this.notifications
-        .open(error.message, {
-          appearance: 'negative',
-          label: 'Export failed',
-        })
-        .subscribe(),
-    )
+  /** Groups stay as the user left them, and going to a page opens its group. */
+  protected readonly openGroups = linkedSignal<string | undefined, string[]>({
+    source: this.currentGroup,
+    computation: (current, previous) => [
+      ...(previous?.value ?? []),
+      ...(current ? [current] : []),
+    ],
+  })
+
+  protected toggle(name: string, open: boolean) {
+    this.openGroups.update(names => [
+      ...names.filter(other => other !== name),
+      ...(open ? [name] : []),
+    ])
   }
 
   protected readonly open = linkedSignal<string[], boolean>({

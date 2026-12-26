@@ -113,14 +113,14 @@ function attachment(
   }
 }
 
-type Row = ReturnType<AllDocuments['rows']>[number]
+type Row = ReturnType<Files['rows']>[number]
 
 @Component({
   template: `
     <div tuiCardLarge="compact" appearance="floating">
       <header tuiHeader="body-l">
         <tui-icon icon="@tui.files" />
-        <h3 tuiTitle>Documents</h3>
+        <h3 tuiTitle>Files</h3>
         <aside tuiAccessories>
           <app-search [q]="q()" />
           @if (hasArchive()) {
@@ -141,7 +141,7 @@ type Row = ReturnType<AllDocuments['rows']>[number]
               tuiButton
               size="s"
               iconStart="@tui.folder-input"
-              routerLink="/documents/import"
+              routerLink="/files/import"
             >
               Import a folder
             </a>
@@ -151,7 +151,7 @@ type Row = ReturnType<AllDocuments['rows']>[number]
       <table tuiTable class="g-table">
         <thead>
           <tr>
-            <th tuiTh [sorter]="byName | sortBy">Document</th>
+            <th tuiTh [sorter]="byName | sortBy">File</th>
             <th tuiTh [sorter]="byAttachment | sortBy">Attached to</th>
             @if (admin()) {
               <th tuiTh></th>
@@ -199,7 +199,7 @@ type Row = ReturnType<AllDocuments['rows']>[number]
             <tr>
               <td tuiTd colspan="3">
                 <tui-block-status>
-                  {{ q().trim() ? 'No matches.' : 'No documents yet.' }}
+                  {{ q().trim() ? 'No matches.' : 'No files yet.' }}
                 </tui-block-status>
               </td>
             </tr>
@@ -224,7 +224,7 @@ type Row = ReturnType<AllDocuments['rows']>[number]
             {{
               actions.busy()
                 ? 'Attaching…'
-                : 'Drop company documents here, or choose them'
+                : 'Drop company files here, or choose them'
             }}
           </ng-template>
         </label>
@@ -257,7 +257,7 @@ type Row = ReturnType<AllDocuments['rows']>[number]
     TuiTitle,
   ],
 })
-export default class AllDocuments {
+export default class Files {
   private readonly capTable = inject(CapTableService)
   private readonly session = inject(SessionService)
 
