@@ -1,24 +1,37 @@
 import { inject, Service, signal } from '@angular/core'
 import { TuiNotificationService } from '@taiga-ui/core'
 
-/** Runs requests whose failure has no place of its own; `pending` drives the spinner of the button that started one. */
+type ActionKey =
+  | readonly ['sign-out']
+  | readonly ['user-actions', id: number]
+  | readonly [
+      (
+        | 'remove-document'
+        | 'plan-windows'
+        | 'accept-security'
+        | 'disconnect-signing'
+      ),
+      id: string,
+    ]
+
+const actionId = (key: ActionKey) => key.join(':')
+
+/** Shares progress and error reporting for requests without their own form. */
 @Service()
 export class ActionService {
   private readonly notifications = inject(TuiNotificationService)
-  private readonly running = signal<ReadonlySet<string | number>>(new Set())
+  private readonly running = signal<ReadonlySet<string>>(new Set())
 
-  /** Whether the action named by its key, usually its object's ID, is running. */
-  pending(key: string | number): boolean {
-    return this.running().has(key)
+  /** Whether this action is running on this target. */
+  pending(key: ActionKey): boolean {
+    return this.running().has(actionId(key))
   }
 
   /** Whether the action succeeded; a failure shows its message. */
-  async run(
-    key: string | number,
-    action: () => Promise<unknown>,
-  ): Promise<boolean> {
-    if (this.pending(key)) return false
-    this.running.update(keys => new Set(keys).add(key))
+  async run(key: ActionKey, action: () => Promise<unknown>): Promise<boolean> {
+    const id = actionId(key)
+    if (this.running().has(id)) return false
+    this.running.update(keys => new Set(keys).add(id))
     try {
       await action()
       return true
@@ -34,7 +47,7 @@ export class ActionService {
       return false
     } finally {
       this.running.update(
-        keys => new Set([...keys].filter(running => running !== key)),
+        keys => new Set([...keys].filter(running => running !== id)),
       )
     }
   }

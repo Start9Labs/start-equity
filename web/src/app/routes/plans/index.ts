@@ -101,7 +101,7 @@ type PlanRow = ReturnType<Plans['plans']>[number]
                         tuiDropdownAuto
                         appearance="flat-grayscale"
                         iconStart="@tui.ellipsis-vertical"
-                        [loading]="actions.pending(plan.key)"
+                        [loading]="actions.pending(['plan-windows', plan.key])"
                       >
                         Actions
                         <app-plan-actions

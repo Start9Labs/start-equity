@@ -100,7 +100,7 @@ const group = (
           appearance="flat-grayscale"
           type="button"
           iconStart="@tui.log-out"
-          [loading]="actions.pending('sign-out')"
+          [loading]="actions.pending(['sign-out'])"
           (click)="signOut()"
         >
           Sign out {{ session.user()?.username }}
@@ -446,7 +446,7 @@ export default class Shell {
   })
 
   protected signOut() {
-    return this.actions.run('sign-out', () => this.session.signOut())
+    return this.actions.run(['sign-out'], () => this.session.signOut())
   }
 
   protected toggle(name: string, open: boolean) {

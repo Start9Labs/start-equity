@@ -108,7 +108,7 @@ function userBadges(user: User, previous: boolean) {
                     tuiDropdownAuto
                     appearance="flat-grayscale"
                     iconStart="@tui.ellipsis-vertical"
-                    [loading]="actions.pending(user.id)"
+                    [loading]="actions.pending(['user-actions', user.id])"
                   >
                     Actions
                     <tui-data-list
@@ -305,7 +305,9 @@ export default class Users {
   }
 
   protected setRole(user: User, role: Role) {
-    return this.actions.run(user.id, () => this.users.setRole(user.id, role))
+    return this.actions.run(['user-actions', user.id], () =>
+      this.users.setRole(user.id, role),
+    )
   }
 
   protected link(user: User) {
@@ -313,7 +315,9 @@ export default class Users {
   }
 
   protected unlink(user: User) {
-    return this.actions.run(user.id, () => this.users.unlink(user))
+    return this.actions.run(['user-actions', user.id], () =>
+      this.users.unlink(user),
+    )
   }
 
   protected turnOffSso(user: User) {
@@ -353,7 +357,9 @@ export default class Users {
       })
       .pipe(filter(Boolean))
       .subscribe(() =>
-        this.actions.run(user.id, () => this.users.remove(user.id)),
+        this.actions.run(['user-actions', user.id], () =>
+          this.users.remove(user.id),
+        ),
       )
   }
 }

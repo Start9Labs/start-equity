@@ -61,7 +61,7 @@ export class DocumentActions {
   }
 
   removing(id: string) {
-    return this.action.pending(id)
+    return this.action.pending(['remove-document', id])
   }
 
   remove(id: string) {
@@ -81,7 +81,9 @@ export class DocumentActions {
       })
       .pipe(filter(Boolean))
       .subscribe(() =>
-        this.action.run(id, () => this.capTable.removeDocument(id, basedOn)),
+        this.action.run(['remove-document', id], () =>
+          this.capTable.removeDocument(id, basedOn),
+        ),
       )
   }
 }

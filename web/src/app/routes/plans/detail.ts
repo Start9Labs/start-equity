@@ -56,7 +56,7 @@ import { PlanActions } from './actions'
                 tuiDropdown
                 tuiDropdownAlign="end"
                 tuiDropdownAuto
-                [loading]="actions.pending(plan.id)"
+                [loading]="actions.pending(['plan-windows', plan.id])"
               >
                 Actions
                 <app-plan-actions

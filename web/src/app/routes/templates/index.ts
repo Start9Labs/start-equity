@@ -77,7 +77,7 @@ import { CONNECT, SERVICE_NAMES } from './connect'
                 tuiButton
                 appearance="flat-destructive"
                 size="s"
-                [loading]="actions.pending(service.id)"
+                [loading]="actions.pending(['disconnect-signing', service.id])"
                 (click)="disconnect(service.id, service.kind)"
               >
                 {{ hosted() ? 'Give up open agreements' : 'Disconnect' }}
@@ -337,7 +337,7 @@ export default class Templates {
       .pipe(filter(Boolean))
       .subscribe(() =>
         this.actions
-          .run(connectionId, () =>
+          .run(['disconnect-signing', connectionId], () =>
             this.api.disconnectSigning(connectionId, abandon),
           )
           .finally(() => this.signing.refresh()),

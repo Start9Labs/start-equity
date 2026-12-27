@@ -267,7 +267,7 @@ const typeLabel = ({ kind, instrumentType }: SecurityView): string =>
                   tuiButton
                   size="s"
                   [disabled]="viewing"
-                  [loading]="action.pending(security.id)"
+                  [loading]="action.pending(['accept-security', security.id])"
                   (click)="accept(security, basedOn)"
                 >
                   Accept
@@ -1106,7 +1106,7 @@ export default class SecurityDetail {
       })
       .pipe(filter(Boolean))
       .subscribe(() =>
-        this.action.run(security.id, () =>
+        this.action.run(['accept-security', security.id], () =>
           this.service.acceptMine(security.id, basedOn),
         ),
       )

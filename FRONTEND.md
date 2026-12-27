@@ -43,6 +43,7 @@ From the repo root: `npm run check`, `npm test`.
   that sends a request shows `[loading]`. When a menu item or the answer to a confirmation sends it,
   the button that opened the menu or confirmation shows it instead: `ActionService.run(key, …)`, the
   action wrapper, shows any failure, and that button binds `[loading]="actions.pending(key)"`.
+  A key names the action first and the target ID, if any, second.
 - A page a holder can open carries `data: { holder: true }` in `app.routes.ts`, which preloads its
   script for them (`services/preloading.ts`). Staff preload every page.
 - Heavy libraries load on demand: `await import('exceljs')`, `await import('fflate')`.
