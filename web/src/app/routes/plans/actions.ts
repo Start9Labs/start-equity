@@ -17,11 +17,7 @@ import {
   recordedOptionTerms,
 } from '@start-equity/engine/option-terms'
 import { recordedRepurchaseTerms } from '@start-equity/engine/repurchase'
-import {
-  TuiDataList,
-  TuiDialogService,
-  TuiNotificationService,
-} from '@taiga-ui/core'
+import { TuiDataList, TuiDialogService } from '@taiga-ui/core'
 import { TUI_CONFIRM } from '@taiga-ui/kit'
 import { filter } from 'rxjs'
 import { EVENT } from '../../components/event'
@@ -29,6 +25,7 @@ import { OBJECT_FORM } from '../../components/object-form'
 import { OPTION_TERMS } from '../../components/option-terms'
 import { PLAN_AGREEMENTS } from '../../components/plan-agreements'
 import { REPURCHASE_TERMS } from '../../components/repurchase-terms'
+import { ActionService } from '../../services/action.service'
 import { CapTableService, ledgerToday } from '../../services/cap-table.service'
 import { SigningService } from '../../services/signing.service'
 
@@ -72,7 +69,7 @@ interface WindowsPreview {
 })
 export class PlanActions {
   private readonly dialogs = inject(TuiDialogService)
-  private readonly notifications = inject(TuiNotificationService)
+  private readonly actions = inject(ActionService)
   private readonly service = inject(CapTableService)
   private readonly name = computed(
     () => this.service.stockPlans().get(this.planId())?.plan_name ?? '',
@@ -160,17 +157,13 @@ export class PlanActions {
       })
       .pipe(filter(Boolean))
       .subscribe(() =>
-        this.service
-          .applyOptionWindows(
+        this.actions.run('Recording', () =>
+          this.service.applyOptionWindows(
             this.planId(),
             basedOn,
             optionWindowsKey(windows, asOf),
-          )
-          .catch((error: Error) =>
-            this.notifications
-              .open(error.message, { appearance: 'negative', label: 'Failed' })
-              .subscribe(),
           ),
+        ),
       )
   }
 

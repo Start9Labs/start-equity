@@ -70,7 +70,7 @@ const STATES: Record<string, string> = {
             tuiButton
             appearance="secondary"
             size="s"
-            [loading]="busy()"
+            [disabled]="busy()"
             (click)="refresh()"
           >
             Refresh
@@ -79,7 +79,7 @@ const STATES: Record<string, string> = {
             tuiButton
             appearance="secondary"
             size="s"
-            [disabled]="busy()"
+            [loading]="busy()"
             (click)="stop()"
           >
             Stop

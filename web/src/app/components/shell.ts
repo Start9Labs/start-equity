@@ -20,6 +20,7 @@ import {
 import { TuiBadgeNotification, TuiChevron, TuiInputDate } from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiNavigation } from '@taiga-ui/layout'
 import { filter } from 'rxjs'
+import { ActionService } from '../services/action.service'
 import { CapTableService } from '../services/cap-table.service'
 import { SessionService } from '../services/session.service'
 import { Logo } from './logo'
@@ -94,7 +95,7 @@ const group = (
           appearance="flat-grayscale"
           type="button"
           iconStart="@tui.log-out"
-          (click)="session.signOut()"
+          (click)="signOut()"
         >
           Sign out {{ session.user()?.username }}
         </button>
@@ -340,6 +341,7 @@ const group = (
   ],
 })
 export default class Shell {
+  private readonly actions = inject(ActionService)
   private readonly breakpoint = inject(TUI_BREAKPOINT)
   protected readonly navigation = toSignal(
     inject(Router).events.pipe(filter(event => event instanceof NavigationEnd)),
@@ -435,6 +437,10 @@ export default class Shell {
       return names
     },
   })
+
+  protected signOut() {
+    return this.actions.run('Signing out', () => this.session.signOut())
+  }
 
   protected toggle(name: string, open: boolean) {
     this.openGroups.update(names => {

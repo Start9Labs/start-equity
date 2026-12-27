@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, test } from 'node:test'
+import { createApp } from './app.ts'
+import { openDatabase } from './db.ts'
+
+const web = mkdtempSync(join(tmpdir(), 'start-equity-web-'))
+mkdirSync(join(web, 'assets'))
+writeFileSync(join(web, 'index.html'), '<!doctype html>')
+writeFileSync(join(web, 'chunk-B1x_-9.js'), 'export {};'.repeat(500))
+writeFileSync(join(web, 'assets', 'icon.svg'), '<svg/>')
+const server = createApp(openDatabase(':memory:'), { web }).listen(0)
+after(() => {
+  server.close()
+  rmSync(web, { recursive: true })
+})
+const get = (path: string) =>
+  fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`)
+
+test('scripts named by their content are compressed and kept', async () => {
+  const res = await get('/chunk-B1x_-9.js')
+  assert.equal(res.headers.get('content-encoding'), 'gzip')
+  assert.match(res.headers.get('cache-control')!, /immutable/)
+  assert.equal((await res.text()).length, 5000)
+})
+
+test('the page naming them is revalidated on every load', async () => {
+  for (const path of ['/', '/index.html', '/securities']) {
+    const res = await get(path)
+    assert.equal(res.headers.get('cache-control'), 'public, max-age=0', path)
+    await res.text()
+  }
+})

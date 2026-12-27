@@ -16,7 +16,6 @@ import {
   TuiLink,
   TuiLoader,
   TuiNotification,
-  TuiNotificationService,
   TuiTextfield,
   TuiTitle,
 } from '@taiga-ui/core'
@@ -35,6 +34,7 @@ import {
 } from '@taiga-ui/layout'
 import { filter } from 'rxjs'
 import { TemplatePicker } from '../../components/template-picker'
+import { ActionService } from '../../services/action.service'
 import { ApiService, type SigningServiceKind } from '../../services/api.service'
 import { SigningService } from '../../services/signing.service'
 import { DRAFT_KINDS } from '../drafts/labels'
@@ -274,7 +274,7 @@ import { CONNECT, SERVICE_NAMES } from './connect'
 export default class Templates {
   private readonly api = inject(ApiService)
   private readonly dialogs = inject(TuiDialogService)
-  private readonly notifications = inject(TuiNotificationService)
+  private readonly actions = inject(ActionService)
 
   protected readonly signing = inject(SigningService)
   protected readonly names = SERVICE_NAMES
@@ -333,12 +333,9 @@ export default class Templates {
       })
       .pipe(filter(Boolean))
       .subscribe(() =>
-        this.api
-          .disconnectSigning(connectionId, abandon)
-          .catch((error: Error) =>
-            this.notifications
-              .open(error.message, { appearance: 'negative', label: 'Failed' })
-              .subscribe(),
+        this.actions
+          .run('Disconnecting', () =>
+            this.api.disconnectSigning(connectionId, abandon),
           )
           .finally(() => this.signing.refresh()),
       )

@@ -24,6 +24,13 @@ ng-component {
   display: block;
 }
 
+// Shown until the app's own scripts arrive.
+.boot {
+  padding: 2rem;
+  text-align: center;
+  color: var(--tui-text-secondary);
+}
+
 .g-table {
   inline-size: 100%;
   background: var(--tui-background-elevation-1);

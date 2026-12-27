@@ -1,12 +1,18 @@
 import {
   ApplicationConfig,
+  inject,
   provideBrowserGlobalErrorListeners,
   provideZonelessChangeDetection,
   signal,
 } from '@angular/core'
+import { WA_LOCATION } from '@ng-web-apis/common'
 import {
+  PreloadAllModules,
   provideRouter,
+  Router,
   withComponentInputBinding,
+  withNavigationErrorHandler,
+  withPreloading,
   withRouterConfig,
 } from '@angular/router'
 import { tuiProvide } from '@taiga-ui/cdk'
@@ -26,6 +32,11 @@ export const appConfig: ApplicationConfig = {
     provideRouter(
       routes,
       withComponentInputBinding(),
+      withPreloading(PreloadAllModules),
+      // An update replaces the page files an open tab asks for; a full load gets the new ones.
+      withNavigationErrorHandler(({ url }) => {
+        if (inject(Router).navigated) inject(WA_LOCATION).assign(url)
+      }),
       withRouterConfig({ defaultQueryParamsHandling: 'merge' }),
     ),
     provideTaiga(),

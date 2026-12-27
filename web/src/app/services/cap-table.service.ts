@@ -2,11 +2,12 @@ import {
   computed,
   DOCUMENT,
   inject,
+  Injector,
   resource,
   Service,
   signal,
 } from '@angular/core'
-import { toSignal } from '@angular/core/rxjs-interop'
+import { toObservable, toSignal } from '@angular/core/rxjs-interop'
 import { ActivatedRoute, Router } from '@angular/router'
 import {
   documentArchive,
@@ -41,7 +42,7 @@ import type {
   RepurchaseTermsSubject,
 } from '@start-equity/engine/repurchase'
 import type { OptionTerms } from '@start-equity/engine/option-terms'
-import { map } from 'rxjs'
+import { filter, firstValueFrom, map } from 'rxjs'
 import {
   ApiError,
   ApiService,
@@ -64,6 +65,7 @@ export class CapTableService {
   private readonly api = inject(ApiService)
   private readonly router = inject(Router)
   private readonly document = inject(DOCUMENT)
+  private readonly injector = inject(Injector)
   private readonly session = inject(SessionService)
   private readonly holder = computed(
     () => this.session.user()?.role === 'holder',
@@ -452,7 +454,14 @@ export class CapTableService {
     const ledger = this.holder() ? undefined : this.loadedLedger(basedOn)
     const { seq, transactions } = await this.api.acceptMine(securityId, basedOn)
     if (ledger) this.observeAppend(ledger.package, seq, transactions)
-    else this.holderResource.reload()
+    else {
+      this.holderResource.reload()
+      await firstValueFrom(
+        toObservable(this.holderResource.isLoading, {
+          injector: this.injector,
+        }).pipe(filter(loading => !loading)),
+      )
+    }
   }
 
   /** Approves against the ledger version shown when review began. */
