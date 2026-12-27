@@ -187,6 +187,10 @@ export class CapTableService {
       ? this.equity()?.issuerName
       : this.package()?.issuer.legal_name,
   )
+  /** Whose view this is, when it is a holder's. */
+  readonly viewedHolder = computed(
+    () => this.equity()?.stakeholder.name.legal_name,
+  )
   readonly stakeholders = computed(() => {
     const holder = this.equity()?.stakeholder
     const visible = holder ? [holder] : this.package()?.stakeholders

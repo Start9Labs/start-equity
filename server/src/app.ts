@@ -173,7 +173,12 @@ const COOKIE = 'start_equity_session'
 const ATTEMPTS = 10
 const WINDOW_MS = 15 * 60_000
 
-type Authed = Request & { user: User; token: string }
+type Authed = Request & {
+  user: User
+  token: string
+  /** Whether an admin has this holder's view open. */
+  viewing?: boolean
+}
 
 const cookieToken = (req: Request, name = COOKIE) =>
   req.headers.cookie
@@ -762,7 +767,36 @@ export function createApp(
       res.status(401).json({ error: 'Sign in' })
       return
     }
-    Object.assign(req, { user, token })
+    const viewed = req.get('x-view-as')
+    if (viewed === undefined || user.role !== 'admin') {
+      Object.assign(req, { user, token })
+      next()
+      return
+    }
+    if (req.method !== 'GET') {
+      res.status(403).json({
+        error: 'You are viewing as a holder. Stop viewing to change anything.',
+      })
+      return
+    }
+    let stakeholderId: string
+    try {
+      stakeholderId = decodeURIComponent(viewed)
+    } catch {
+      res.status(400).json({ error: 'Expected a stakeholder to view as' })
+      return
+    }
+    // Every route then answers, or refuses, as it does for that holder.
+    Object.assign(req, {
+      user: {
+        ...user,
+        role: 'holder',
+        stakeholderId,
+        stakeholderLineage: lineageStart(),
+      },
+      token,
+      viewing: true,
+    })
     next()
   }
 
@@ -1402,9 +1436,10 @@ export function createApp(
       if (!emailed) discardInvitation(db, link.token)
     })
     .get('/_api/session', authenticate, (req, res) => {
-      res
-        .set('Cache-Control', 'no-store')
-        .json(sessionUser((req as Authed).user))
+      res.set('Cache-Control', 'no-store').json({
+        ...sessionUser((req as Authed).user),
+        ...((req as Authed).viewing && { viewing: true }),
+      })
     })
     .delete('/_api/session', authenticate, (req, res) => {
       signOut(db, (req as Authed).token)

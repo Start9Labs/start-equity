@@ -232,7 +232,21 @@ const typeLabel = ({ kind, instrumentType }: SecurityView): string =>
                 </button>
               }
             }
-            @if (ownAction && todayView && basedOn != null) {
+            @if (ownAction && todayView && session.user()?.viewing) {
+              @if (canExercise) {
+                <button tuiButton appearance="secondary" size="s" disabled>
+                  Exercise
+                </button>
+              }
+              @if (amendmentUrl) {
+                <button tuiButton size="s" disabled>Sign amendment</button>
+              }
+              @if (pending && agreement?.url) {
+                <button tuiButton size="s" disabled>Sign to accept</button>
+              } @else if (pending && agreement === null) {
+                <button tuiButton size="s" disabled>Accept</button>
+              }
+            } @else if (ownAction && todayView && basedOn != null) {
               @if (canExercise) {
                 <button
                   tuiButton

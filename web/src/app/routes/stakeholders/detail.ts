@@ -56,6 +56,15 @@ import { INVITE } from '../users/invite'
             >
               Terminate
             </button>
+            <button
+              tuiButton
+              appearance="secondary"
+              size="s"
+              iconStart="@tui.eye"
+              (click)="session.view(stakeholder.id)"
+            >
+              View as holder
+            </button>
             @if (users.byStakeholder().get(stakeholder.id); as user) {
               <a tuiButton appearance="flat" size="s" routerLink="/users">
                 {{ user.invited ? 'Invited' : 'Signs in' }} as
@@ -156,7 +165,7 @@ import { INVITE } from '../users/invite'
   ],
 })
 export default class StakeholderDetail {
-  private readonly session = inject(SessionService)
+  protected readonly session = inject(SessionService)
   private readonly dialogs = inject(TuiDialogService)
 
   protected readonly service = inject(CapTableService)

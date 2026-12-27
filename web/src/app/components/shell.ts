@@ -13,6 +13,7 @@ import {
   TUI_DARK_MODE,
   TuiButton,
   TuiIcon,
+  TuiNotification,
   TuiScrollbar,
   TuiTextfield,
 } from '@taiga-ui/core'
@@ -79,23 +80,25 @@ const group = (
       >
         Switch theme
       </button>
-      <a
-        tuiIconButton
-        appearance="flat-grayscale"
-        iconStart="@tui.circle-user-round"
-        routerLink="/account"
-      >
-        Account
-      </a>
-      <button
-        tuiIconButton
-        appearance="flat-grayscale"
-        type="button"
-        iconStart="@tui.log-out"
-        (click)="session.signOut()"
-      >
-        Sign out {{ session.user()?.username }}
-      </button>
+      @if (!session.user()?.viewing) {
+        <a
+          tuiIconButton
+          appearance="flat-grayscale"
+          iconStart="@tui.circle-user-round"
+          routerLink="/account"
+        >
+          Account
+        </a>
+        <button
+          tuiIconButton
+          appearance="flat-grayscale"
+          type="button"
+          iconStart="@tui.log-out"
+          (click)="session.signOut()"
+        >
+          Sign out {{ session.user()?.username }}
+        </button>
+      }
     </header>
     <section>
       <aside [tuiNavigationAside]="open()">
@@ -154,6 +157,24 @@ const group = (
       </aside>
       <main tuiNavigationMain>
         <tui-scrollbar>
+          @if (session.user()?.viewing) {
+            <div tuiNotification appearance="warning" class="viewing">
+              <span>
+                Viewing StartEquity as
+                {{ service.viewedHolder() ?? 'a holder' }}. Nothing can be
+                changed here.
+              </span>
+              <button
+                tuiButton
+                appearance="secondary"
+                size="s"
+                type="button"
+                (click)="session.view(null)"
+              >
+                Stop viewing
+              </button>
+            </div>
+          }
           @if (
             service.noEquity() &&
             !onImport() &&
@@ -265,6 +286,15 @@ const group = (
       --tui-background-neutral-1-pressed: var(--tui-background-elevation-3);
     }
 
+    .viewing {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem 1rem;
+      margin-block-end: 1rem;
+    }
+
     :host-context(tui-root._mobile) {
       h1,
       .issuer,
@@ -303,6 +333,7 @@ const group = (
     TuiIcon,
     TuiInputDate,
     TuiNavigation,
+    TuiNotification,
     TuiScrollbar,
     TuiTextfield,
     TuiBlockStatus,

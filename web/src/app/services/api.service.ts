@@ -1,4 +1,4 @@
-import { Service } from '@angular/core'
+import { inject, Service } from '@angular/core'
 import type {
   Document,
   DraftValue,
@@ -31,6 +31,8 @@ import type {
 } from '@start-equity/engine/option-terms'
 import type { RoundModel } from '@start-equity/engine/round'
 
+import { ViewAsService } from './view-as.service'
+
 export type Role = 'admin' | 'viewer' | 'holder'
 
 export interface SessionUser {
@@ -42,6 +44,8 @@ export interface SessionUser {
   stakeholderLineage: number | null
   /** An identity provider signs this account in and sets its role, email and password. */
   sso: boolean
+  /** An admin has this holder's view open; the server refuses every change. */
+  viewing?: boolean
 }
 
 /** What the sign-in page can offer. */
@@ -520,6 +524,8 @@ export abstract class ApiService {
 
 @Service()
 export class LiveApiService implements ApiService {
+  private readonly viewAs = inject(ViewAsService)
+
   async session(): Promise<SessionUser | null> {
     try {
       return await this.call<SessionUser>('GET', '/_api/session')
@@ -1094,7 +1100,16 @@ export class LiveApiService implements ApiService {
     path: string,
     options?: RequestInit,
   ): Promise<Response> {
-    const res = await fetch(path, options)
+    const viewed = this.viewAs.get()
+    const res = await fetch(path, {
+      ...options,
+      headers: {
+        ...options?.headers,
+        ...(viewed !== null && {
+          'x-view-as': encodeURIComponent(viewed),
+        }),
+      },
+    })
     if (!res.ok) {
       const reply = await res.json().catch(() => ({}))
       throw new ApiError(res.status, reply.error ?? res.statusText)
