@@ -56,15 +56,17 @@ import { INVITE } from '../users/invite'
             >
               Terminate
             </button>
-            <button
-              tuiButton
-              appearance="secondary"
-              size="s"
-              iconStart="@tui.eye"
-              (click)="session.view(stakeholder.id)"
-            >
-              View as holder
-            </button>
+            @if (service.packageLineage(); as lineage) {
+              <button
+                tuiButton
+                appearance="secondary"
+                size="s"
+                iconStart="@tui.eye"
+                (click)="session.viewAsHolder(stakeholder.id, lineage)"
+              >
+                View as holder
+              </button>
+            }
             @if (users.byStakeholder().get(stakeholder.id); as user) {
               <a tuiButton appearance="flat" size="s" routerLink="/users">
                 {{ user.invited ? 'Invited' : 'Signs in' }} as

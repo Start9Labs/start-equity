@@ -169,7 +169,7 @@ const group = (
                 appearance="secondary"
                 size="s"
                 type="button"
-                (click)="session.view(null)"
+                (click)="session.stopViewing()"
               >
                 Stop viewing
               </button>

@@ -48,6 +48,7 @@ const signIn = async (username: string, password = 'correct horse battery') => {
 const latest = async (auth: { cookie: string }) =>
   (await (await call('GET', '/package', undefined, auth)).json()) as {
     seq: number
+    lineage: number
     package: Package
   }
 
@@ -179,9 +180,9 @@ describe('documents', () => {
     assert.equal(await raw.text(), json)
   })
 
-  test('a holder downloads only the documents of their own securities', async () => {
+  test('holder and preview downloads stay in the selected lineage', async () => {
     const admin = await signIn('admin')
-    const { seq } = await latest(admin)
+    const { seq, lineage } = await latest(admin)
     const created = await (
       await call(
         'POST',
@@ -213,6 +214,14 @@ describe('documents', () => {
     )
     assert.equal((await call('PUT', '/files', undefined, dev)).status, 403)
 
+    const scope = new URLSearchParams({ viewAs: `${lineage}:sh-dev` })
+    const previewFile = (id: string) =>
+      call('GET', `/documents/${id}/file?${scope}`, undefined, admin)
+    const grant = await previewFile('doc-grant')
+    assert.equal(grant.status, 200)
+    assert.equal(await grant.text(), 'the grant agreement')
+    assert.equal((await previewFile('doc-consent')).status, 404)
+
     const { package: pkg } = await latest(admin)
     const replacement = await call(
       'PUT',
@@ -225,6 +234,7 @@ describe('documents', () => {
       (await call('GET', '/documents/doc-grant/file', undefined, dev)).status,
       404,
     )
+    assert.equal((await previewFile('doc-grant')).status, 404)
   })
 
   test('removing a document is recorded and ends its downloads', async () => {

@@ -1,15 +1,32 @@
 import { inject, Service, signal } from '@angular/core'
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { Router } from '@angular/router'
-import { WA_LOCATION } from '@ng-web-apis/common'
+import { WA_LOCATION, WA_WINDOW } from '@ng-web-apis/common'
+import { filter, fromEvent } from 'rxjs'
+
 import { ApiService, type SessionUser } from './api.service'
-import { ViewAsService } from './view-as.service'
+import { HolderPreview } from './holder-preview'
 
 @Service()
 export class SessionService {
   private readonly api = inject(ApiService)
   private readonly router = inject(Router)
   private readonly location = inject(WA_LOCATION)
-  private readonly viewAs = inject(ViewAsService)
+  private readonly preview = inject(HolderPreview)
+  private readonly scopeAtLoad = this.preview.scope()
+  /** History can restore a document under a different preview selection. */
+  private readonly restore = fromEvent<PageTransitionEvent>(
+    inject(WA_WINDOW),
+    'pageshow',
+  )
+    .pipe(
+      filter(
+        event => event.persisted && this.scopeAtLoad !== this.preview.scope(),
+      ),
+      takeUntilDestroyed(),
+    )
+    .subscribe(() => this.location.reload())
+
   private checked?: Promise<SessionUser | null>
 
   readonly user = signal<SessionUser | null>(null)
@@ -17,14 +34,13 @@ export class SessionService {
   /** Whether a session exists, asking the server once per page load. */
   async signedIn(): Promise<boolean> {
     this.checked ??= this.api.session().then(user => {
-      this.user.set(user)
+      this.start(user)
       return user
     })
     return !!(await this.checked)
   }
 
   async signIn(username: string, password: string): Promise<void> {
-    this.viewAs.set(null)
     this.start(await this.api.signIn(username, password))
   }
 
@@ -32,7 +48,7 @@ export class SessionService {
     token: string,
     password: string | null,
   ): Promise<void> {
-    await this.api.acceptInvitation(token, password)
+    this.start(await this.api.acceptInvitation(token, password))
     this.location.replace(
       this.router.serializeUrl(this.router.createUrlTree(['/'])),
     )
@@ -40,7 +56,9 @@ export class SessionService {
 
   /** Signs in with an emailed link and opens the page it was requested for. */
   async useSignInLink(token: string): Promise<void> {
-    this.location.replace((await this.api.useSignInLink(token)).next)
+    const { next } = await this.api.useSignInLink(token)
+    this.preview.clear()
+    this.location.replace(next)
   }
 
   /** Rereads the signed-in account after an admin changed it. */
@@ -49,19 +67,27 @@ export class SessionService {
   }
 
   private start(user: SessionUser | null) {
+    if (!user?.viewing) this.preview.clear()
     this.checked = Promise.resolve(user)
     this.user.set(user)
   }
 
-  /** Opens the app as a stakeholder sees it, or closes that view on their page. */
-  view(stakeholderId: string | null): void {
-    const viewed = stakeholderId ?? this.viewAs.get()
-    this.viewAs.set(stakeholderId)
-    // A full reload drops what the other view loaded.
+  viewAsHolder(stakeholderId: string, lineage: number): void {
+    this.preview.select(stakeholderId, lineage)
+    this.openStakeholder(stakeholderId)
+  }
+
+  stopViewing(): void {
+    const stakeholderId = this.user()?.stakeholderId ?? null
+    this.preview.clear()
+    this.openStakeholder(stakeholderId)
+  }
+
+  private openStakeholder(stakeholderId: string | null): void {
     this.location.assign(
       this.router.serializeUrl(
         this.router.createUrlTree(
-          viewed === null ? ['/'] : ['/stakeholders', viewed],
+          stakeholderId === null ? ['/'] : ['/stakeholders', stakeholderId],
         ),
       ),
     )

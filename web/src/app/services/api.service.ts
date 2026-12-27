@@ -31,7 +31,7 @@ import type {
 } from '@start-equity/engine/option-terms'
 import type { RoundModel } from '@start-equity/engine/round'
 
-import { ViewAsService } from './view-as.service'
+import { HolderPreview } from './holder-preview'
 
 export type Role = 'admin' | 'viewer' | 'holder'
 
@@ -199,7 +199,8 @@ export type OwnAgreement = {
   state: 'sending' | 'pending' | 'declined' | 'suspended' | null
   /** Whether the current request amends an agreement they signed. */
   amendment: boolean
-  url: string | null
+  /** A signature is ready; a holder preview never receives its URL. */
+  signing: { url: string | null } | null
   /** The security no longer matches its signed agreement. */
   mismatch?: true
 }
@@ -522,9 +523,12 @@ export abstract class ApiService {
   ): Promise<SessionUser>
 }
 
+const documentPath = (id: string) =>
+  `/_api/documents/${encodeURIComponent(id)}/file`
+
 @Service()
 export class LiveApiService implements ApiService {
-  private readonly viewAs = inject(ViewAsService)
+  private readonly preview = inject(HolderPreview)
 
   async session(): Promise<SessionUser | null> {
     try {
@@ -1073,11 +1077,11 @@ export class LiveApiService implements ApiService {
   }
 
   documentUrl(id: string): string {
-    return `/_api/documents/${encodeURIComponent(id)}/file`
+    return this.viewUrl(documentPath(id))
   }
 
   async documentFile(id: string, basedOn: number): Promise<ArrayBuffer> {
-    const res = await this.request(`${this.documentUrl(id)}?basedOn=${basedOn}`)
+    const res = await this.request(`${documentPath(id)}?basedOn=${basedOn}`)
     return res.arrayBuffer()
   }
 
@@ -1096,20 +1100,18 @@ export class LiveApiService implements ApiService {
     return (res.status === 204 ? undefined : await res.json()) as T
   }
 
+  private viewUrl(path: string): string {
+    const viewAs = this.preview.scope()
+    return viewAs === null
+      ? path
+      : `${path}${path.includes('?') ? '&' : '?'}${new URLSearchParams({ viewAs })}`
+  }
+
   private async request(
     path: string,
     options?: RequestInit,
   ): Promise<Response> {
-    const viewed = this.viewAs.get()
-    const res = await fetch(path, {
-      ...options,
-      headers: {
-        ...options?.headers,
-        ...(viewed !== null && {
-          'x-view-as': encodeURIComponent(viewed),
-        }),
-      },
-    })
+    const res = await fetch(this.viewUrl(path), options)
     if (!res.ok) {
       const reply = await res.json().catch(() => ({}))
       throw new ApiError(res.status, reply.error ?? res.statusText)

@@ -124,7 +124,8 @@ let template = ''
 
 const json = async <T>(path: string, cookie = admin): Promise<T> =>
   (await (await call('GET', path, undefined, cookie)).json()) as T
-const latest = () => json<{ seq: number; package: Package }>('/package')
+const latest = () =>
+  json<{ seq: number; lineage: number; package: Package }>('/package')
 const refused = async (response: Response, status: number, reason: RegExp) => {
   const { error } = (await response.json()) as { error: string }
   assert.equal(response.status, status, error)
@@ -159,20 +160,33 @@ const documentsOf = async (securityId: string) =>
   (await json<Signing>('/signing')).documents.filter(
     d => d.securityId === securityId,
   )
-const ownAgreement = async (securityId: string, cookie = dev) =>
-  call(
+const ownAgreement = async (
+  securityId: string,
+  cookie = dev,
+  previewStakeholder?: string,
+) => {
+  const { seq, lineage } = await latest()
+  const query = new URLSearchParams({ basedOn: String(seq) })
+  if (previewStakeholder)
+    query.set('viewAs', `${lineage}:${previewStakeholder}`)
+  return call(
     'GET',
-    `/securities/${securityId}/agreement?basedOn=${(await latest()).seq}`,
+    `/securities/${securityId}/agreement?${query}`,
     undefined,
     cookie,
   )
-const mine = async (securityId: string, cookie = dev) => {
-  const response = await ownAgreement(securityId, cookie)
+}
+const mine = async (
+  securityId: string,
+  cookie = dev,
+  previewStakeholder?: string,
+) => {
+  const response = await ownAgreement(securityId, cookie, previewStakeholder)
   await done(response)
   return (await response.json()) as {
     state: string | null
     amendment: boolean
-    url: string | null
+    signing: { url: string | null } | null
     mismatch?: true
   } | null
 }
@@ -402,7 +416,12 @@ describe('signing agreements', () => {
     assert.deepEqual(await mine('sec-a'), {
       state: 'pending',
       amendment: false,
-      url: `https://sign.example.com/${id}/holder`,
+      signing: { url: `https://sign.example.com/${id}/holder` },
+    })
+    assert.deepEqual(await mine('sec-a', admin, 'sh-dev'), {
+      state: 'pending',
+      amendment: false,
+      signing: { url: null },
     })
     await refused(
       await ownAgreement('sec-a', eve),
@@ -446,7 +465,7 @@ describe('signing agreements', () => {
     assert.equal(third.request.signers[0]!.email, 'sh-eve@example.com')
     await refused(await ownAgreement('sec-b'), 404, /No such security of yours/)
     assert.equal(
-      (await mine('sec-b', eve))?.url,
+      (await mine('sec-b', eve))?.signing?.url,
       `https://sign.example.com/${third.id}/holder`,
     )
   })
@@ -456,7 +475,7 @@ describe('signing agreements', () => {
     const first = await sentFor('sec-c')
     service.down = true
     await done(await modify('sec-c', { quantity: '2000' }))
-    assert.equal((await mine('sec-c'))?.url, null)
+    assert.equal((await mine('sec-c'))?.signing, null)
     sign(first.id)
     service.down = false
     const second = await sentFor('sec-c', first.id)
@@ -537,7 +556,7 @@ describe('signing agreements', () => {
       assert.deepEqual(await mine(securityId), {
         state: 'suspended',
         amendment: false,
-        url: null,
+        signing: null,
       })
     })
     await done(
@@ -578,7 +597,7 @@ describe('signing agreements', () => {
     assert.deepEqual(await mine('sec-d'), {
       state: 'sending',
       amendment: false,
-      url: null,
+      signing: null,
     })
     service.down = false
     await sentFor('sec-d')
@@ -773,6 +792,12 @@ describe('signing agreements', () => {
         a2: effective,
       })
       assert.equal((await mine('sec-am'))?.amendment, true)
+      assert.deepEqual(await mine('sec-am', admin, 'sh-dev'), {
+        state: 'pending',
+        amendment: true,
+        signing: { url: null },
+        mismatch: true,
+      })
       assert.deepEqual(await waiting(), ['sec-am'])
       assert.deepEqual(await waiting(eve), [])
       await refused(
@@ -818,7 +843,7 @@ describe('signing agreements', () => {
       assert.deepEqual(await mine('sec-back'), {
         state: null,
         amendment: false,
-        url: null,
+        signing: null,
         mismatch: true,
       })
       await done(await send('sec-back'))

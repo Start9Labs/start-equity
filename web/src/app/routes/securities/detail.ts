@@ -172,12 +172,14 @@ const typeLabel = ({ kind, instrumentType }: SecurityView): string =>
         @let basedOn = service.viewSeq();
         @let todayView = service.asOf() === today;
         @let agreement = toSign.hasValue() ? toSign.value() : undefined;
+        @let signing = agreement?.signing;
+        @let viewing = session.user()?.viewing === true;
         @let canExercise =
           mine &&
           exercises.latest(security.id)?.status !== 'pending' &&
           security.exerciseTerms;
-        @let amendmentUrl = agreement?.amendment ? agreement?.url : null;
-        @let ownAction = mine && (pending || canExercise || amendmentUrl);
+        @let amendment = agreement?.amendment && signing;
+        @let ownAction = mine && (pending || canExercise || amendment);
         @if (admin || ownAction) {
           <aside tuiAccessories>
             @if (admin) {
@@ -232,54 +234,40 @@ const typeLabel = ({ kind, instrumentType }: SecurityView): string =>
                 </button>
               }
             }
-            @if (ownAction && todayView && session.user()?.viewing) {
-              @if (canExercise) {
-                <button tuiButton appearance="secondary" size="s" disabled>
-                  Exercise
-                </button>
-              }
-              @if (amendmentUrl) {
-                <button tuiButton size="s" disabled>Sign amendment</button>
-              }
-              @if (pending && agreement?.url) {
-                <button tuiButton size="s" disabled>Sign to accept</button>
-              } @else if (pending && agreement === null) {
-                <button tuiButton size="s" disabled>Accept</button>
-              }
-            } @else if (ownAction && todayView && basedOn != null) {
+            @if (ownAction && todayView && basedOn != null) {
               @if (canExercise) {
                 <button
                   tuiButton
                   appearance="secondary"
                   size="s"
+                  [disabled]="viewing"
                   (click)="requestExercise(security, canExercise, basedOn)"
                 >
                   Exercise
                 </button>
               }
-              @if (amendmentUrl) {
-                <a
-                  tuiButton
-                  size="s"
-                  target="_blank"
-                  rel="noopener"
-                  [href]="amendmentUrl"
-                >
-                  Sign amendment
-                </a>
-              }
-              @if (pending && agreement?.url; as url) {
-                <a
-                  tuiButton
-                  size="s"
-                  target="_blank"
-                  rel="noopener"
-                  [href]="url"
-                >
-                  Sign to accept
-                </a>
+              @if (signing && (pending || amendment)) {
+                @let label = amendment ? 'Sign amendment' : 'Sign to accept';
+                @if (signing.url; as url) {
+                  <a
+                    tuiButton
+                    size="s"
+                    target="_blank"
+                    rel="noopener"
+                    [href]="url"
+                  >
+                    {{ label }}
+                  </a>
+                } @else {
+                  <button tuiButton size="s" disabled>{{ label }}</button>
+                }
               } @else if (pending && agreement === null) {
-                <button tuiButton size="s" (click)="accept(security, basedOn)">
+                <button
+                  tuiButton
+                  size="s"
+                  [disabled]="viewing"
+                  (click)="accept(security, basedOn)"
+                >
                   Accept
                 </button>
               }
@@ -324,7 +312,7 @@ const typeLabel = ({ kind, instrumentType }: SecurityView): string =>
       @if (!admin && mine && agreement?.mismatch && todayView) {
         <div tuiNotification appearance="info">
           The security’s terms no longer match its signed agreement.
-          @if (amendmentUrl) {
+          @if (amendment) {
             The amendment shows what changed.
           }
         </div>
@@ -336,7 +324,7 @@ const typeLabel = ({ kind, instrumentType }: SecurityView): string =>
           </div>
         } @else if (agreement) {
           <div tuiNotification appearance="info">
-            @if (agreement.url) {
+            @if (signing) {
               You accept this security by signing its agreement. Once everyone
               has signed, refresh this page to see it accepted.
             } @else if (agreement.state === 'declined') {

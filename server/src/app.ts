@@ -176,8 +176,7 @@ const WINDOW_MS = 15 * 60_000
 type Authed = Request & {
   user: User
   token: string
-  /** Whether an admin has this holder's view open. */
-  viewing?: boolean
+  viewing?: true
 }
 
 const cookieToken = (req: Request, name = COOKIE) =>
@@ -767,8 +766,8 @@ export function createApp(
       res.status(401).json({ error: 'Sign in' })
       return
     }
-    const viewed = req.get('x-view-as')
-    if (viewed === undefined || user.role !== 'admin') {
+    const viewAs = user.role === 'admin' ? req.query['viewAs'] : undefined
+    if (viewAs === undefined) {
       Object.assign(req, { user, token })
       next()
       return
@@ -779,20 +778,27 @@ export function createApp(
       })
       return
     }
-    let stakeholderId: string
-    try {
-      stakeholderId = decodeURIComponent(viewed)
-    } catch {
-      res.status(400).json({ error: 'Expected a stakeholder to view as' })
+    const scope = typeof viewAs === 'string' ? viewAs : ''
+    const separator = scope.indexOf(':')
+    const lineage = Number(scope.slice(0, separator))
+    const stakeholderId = scope.slice(separator + 1)
+    if (
+      separator < 1 ||
+      !Number.isSafeInteger(lineage) ||
+      lineage < 1 ||
+      !stakeholderId
+    ) {
+      res
+        .status(400)
+        .json({ error: 'Expected a stakeholder and lineage to view' })
       return
     }
-    // Every route then answers, or refuses, as it does for that holder.
     Object.assign(req, {
       user: {
         ...user,
         role: 'holder',
         stakeholderId,
-        stakeholderLineage: lineageStart(),
+        stakeholderLineage: lineage,
       },
       token,
       viewing: true,
@@ -1447,7 +1453,11 @@ export function createApp(
       res.sendStatus(204)
     })
     .get('/_api/account', authenticate, (req, res) => {
-      const { user } = req as Authed
+      const { user, viewing } = req as Authed
+      if (viewing) {
+        res.status(403).json({ error: 'Stop viewing to see your account' })
+        return
+      }
       res.set('Cache-Control', 'no-store').json({
         ...sessionUser(user),
         pendingEmail: pendingEmail(db, user.id),
@@ -3074,7 +3084,7 @@ export function createApp(
     })
     .get('/_api/securities/:id/agreement', authenticate, (req, res) => {
       const row = latest()
-      const { user } = req as Authed
+      const { user, viewing } = req as Authed
       const id = String(req.params['id'])
       const issuance = row && issuanceOf(row.package, id)
       if (
@@ -3089,17 +3099,18 @@ export function createApp(
       const document = signing.current(row.lineage, id)
       const view =
         document && signingView(row, utcToday(), amendmentOf)(document)
+      const url = holderSigningUrl(view?.links ?? null)
       const mismatch = !!compareSignedTerms(row, issuance)?.changes.length
       res.set('Cache-Control', 'no-store').json(
         document && view
           ? {
               state: view.state,
               amendment: document.amendment,
-              url: holderSigningUrl(view.links),
+              signing: url === null ? null : { url: viewing ? null : url },
               ...(mismatch && { mismatch }),
             }
           : mismatch
-            ? { state: null, amendment: false, url: null, mismatch }
+            ? { state: null, amendment: false, signing: null, mismatch }
             : null,
       )
     })

@@ -76,6 +76,7 @@ export class CapTableService {
   /** Undefined while loading, null before anything is saved. */
   readonly package = computed(() => this.ledger()?.package)
   readonly packageSeq = computed(() => this.ledger()?.seq)
+  readonly packageLineage = computed(() => this.ledger()?.lineage)
   readonly repurchaseTerms = computed(() => this.ledger()?.repurchaseTerms)
   readonly optionTerms = computed(() => this.ledger()?.optionTerms)
   readonly asOf = toSignal(
@@ -120,7 +121,7 @@ export class CapTableService {
   readonly ownStakeholder = computed(() => {
     if (this.holder()) return this.equity()?.stakeholder.id ?? null
     const user = this.session.user()
-    return user && user.stakeholderLineage === this.ledger()?.lineage
+    return user && user.stakeholderLineage === this.packageLineage()
       ? user.stakeholderId
       : null
   })
@@ -187,7 +188,6 @@ export class CapTableService {
       ? this.equity()?.issuerName
       : this.package()?.issuer.legal_name,
   )
-  /** Whose view this is, when it is a holder's. */
   readonly viewedHolder = computed(
     () => this.equity()?.stakeholder.name.legal_name,
   )
@@ -491,7 +491,7 @@ export class CapTableService {
     terms: RepurchaseTerms | null,
     basedOn: number,
   ): Promise<void> {
-    const lineage = this.ledger()?.lineage
+    const lineage = this.packageLineage()
     const repurchaseTerms = await this.api.setRepurchaseTerms(
       subject,
       id,
@@ -510,7 +510,7 @@ export class CapTableService {
     terms: OptionTerms | null,
     basedOn: number,
   ): Promise<void> {
-    const lineage = this.ledger()?.lineage
+    const lineage = this.packageLineage()
     const optionTerms = await this.api.setOptionTerms(planId, terms, basedOn)
     this.ledger.update(ledger =>
       ledger && ledger.lineage === lineage
@@ -534,7 +534,7 @@ export class CapTableService {
 
   /** Observes an append in the displayed lineage. */
   acceptPackage(pkg: Package, seq: number): void {
-    const lineage = this.ledger()?.lineage
+    const lineage = this.packageLineage()
     if (lineage != null) this.observePackage(pkg, seq, lineage)
   }
 
