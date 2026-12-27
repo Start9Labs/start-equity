@@ -22,7 +22,7 @@ import {
   TuiNotification,
   TuiTitle,
 } from '@taiga-ui/core'
-import { TuiButtonLoading, TuiFade, TuiFiles } from '@taiga-ui/kit'
+import { TuiButtonLoading, TuiFade, TuiFiles, TuiSkeleton } from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
 import { DocumentActions } from '../../components/documents'
 import { matches, Search, searchText } from '../../components/search'
@@ -148,7 +148,7 @@ type Row = ReturnType<Files['rows']>[number]
           }
         </aside>
       </header>
-      <table tuiTable class="g-table">
+      <table tuiTable class="g-table" [tuiSkeleton]="loading()">
         <thead>
           <tr>
             <th tuiTh [sorter]="byName | sortBy">File</th>
@@ -196,13 +196,15 @@ type Row = ReturnType<Files['rows']>[number]
               }
             </tr>
           } @empty {
-            <tr>
-              <td tuiTd colspan="3">
-                <tui-block-status>
-                  {{ q().trim() ? 'No matches.' : 'No files yet.' }}
-                </tui-block-status>
-              </td>
-            </tr>
+            @if (!capTable.error()) {
+              <tr>
+                <td tuiTd colspan="3">
+                  <tui-block-status>
+                    {{ q().trim() ? 'No matches.' : 'No files yet.' }}
+                  </tui-block-status>
+                </td>
+              </tr>
+            }
           }
         </tbody>
       </table>
@@ -232,6 +234,9 @@ type Row = ReturnType<Files['rows']>[number]
       @if (actions.error(); as error) {
         <div tuiNotification appearance="negative">{{ error }}</div>
       }
+      @if (capTable.error(); as error) {
+        <div tuiNotification appearance="negative">{{ error }}</div>
+      }
       @if (error(); as error) {
         <div tuiNotification appearance="negative">{{ error }}</div>
       }
@@ -253,16 +258,20 @@ type Row = ReturnType<Files['rows']>[number]
     TuiIcon,
     TuiLink,
     TuiNotification,
+    TuiSkeleton,
     TuiTable,
     TuiTitle,
   ],
 })
 export default class Files {
-  private readonly capTable = inject(CapTableService)
+  protected readonly capTable = inject(CapTableService)
   private readonly session = inject(SessionService)
 
   protected readonly admin = computed(
     () => this.session.user()?.role === 'admin',
+  )
+  protected readonly loading = computed(
+    () => this.capTable.package() === undefined && !this.capTable.error(),
   )
   protected readonly exporting = signal(false)
   protected readonly error = signal('')

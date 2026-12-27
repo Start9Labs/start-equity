@@ -1,19 +1,52 @@
-import { Component } from '@angular/core'
-import { RouterOutlet } from '@angular/router'
+import { Component, computed, inject } from '@angular/core'
+import { Router, RouterOutlet } from '@angular/router'
 import { TuiRoot } from '@taiga-ui/core'
+import { TuiProgress } from '@taiga-ui/kit'
 
 @Component({
   selector: 'app-root',
-  imports: [RouterOutlet, TuiRoot],
-  template: '<tui-root><router-outlet /></tui-root>',
+  imports: [RouterOutlet, TuiProgress, TuiRoot],
+  template: `
+    <tui-root>
+      <router-outlet />
+      @if (navigating()) {
+        <progress tuiProgressBar size="xs" aria-label="Loading page"></progress>
+      }
+    </tui-root>
+  `,
   styles: `
     :host {
       height: 100%;
       display: block;
     }
+
     tui-root {
       height: 100%;
     }
+
+    progress {
+      position: fixed;
+      inset-block-start: 0;
+      inset-inline: 0;
+      z-index: 2;
+      // Quick navigations finish before it shows.
+      transition: opacity 0.15s 0.15s;
+
+      @starting-style {
+        opacity: 0;
+      }
+
+      // Easing would hold the moving part out of view at both ends.
+      &:indeterminate {
+        animation-duration: 1.5s;
+        animation-timing-function: linear;
+      }
+    }
   `,
 })
-export class App {}
+export class App {
+  private readonly router = inject(Router)
+  protected readonly navigating = computed(
+    () => !!this.router.currentNavigation(),
+  )
+}

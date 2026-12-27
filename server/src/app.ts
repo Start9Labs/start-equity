@@ -78,6 +78,7 @@ import express, {
   type Request,
   type Response,
 } from 'express'
+import compression from 'compression'
 import helmet from 'helmet'
 import {
   acceptInvitation,
@@ -167,6 +168,9 @@ import {
   prepareAppend,
   prepareDocuments,
 } from './ocf.ts'
+
+/** A build output whose name changes with its content. */
+const HASHED_FILE = /[\\/](?:main|chunk|styles)-[\w-]+\.(?:js|css)$/
 
 // Services sharing a hostname share cookies across ports, so the name is the app's own.
 const COOKIE = 'start_equity_session'
@@ -1180,6 +1184,11 @@ export function createApp(
         contentSecurityPolicy: {
           directives: { upgradeInsecureRequests: null },
         },
+      }),
+      compression({
+        // Content-Range addresses the uncompressed file.
+        filter: (req, res) =>
+          res.statusCode !== 206 && compression.filter(req, res),
       }),
     )
     // A browser names the page that sent a write; one from another site is refused.
@@ -3701,9 +3710,20 @@ export function createApp(
     })
 
   if (web) {
-    app.use(express.static(web)).get('/{*path}', (_req, res) => {
-      res.sendFile('index.html', { root: web })
-    })
+    app
+      .use(
+        express.static(web, {
+          setHeaders: (res, path) => {
+            if (HASHED_FILE.test(path))
+              res.set('Cache-Control', 'public, max-age=31536000, immutable')
+            else if (path.endsWith('.svg'))
+              res.set('Cache-Control', 'public, max-age=86400')
+          },
+        }),
+      )
+      .get('/{*path}', (_req, res) => {
+        res.sendFile('index.html', { root: web })
+      })
   }
   return app
 }

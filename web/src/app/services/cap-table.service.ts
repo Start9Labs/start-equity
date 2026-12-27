@@ -6,7 +6,7 @@ import {
   Service,
   signal,
 } from '@angular/core'
-import { toSignal } from '@angular/core/rxjs-interop'
+import { toObservable, toSignal } from '@angular/core/rxjs-interop'
 import { ActivatedRoute, Router } from '@angular/router'
 import {
   documentArchive,
@@ -41,7 +41,7 @@ import type {
   RepurchaseTermsSubject,
 } from '@start-equity/engine/repurchase'
 import type { OptionTerms } from '@start-equity/engine/option-terms'
-import { map } from 'rxjs'
+import { filter, firstValueFrom, map } from 'rxjs'
 import {
   ApiError,
   ApiService,
@@ -93,6 +93,7 @@ export class CapTableService {
     params: () => (this.holder() ? this.asOf() : undefined),
     loader: ({ params, abortSignal }) => this.api.myEquity(params, abortSignal),
   })
+  private readonly holderLoading$ = toObservable(this.holderResource.isLoading)
   private readonly equity = computed(() =>
     this.holderResource.hasValue() ? this.holderResource.value() : undefined,
   )
@@ -452,7 +453,15 @@ export class CapTableService {
     const ledger = this.holder() ? undefined : this.loadedLedger(basedOn)
     const { seq, transactions } = await this.api.acceptMine(securityId, basedOn)
     if (ledger) this.observeAppend(ledger.package, seq, transactions)
-    else this.holderResource.reload()
+    else {
+      this.holderResource.reload()
+      // The replay can predate the reload.
+      await firstValueFrom(
+        this.holderLoading$.pipe(
+          filter(loading => !loading && !this.holderResource.isLoading()),
+        ),
+      )
+    }
   }
 
   /** Approves against the ledger version shown when review began. */

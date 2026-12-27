@@ -31,6 +31,7 @@ import {
 } from '@taiga-ui/layout'
 import { injectContext, PolymorpheusComponent } from '@taiga-ui/polymorpheus'
 import { filter } from 'rxjs'
+import { ActionService } from '../services/action.service'
 import { ApiService } from '../services/api.service'
 import { CapTableService } from '../services/cap-table.service'
 import { SessionService } from '../services/session.service'
@@ -40,6 +41,7 @@ import { SessionService } from '../services/session.service'
 export class DocumentActions {
   private readonly capTable = inject(CapTableService)
   private readonly dialogs = inject(TuiDialogService)
+  private readonly action = inject(ActionService)
 
   readonly busy = signal(false)
   readonly error = signal('')
@@ -74,12 +76,11 @@ export class DocumentActions {
         },
       })
       .pipe(filter(Boolean))
-      .subscribe(() => {
-        this.error.set('')
-        void this.capTable
-          .removeDocument(id, basedOn)
-          .catch((error: Error) => this.error.set(error.message))
-      })
+      .subscribe(() =>
+        this.action.run('Removing', () =>
+          this.capTable.removeDocument(id, basedOn),
+        ),
+      )
   }
 }
 

@@ -68,6 +68,7 @@ import {
   transactionAttachmentLabel,
   TransactionTypePipe,
 } from '../../pipes/labels'
+import { ActionService } from '../../services/action.service'
 import { ApiService } from '../../services/api.service'
 import { CapTableService, ledgerToday } from '../../services/cap-table.service'
 import { SessionService } from '../../services/session.service'
@@ -658,6 +659,7 @@ export default class SecurityDetail {
   private readonly api = inject(ApiService)
   private readonly dialogs = inject(TuiDialogService)
   private readonly notifications = inject(TuiNotificationService)
+  private readonly action = inject(ActionService)
 
   protected readonly service = inject(CapTableService)
   protected readonly session = inject(SessionService)
@@ -1103,13 +1105,9 @@ export default class SecurityDetail {
       })
       .pipe(filter(Boolean))
       .subscribe(() =>
-        this.service
-          .acceptMine(security.id, basedOn)
-          .catch((error: Error) =>
-            this.notifications
-              .open(error.message, { appearance: 'negative', label: 'Failed' })
-              .subscribe(),
-          ),
+        this.action.run('Accepting', () =>
+          this.service.acceptMine(security.id, basedOn),
+        ),
       )
   }
 }

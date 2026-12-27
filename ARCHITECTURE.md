@@ -91,6 +91,8 @@ reverse proxy → start-equity (:3000)
                   └─ /*      → web/dist/web/browser, index.html for client-side routes
 ```
 
+Responses are compressed. Each page is its own script, loaded in the background once the first page is up, so opening it then needs no request. Files named by their content are cached for a year; `index.html` is revalidated on every load, and a tab left open across an update asks for a reload when a page's old script is gone.
+
 ## Build
 
 The Dockerfile builds `engine/`, `web/` and `server/` on the build host's architecture, then assembles a `node:24-alpine` runtime image per target platform (amd64, arm64) holding the engine's `dist`, `schema` and production `node_modules`, `server/build` with its production `node_modules`, and `web/dist/web/browser`. CI pushes it to `ghcr.io/start9labs/start-equity`: `:latest` from `master`, and `:<version>` from a `v<version>` tag. The runtime sets `DATA_DIR=/data`, a directory the `node` user owns.
