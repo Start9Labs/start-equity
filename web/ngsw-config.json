@@ -14,7 +14,9 @@
       "name": "app",
       "installMode": "lazy",
       "updateMode": "prefetch",
-      "resources": { "files": ["/index.html", "/*.css", "/*.js"] }
+      "resources": {
+        "files": ["/index.html", "/manifest.webmanifest", "/*.css", "/*.js"]
+      }
     },
     {
       "name": "assets",
@@ -22,7 +24,7 @@
       "updateMode": "prefetch",
       "resources": {
         "files": [
-          "/**/*.(svg|otf|ttf|woff|woff2)",
+          "/**/*.(svg|png|otf|ttf|woff|woff2)",
           "!/assets/taiga-ui/icons/**"
         ]
       }

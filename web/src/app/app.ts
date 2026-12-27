@@ -24,11 +24,14 @@ import { Update } from './components/update'
 
     tui-root {
       height: 100%;
+      padding: env(safe-area-inset-top) env(safe-area-inset-right)
+        env(safe-area-inset-bottom) env(safe-area-inset-left);
+      box-sizing: border-box;
     }
 
     progress {
       position: fixed;
-      inset-block-start: 0;
+      inset-block-start: env(safe-area-inset-top);
       inset-inline: 0;
       z-index: 2;
       // Quick navigations finish before it shows.
