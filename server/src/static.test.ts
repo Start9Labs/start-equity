@@ -17,14 +17,27 @@ after(() => {
   server.close()
   rmSync(web, { recursive: true })
 })
-const get = (path: string) =>
-  fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`)
+const get = (path: string, init?: RequestInit) =>
+  fetch(
+    `http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`,
+    init,
+  )
 
 test('scripts named by their content are compressed and kept', async () => {
   const res = await get('/chunk-B1x_-9.js')
   assert.equal(res.headers.get('content-encoding'), 'gzip')
   assert.match(res.headers.get('cache-control')!, /immutable/)
   assert.equal((await res.text()).length, 5000)
+})
+
+test('byte ranges are not compressed', async () => {
+  const res = await get('/chunk-B1x_-9.js', {
+    headers: { 'accept-encoding': 'gzip', range: 'bytes=1000-3999' },
+  })
+  assert.equal(res.status, 206)
+  assert.equal(res.headers.get('content-range'), 'bytes 1000-3999/5000')
+  assert.equal(res.headers.get('content-encoding'), null)
+  assert.equal((await res.text()).length, 3000)
 })
 
 test('the page naming them is revalidated on every load', async () => {

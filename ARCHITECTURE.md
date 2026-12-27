@@ -91,7 +91,7 @@ reverse proxy → start-equity (:3000)
                   └─ /*      → web/dist/web/browser, index.html for client-side routes
 ```
 
-Responses are compressed. Each page is its own script, loaded in the background once the first page is up, so opening it needs no request. Files named by their content are cached for a year; `index.html` is revalidated on every load, and a tab left open across an update reloads when a page's old script is gone.
+Responses are compressed. Each page is its own script, loaded in the background once the first page is up, so opening it then needs no request. Files named by their content are cached for a year; `index.html` is revalidated on every load, and a tab left open across an update opens a page in full when its old script is gone.
 
 ## Build
 

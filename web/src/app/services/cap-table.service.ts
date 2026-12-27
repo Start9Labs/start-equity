@@ -2,7 +2,6 @@ import {
   computed,
   DOCUMENT,
   inject,
-  Injector,
   resource,
   Service,
   signal,
@@ -65,7 +64,6 @@ export class CapTableService {
   private readonly api = inject(ApiService)
   private readonly router = inject(Router)
   private readonly document = inject(DOCUMENT)
-  private readonly injector = inject(Injector)
   private readonly session = inject(SessionService)
   private readonly holder = computed(
     () => this.session.user()?.role === 'holder',
@@ -95,6 +93,7 @@ export class CapTableService {
     params: () => (this.holder() ? this.asOf() : undefined),
     loader: ({ params, abortSignal }) => this.api.myEquity(params, abortSignal),
   })
+  private readonly holderLoading$ = toObservable(this.holderResource.isLoading)
   private readonly equity = computed(() =>
     this.holderResource.hasValue() ? this.holderResource.value() : undefined,
   )
@@ -456,10 +455,11 @@ export class CapTableService {
     if (ledger) this.observeAppend(ledger.package, seq, transactions)
     else {
       this.holderResource.reload()
+      // The replay can predate the reload.
       await firstValueFrom(
-        toObservable(this.holderResource.isLoading, {
-          injector: this.injector,
-        }).pipe(filter(loading => !loading)),
+        this.holderLoading$.pipe(
+          filter(loading => !loading && !this.holderResource.isLoading()),
+        ),
       )
     }
   }

@@ -1185,7 +1185,11 @@ export function createApp(
           directives: { upgradeInsecureRequests: null },
         },
       }),
-      compression(),
+      compression({
+        // Content-Range addresses the uncompressed file.
+        filter: (req, res) =>
+          res.statusCode !== 206 && compression.filter(req, res),
+      }),
     )
     // A browser names the page that sent a write; one from another site is refused.
     .use('/_api', (req, res, next) => {

@@ -15,8 +15,10 @@ export class ActionService {
       await action()
       return true
     } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      // Notification content is HTML.
       this.notifications
-        .open((error as Error).message, {
+        .open(message.replaceAll('&', '&amp;').replaceAll('<', '&lt;'), {
           appearance: 'negative',
           label: 'Failed',
         })

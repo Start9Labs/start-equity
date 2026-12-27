@@ -196,13 +196,15 @@ type Row = ReturnType<Files['rows']>[number]
               }
             </tr>
           } @empty {
-            <tr>
-              <td tuiTd colspan="3">
-                <tui-block-status>
-                  {{ q().trim() ? 'No matches.' : 'No files yet.' }}
-                </tui-block-status>
-              </td>
-            </tr>
+            @if (!capTable.error()) {
+              <tr>
+                <td tuiTd colspan="3">
+                  <tui-block-status>
+                    {{ q().trim() ? 'No matches.' : 'No files yet.' }}
+                  </tui-block-status>
+                </td>
+              </tr>
+            }
           }
         </tbody>
       </table>
