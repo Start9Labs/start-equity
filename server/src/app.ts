@@ -627,18 +627,23 @@ export function createApp(
     return saved
   }
 
-  const observedVersion = (basedOn: unknown, res: Response) => {
-    const row = latest()
+  /** Callers must authorize access to the ledger before checking its version. */
+  const observedVersion = (basedOn: unknown, res: Response, row = latest()) => {
     if (row && row.seq === basedOn) return row
     capTableConflict(res)
     return undefined
   }
 
-  const observedQueryVersion = (req: Request, res: Response) => {
+  const observedQueryVersion = (
+    req: Request,
+    res: Response,
+    row?: ReturnType<typeof latest>,
+  ) => {
     const basedOn = req.query['basedOn']
     return observedVersion(
       typeof basedOn === 'string' ? Number(basedOn) : undefined,
       res,
+      row,
     )
   }
 
@@ -1697,25 +1702,28 @@ export function createApp(
       if (seq !== undefined) res.json({ seq, transactions })
     })
     .get('/_api/my-equity/amendments', authenticate, (req, res) => {
-      const row = observedQueryVersion(req, res)
-      if (!row) return
       const { user } = req as Authed
-      const own = ownStakeholder(user, row.lineage)
+      const row = latest()
+      const own = row && ownStakeholder(user, row.lineage)
+      res.set('Cache-Control', 'no-store')
+      if (!row || own == null) {
+        res.json([])
+        return
+      }
+      if (!observedQueryVersion(req, res, row)) return
       const viewFor = signingView(row, utcToday(), amendmentOf)
-      const pending =
-        own === null
-          ? []
-          : signing
-              .documents(row.lineage)
-              .filter(
-                document =>
-                  document.amendment &&
-                  issuanceOf(row.package, document.securityId)
-                    ?.stakeholder_id === own &&
-                  holderSigningUrl(viewFor(document).links),
-              )
-              .map(({ securityId }) => securityId)
-      res.set('Cache-Control', 'no-store').json(pending)
+      res.json(
+        signing
+          .documents(row.lineage)
+          .filter(
+            document =>
+              document.amendment &&
+              issuanceOf(row.package, document.securityId)?.stakeholder_id ===
+                own &&
+              holderSigningUrl(viewFor(document).links),
+          )
+          .map(({ securityId }) => securityId),
+      )
     })
     .get('/_api/my-equity/exercises', authenticate, (req, res) => {
       const { user } = req as Authed
@@ -3042,10 +3050,7 @@ export function createApp(
         res.status(404).json({ error: 'No such security of yours' })
         return
       }
-      if (String(row.seq) !== req.query['basedOn']) {
-        capTableConflict(res)
-        return
-      }
+      if (!observedQueryVersion(req, res, row)) return
       const document = signing.current(row.lineage, id)
       const view =
         document && signingView(row, utcToday(), amendmentOf)(document)

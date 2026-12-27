@@ -1176,4 +1176,25 @@ describe('signing agreements', () => {
       ),
     )
   })
+
+  test('a retired holder link cannot observe the replacement ledger’s version', async () => {
+    const prior = (await latest()).seq
+    const replacement = await call('PUT', '/package', {
+      package: referenceCompany,
+      note: 'Reimported',
+    })
+    await done(replacement)
+    const { seq } = (await replacement.json()) as { seq: number }
+
+    for (const basedOn of [prior, seq]) {
+      const response = await call(
+        'GET',
+        `/my-equity/amendments?basedOn=${basedOn}`,
+        undefined,
+        dev,
+      )
+      assert.equal(response.status, 200)
+      assert.deepEqual(await response.json(), [])
+    }
+  })
 })
