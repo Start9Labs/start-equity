@@ -4,6 +4,7 @@ import {
   inject,
   resource,
   Service,
+  type Signal,
   signal,
 } from '@angular/core'
 import { toSignal } from '@angular/core/rxjs-interop'
@@ -134,7 +135,23 @@ export class CapTableService {
     )
   })
 
-  readonly viewSeq = computed(() =>
+  private readonly amendments = resource({
+    params: () => {
+      const own = this.ownStakeholder()
+      const seq = this.viewSeq()
+      return own === null || seq == null ? undefined : { own, seq }
+    },
+    loader: ({ abortSignal }) => this.api.myAmendments(abortSignal),
+  })
+  /** The account's own securities with an amendment to sign, in today's view. */
+  readonly amendmentsToSign = computed(() => {
+    const ids = this.amendments.hasValue() ? this.amendments.value() : []
+    return this.asOf() === ledgerToday()
+      ? ids.flatMap(id => this.securities()?.get(id) ?? [])
+      : []
+  })
+
+  readonly viewSeq: Signal<number | null | undefined> = computed(() =>
     this.holder() ? this.equity()?.seq : this.packageSeq(),
   )
 

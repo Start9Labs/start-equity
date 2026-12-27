@@ -6,7 +6,7 @@ import {
   signal,
   viewChild,
 } from '@angular/core'
-import { toSignal } from '@angular/core/rxjs-interop'
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop'
 import {
   FormControl,
   FormRecord,
@@ -367,6 +367,10 @@ class ModifyForm {
     effectiveDate: [day(ledgerToday())],
     note: [''],
   })
+  /** Its default can be refused, for a security issued today, before anyone edits it. */
+  private readonly dated = this.form.controls.reason.valueChanges
+    .pipe(takeUntilDestroyed())
+    .subscribe(() => this.form.controls.effectiveDate.markAsTouched())
   protected readonly reasons = Object.keys(
     MODIFICATION_REASONS,
   ) as ModificationReason[]

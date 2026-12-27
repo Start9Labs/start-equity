@@ -90,6 +90,10 @@ import { CONNECT, SERVICE_NAMES } from './connect'
               {{ host.kind ? names[host.kind] : 'no signing service' }}. It
               switches once no agreement is open in {{ names[service.kind] }}:
               {{ signing.open().length }} still to be signed or stopped.
+              @if (host.away) {
+                {{ names[service.kind] }} isn’t available, so they are on hold
+                until it returns or you disconnect it.
+              }
             </div>
           }
         }

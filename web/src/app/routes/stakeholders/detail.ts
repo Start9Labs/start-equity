@@ -92,6 +92,24 @@ import { INVITE } from '../users/invite'
           </div>
         }
       }
+      @if (stakeholder.id === service.ownStakeholder()) {
+        @let amended = service.amendmentsToSign();
+        @if (amended.length) {
+          <div tuiNotification appearance="warning">
+            {{
+              amended.length === 1
+                ? 'An amendment waits'
+                : amended.length + ' amendments wait'
+            }}
+            for your signature:
+            @for (security of amended; track security.id) {
+              <a tuiLink [routerLink]="['/securities', security.id]">
+                {{ security.customId }}
+              </a>
+            }
+          </div>
+        }
+      }
       <section [appInfoCard]="info()"></section>
       <div tuiCardLarge="compact" appearance="floating">
         <header tuiHeader="body-l">

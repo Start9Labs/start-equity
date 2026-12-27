@@ -86,6 +86,7 @@ test('the host’s service is connected by itself, and followed when it moves or
     kind: 'documenso',
     available: true,
     superseded: false,
+    away: false,
   })
   assert.equal(
     (
@@ -211,6 +212,45 @@ test('a service is replaced only once nothing is open there, or an admin gives t
     await new Promise(resolve => setTimeout(resolve, 10))
   }
   assert.equal((await back.signing()).service.kind, 'documenso')
+})
+
+test('the service before a change is asked nothing while it is gone, and followed where it moved', async t => {
+  const { db, service, run } = host(t)
+  const first = await run(documenso(1, 'a'))
+  await first.call('PUT', '/package', { package: referenceCompany, note: 'x' })
+  const { id } = (await first.signing()).service
+  await first.close()
+  queueCancellation(db, id, 'sec-old')
+  const asked: string[] = []
+  service.cancel = async document => {
+    asked.push(document)
+    throw new SigningError('down')
+  }
+  const state = async (others: Record<string, string | null>) => {
+    const app = await run({
+      ...docuseal,
+      SIGNING_OTHERS: JSON.stringify(others),
+    })
+    // Any change makes StartEquity ask the service what is still open there.
+    await app.call('PUT', '/package', { package: referenceCompany, note: 'x' })
+    const { service, host: configured } = await app.signing()
+    const templates = await app.call('GET', '/signing/templates')
+    await app.close()
+    return { service, configured, templates }
+  }
+
+  const gone = await state({ a: null })
+  assert.equal(gone.service.id, id)
+  assert.equal(gone.configured.superseded, true)
+  assert.equal(gone.configured.away, true)
+  assert.equal(gone.templates.status, 422)
+  assert.deepEqual(asked, [])
+
+  const moved = await state({ a: 'http://sign:9', unrelated: null })
+  assert.equal(moved.service.id, id)
+  assert.equal(moved.configured.away, false)
+  assert.equal(moved.templates.body[0].name, 'http://sign:9')
+  assert.equal(asked[0], 'sec-old')
 })
 
 test('a service an admin connected stays when the host wants none', async t => {
@@ -355,4 +395,20 @@ test('the environment names a whole service, an unavailable one, none, or says n
     })),
   ])
     assert.throws(() => hostedSigning(env), /SIGNING_SERVICE must be/)
+
+  assert.deepEqual(
+    hostedSigning({
+      SIGNING_SERVICE: 'none',
+      SIGNING_OTHERS: '{"a":"http://d:3000/","b":null}',
+    })?.others,
+    new Map([
+      ['a', 'http://d:3000'],
+      ['b', null],
+    ]),
+  )
+  for (const SIGNING_OTHERS of ['x', '{"a":"d:3000"}', '{"a":1}', '{"":null}'])
+    assert.throws(
+      () => hostedSigning({ SIGNING_SERVICE: 'none', SIGNING_OTHERS }),
+      /SIGNING_OTHERS must be/,
+    )
 })

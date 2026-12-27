@@ -370,7 +370,7 @@ describe('signing agreements', () => {
     assert.deepEqual(await read(), {
       name: 'Stock agreement',
       fills: ['quantity'],
-      left: ['Job title'],
+      left: [{ signer: 'Anyone', fields: ['Job title'] }],
       others: [],
     })
   })
@@ -751,6 +751,10 @@ describe('signing agreements', () => {
         a2: effective,
       })
       assert.equal((await mine('sec-am'))?.amendment, true)
+      const waiting = (cookie = dev) =>
+        json<string[]>('/my-equity/amendments', cookie)
+      assert.deepEqual(await waiting(), ['sec-am'])
+      assert.deepEqual(await waiting(eve), [])
 
       await done(await change('sec-am', { quantity: '1300' }))
       const second = await sentFor('sec-am', first.id)
@@ -767,6 +771,7 @@ describe('signing agreements', () => {
       assert.equal(pkg.documents.length, documents + 1)
       assert.deepEqual(await isAccepted('sec-am'), acceptance)
       assert.equal(await mine('sec-am'), null)
+      assert.deepEqual(await waiting(), [])
 
       // The amendment didn't show the quantity in a field of its own, and still agreed it.
       await done(await change('sec-am', { quantity: '1000' }))

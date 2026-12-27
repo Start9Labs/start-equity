@@ -992,11 +992,13 @@ export function createApp(
   const followHost = () => {
     if (!hostedSigning) return
     const current = signing.connection()
-    const { settings } = hostedSigning
+    const { settings, others } = hostedSigning
     if (!isSuperseded(hostedSigning, current)) {
       if (settings) signing.followHost(settings)
       return
     }
+    const address = current?.hosted && others?.get(current.apiKey)
+    if (address) signing.followHost({ ...current, address })
     if (isSending() || openAgreements().length) return
     audit.write(record => {
       if (current) {
@@ -1015,10 +1017,14 @@ export function createApp(
     })
   }
   /** Whether the host says the connected service is away; its last address may be another's by now. */
-  const isAway = (current = signing.connection()) =>
-    !!current?.hosted &&
-    current.kind === hostedSigning?.kind &&
-    !hostedSigning.settings
+  const isAway = (current = signing.connection()) => {
+    if (!current?.hosted || !hostedSigning) return false
+    const { kind, settings, others } = hostedSigning
+    return (
+      (current.kind === kind && !settings) ||
+      others?.get(current.apiKey) === null
+    )
+  }
   const reach = (connection: Connection) => {
     if (isAway(connection))
       throw new SigningError('The signing service isn’t available right now')
@@ -1699,6 +1705,26 @@ export function createApp(
         `${security.customId} accepted by ${user.username}`,
       )
       if (seq !== undefined) res.json({ seq, transactions })
+    })
+    .get('/_api/my-equity/amendments', authenticate, (req, res) => {
+      const { user } = req as Authed
+      const row = latest()
+      const own = row && ownStakeholder(user, row.lineage)
+      const viewFor = signingView(row, utcToday(), amendmentOf)
+      res.set('Cache-Control', 'no-store').json(
+        row && own != null
+          ? signing
+              .documents(row.lineage)
+              .filter(
+                document =>
+                  document.amendment &&
+                  issuanceOf(row.package, document.securityId)
+                    ?.stakeholder_id === own &&
+                  viewFor(document).links,
+              )
+              .map(({ securityId }) => securityId)
+          : [],
+      )
     })
     .get('/_api/my-equity/exercises', authenticate, (req, res) => {
       const { user } = req as Authed
@@ -2791,6 +2817,7 @@ export function createApp(
           kind: hostedSigning.kind,
           available: !!hostedSigning.settings,
           superseded: isSuperseded(hostedSigning, connection),
+          away: isAway(connection),
         },
         open: open.map(({ id }) => id),
         stuck: open.some(({ problem }) => problem !== null),

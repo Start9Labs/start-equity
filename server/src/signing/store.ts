@@ -36,6 +36,27 @@ export interface HostedSigning {
   kind: ServiceKind | null
   /** Absent while the service can't be reached yet. */
   settings?: ServiceSettings
+  /** Other services the host has offered, by API key, with where each is now: null while it is gone. */
+  others?: ReadonlyMap<string, string | null>
+}
+
+/** Reads `SIGNING_OTHERS`, a JSON object of addresses, or null, by API key. */
+function otherServices(json: string | undefined) {
+  if (!json) return undefined
+  try {
+    const entries = Object.entries(
+      JSON.parse(json) as Record<string, unknown>,
+    ).map(([apiKey, value]) => {
+      const address = value === null ? null : signingAddress(value)
+      if (!apiKey || address === undefined) throw new Error()
+      return [apiKey, address] as const
+    })
+    return new Map(entries)
+  } catch {
+    throw new Error(
+      'SIGNING_OTHERS must be a JSON object that gives each other service’s web address, or null, by its API key',
+    )
+  }
 }
 
 export function hostedSigning(
@@ -45,11 +66,14 @@ export function hostedSigning(
   const address = env['SIGNING_ADDRESS']
   const apiKey = env['SIGNING_API_KEY']
   if (!kind && !address && !apiKey) return undefined
-  if (kind === 'none' && !address && !apiKey) return { kind: null }
+  const known = otherServices(env['SIGNING_OTHERS'])
+  const others = known && { others: known }
+  if (kind === 'none' && !address && !apiKey) return { kind: null, ...others }
   if (isServiceKind(kind)) {
-    if (!address && !apiKey) return { kind }
+    if (!address && !apiKey) return { kind, ...others }
     const at = signingAddress(address)
-    if (at && apiKey) return { kind, settings: { kind, address: at, apiKey } }
+    if (at && apiKey)
+      return { kind, settings: { kind, address: at, apiKey }, ...others }
   }
   throw new Error(
     'SIGNING_SERVICE must be none, documenso or docuseal. A service comes with both its SIGNING_ADDRESS, an HTTP or HTTPS address without credentials, a query, or a fragment, and its SIGNING_API_KEY, or with neither while it is unavailable',
