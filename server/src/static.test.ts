@@ -40,10 +40,14 @@ test('byte ranges are not compressed', async () => {
   assert.equal((await res.text()).length, 3000)
 })
 
-test('the page naming them is revalidated on every load', async () => {
-  for (const path of ['/', '/index.html', '/securities']) {
+test('a script an update replaced is not found', async () => {
+  assert.equal((await get('/chunk-gone.js')).status, 404)
+})
+
+test('everything else, the page naming them included, is revalidated on every load', async () => {
+  for (const path of ['/', '/index.html', '/securities', '/assets/icon.svg']) {
     const res = await get(path)
-    assert.equal(res.headers.get('cache-control'), 'public, max-age=0', path)
+    assert.equal(res.headers.get('cache-control'), 'no-cache', path)
     await res.text()
   }
 })

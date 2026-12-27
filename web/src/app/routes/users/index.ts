@@ -10,7 +10,13 @@ import {
   TuiLink,
   TuiTitle,
 } from '@taiga-ui/core'
-import { TUI_CONFIRM, TuiBadge, TuiFade, TuiSkeleton } from '@taiga-ui/kit'
+import {
+  TuiButtonLoading,
+  TUI_CONFIRM,
+  TuiBadge,
+  TuiFade,
+  TuiSkeleton,
+} from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
 import { filter, switchMap } from 'rxjs'
 import type { Role, User } from '../../services/api.service'
@@ -102,6 +108,7 @@ function userBadges(user: User, previous: boolean) {
                     tuiDropdownAuto
                     appearance="flat-grayscale"
                     iconStart="@tui.ellipsis-vertical"
+                    [loading]="actions.pending(user.id)"
                   >
                     Actions
                     <tui-data-list
@@ -214,6 +221,7 @@ function userBadges(user: User, previous: boolean) {
     </div>
   `,
   imports: [
+    TuiButtonLoading,
     RouterLink,
     Search,
     SortBy,
@@ -234,7 +242,7 @@ function userBadges(user: User, previous: boolean) {
 })
 export default class Users {
   private readonly dialogs = inject(TuiDialogService)
-  private readonly actions = inject(ActionService)
+  protected readonly actions = inject(ActionService)
 
   protected readonly users = inject(UsersService)
   protected readonly capTable = inject(CapTableService)
@@ -297,9 +305,7 @@ export default class Users {
   }
 
   protected setRole(user: User, role: Role) {
-    return this.actions.run('Changing the role', () =>
-      this.users.setRole(user.id, role),
-    )
+    return this.actions.run(user.id, () => this.users.setRole(user.id, role))
   }
 
   protected link(user: User) {
@@ -307,7 +313,7 @@ export default class Users {
   }
 
   protected unlink(user: User) {
-    return this.actions.run('Unlinking', () => this.users.unlink(user))
+    return this.actions.run(user.id, () => this.users.unlink(user))
   }
 
   protected turnOffSso(user: User) {
@@ -347,7 +353,7 @@ export default class Users {
       })
       .pipe(filter(Boolean))
       .subscribe(() =>
-        this.actions.run('Removing', () => this.users.remove(user.id)),
+        this.actions.run(user.id, () => this.users.remove(user.id)),
       )
   }
 }

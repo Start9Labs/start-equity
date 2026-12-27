@@ -188,6 +188,7 @@ type Row = ReturnType<Files['rows']>[number]
                     size="xs"
                     iconStart="@tui.trash"
                     type="button"
+                    [loading]="actions.removing(row.id)"
                     (click)="actions.remove(row.id)"
                   >
                     Remove

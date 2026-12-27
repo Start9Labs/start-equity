@@ -20,6 +20,7 @@ import {
   TuiTitle,
 } from '@taiga-ui/core'
 import {
+  TuiButtonLoading,
   TUI_CONFIRM,
   TuiChevron,
   TuiDataListWrapper,
@@ -76,6 +77,7 @@ import { CONNECT, SERVICE_NAMES } from './connect'
                 tuiButton
                 appearance="flat-destructive"
                 size="s"
+                [loading]="actions.pending(service.id)"
                 (click)="disconnect(service.id, service.kind)"
               >
                 {{ hosted() ? 'Give up open agreements' : 'Disconnect' }}
@@ -250,6 +252,7 @@ import { CONNECT, SERVICE_NAMES } from './connect'
     }
   `,
   imports: [
+    TuiButtonLoading,
     FormsModule,
     TemplatePicker,
     TuiBlockStatus,
@@ -274,7 +277,7 @@ import { CONNECT, SERVICE_NAMES } from './connect'
 export default class Templates {
   private readonly api = inject(ApiService)
   private readonly dialogs = inject(TuiDialogService)
-  private readonly actions = inject(ActionService)
+  protected readonly actions = inject(ActionService)
 
   protected readonly signing = inject(SigningService)
   protected readonly names = SERVICE_NAMES
@@ -334,7 +337,7 @@ export default class Templates {
       .pipe(filter(Boolean))
       .subscribe(() =>
         this.actions
-          .run('Disconnecting', () =>
+          .run(connectionId, () =>
             this.api.disconnectSigning(connectionId, abandon),
           )
           .finally(() => this.signing.refresh()),

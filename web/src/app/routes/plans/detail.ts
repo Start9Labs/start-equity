@@ -20,6 +20,7 @@ import {
   TuiLoader,
   TuiTitle,
 } from '@taiga-ui/core'
+import { TuiButtonLoading } from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiHeader } from '@taiga-ui/layout'
 import { Documents } from '../../components/documents'
 import { windowInfoRows } from '../../components/exercise-windows'
@@ -27,6 +28,7 @@ import { EventHistory } from '../../components/history'
 import { InfoCard, type InfoGroup } from '../../components/info-card'
 import { OBJECT_FORM } from '../../components/object-form'
 import { formatQuantity, sentence } from '../../pipes/format'
+import { ActionService } from '../../services/action.service'
 import { CapTableService } from '../../services/cap-table.service'
 import { SessionService } from '../../services/session.service'
 import { PlanActions } from './actions'
@@ -54,6 +56,7 @@ import { PlanActions } from './actions'
                 tuiDropdown
                 tuiDropdownAlign="end"
                 tuiDropdownAuto
+                [loading]="actions.pending(plan.id)"
               >
                 Actions
                 <app-plan-actions
@@ -83,6 +86,7 @@ import { PlanActions } from './actions'
     }
   `,
   imports: [
+    TuiButtonLoading,
     Documents,
     EventHistory,
     InfoCard,
@@ -96,6 +100,7 @@ import { PlanActions } from './actions'
   ],
 })
 export default class PlanDetail {
+  protected readonly actions = inject(ActionService)
   private readonly dialogs = inject(TuiDialogService)
   private readonly session = inject(SessionService)
   protected readonly service = inject(CapTableService)

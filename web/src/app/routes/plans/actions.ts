@@ -157,7 +157,7 @@ export class PlanActions {
       })
       .pipe(filter(Boolean))
       .subscribe(() =>
-        this.actions.run('Recording', () =>
+        this.actions.run(this.planId(), () =>
           this.service.applyOptionWindows(
             this.planId(),
             basedOn,

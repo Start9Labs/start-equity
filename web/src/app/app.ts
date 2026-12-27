@@ -2,13 +2,15 @@ import { Component, computed, inject } from '@angular/core'
 import { Router, RouterOutlet } from '@angular/router'
 import { TuiRoot } from '@taiga-ui/core'
 import { TuiProgress } from '@taiga-ui/kit'
+import { Update } from './components/update'
 
 @Component({
   selector: 'app-root',
-  imports: [RouterOutlet, TuiProgress, TuiRoot],
+  imports: [RouterOutlet, TuiProgress, TuiRoot, Update],
   template: `
     <tui-root>
       <router-outlet />
+      <app-update />
       @if (navigating()) {
         <progress tuiProgressBar size="xs" aria-label="Loading page"></progress>
       }

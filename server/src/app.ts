@@ -3713,16 +3713,22 @@ export function createApp(
     app
       .use(
         express.static(web, {
-          setHeaders: (res, path) => {
-            if (HASHED_FILE.test(path))
-              res.set('Cache-Control', 'public, max-age=31536000, immutable')
-            else if (path.endsWith('.svg'))
-              res.set('Cache-Control', 'public, max-age=86400')
-          },
+          setHeaders: (res, path) =>
+            res.set(
+              'Cache-Control',
+              HASHED_FILE.test(path)
+                ? 'public, max-age=31536000, immutable'
+                : 'no-cache',
+            ),
         }),
       )
-      .get('/{*path}', (_req, res) => {
-        res.sendFile('index.html', { root: web })
+      .get('/{*path}', (req, res) => {
+        // A tab from before an update must see that its script is gone.
+        if (HASHED_FILE.test(req.path)) res.sendStatus(404)
+        else
+          res
+            .set('Cache-Control', 'no-cache')
+            .sendFile('index.html', { root: web })
       })
   }
   return app

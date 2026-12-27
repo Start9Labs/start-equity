@@ -1,16 +1,24 @@
-import { inject, Service } from '@angular/core'
+import { inject, Service, signal } from '@angular/core'
 import { TuiNotificationService } from '@taiga-ui/core'
-import { TuiNotificationMiddleService } from '@taiga-ui/kit'
 
-/** Runs a request started from a control that can't show its own progress. */
+/** Runs requests whose failure has no place of its own; `pending` drives the spinner of the button that started one. */
 @Service()
 export class ActionService {
-  private readonly loader = inject(TuiNotificationMiddleService)
   private readonly notifications = inject(TuiNotificationService)
+  private readonly running = signal<ReadonlySet<string | number>>(new Set())
+
+  /** Whether the action named by its key, usually its object's ID, is running. */
+  pending(key: string | number): boolean {
+    return this.running().has(key)
+  }
 
   /** Whether the action succeeded; a failure shows its message. */
-  async run(loading: string, action: () => Promise<unknown>): Promise<boolean> {
-    const loader = this.loader.open(loading).subscribe()
+  async run(
+    key: string | number,
+    action: () => Promise<unknown>,
+  ): Promise<boolean> {
+    if (this.pending(key)) return false
+    this.running.update(keys => new Set(keys).add(key))
     try {
       await action()
       return true
@@ -25,7 +33,9 @@ export class ActionService {
         .subscribe()
       return false
     } finally {
-      loader.unsubscribe()
+      this.running.update(
+        keys => new Set([...keys].filter(running => running !== key)),
+      )
     }
   }
 }
