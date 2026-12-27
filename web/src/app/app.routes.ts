@@ -56,14 +56,17 @@ export const routes: Routes = [
       {
         path: 'account',
         canMatch: [() => !inject(SessionService).user()?.viewing],
+        data: { holder: true },
         loadComponent: () => import('./routes/account'),
       },
       {
         path: 'stakeholders/:id',
+        data: { holder: true },
         loadComponent: () => import('./routes/stakeholders/detail'),
       },
       {
         path: 'securities/:id',
+        data: { holder: true },
         loadComponent: () => import('./routes/securities/detail'),
       },
       {

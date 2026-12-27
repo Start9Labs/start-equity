@@ -91,7 +91,9 @@ reverse proxy → start-equity (:3000)
                   └─ /*      → web/dist/web/browser, index.html for client-side routes
 ```
 
-Responses are compressed. Each page is its own script, loaded in the background once the first page is up, so opening it then needs no request. Files named by their content are cached for a year; `index.html` is revalidated on every load, and a tab left open across an update asks for a reload when a page's old script is gone.
+Responses are compressed. Each page is its own script. Once the first page is up, the pages the account can open load in the background, or every page for an admin or viewer. Files named by their content are cached for a year; everything else is revalidated.
+
+The app is an installable PWA (`web/public/manifest.webmanifest`, icons drawn from `web/src/assets/favicon.svg`). Over HTTPS or on localhost, Angular's service worker (`web/ngsw-config.json`) keeps the app's files as they are used, never `/_api`. It opens the build it already has, checks for a newer one on load, on return to the tab, on reconnect and hourly, and `components/update.ts` then offers a reload, so a tab can briefly run an older build against a newer server. Browsers refuse to install the app or run its service worker over plain HTTP; there, a page whose script an update replaced asks for a reload when opened.
 
 ## Build
 

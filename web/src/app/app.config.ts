@@ -1,18 +1,19 @@
 import {
   ApplicationConfig,
   inject,
+  isDevMode,
   provideBrowserGlobalErrorListeners,
   provideZonelessChangeDetection,
   signal,
 } from '@angular/core'
 import {
-  PreloadAllModules,
   provideRouter,
   withComponentInputBinding,
   withNavigationErrorHandler,
   withPreloading,
   withRouterConfig,
 } from '@angular/router'
+import { provideServiceWorker } from '@angular/service-worker'
 import { tuiProvide } from '@taiga-ui/cdk'
 import {
   provideTaiga,
@@ -23,6 +24,7 @@ import {
 } from '@taiga-ui/core'
 import { routes } from './app.routes'
 import { ApiService, LiveApiService } from './services/api.service'
+import { RolePreloading } from './services/preloading'
 
 export const appConfig: ApplicationConfig = {
   providers: [
@@ -31,7 +33,7 @@ export const appConfig: ApplicationConfig = {
     provideRouter(
       routes,
       withComponentInputBinding(),
-      withPreloading(PreloadAllModules),
+      withPreloading(RolePreloading),
       // An open tab's page scripts are gone once an update replaces them.
       withNavigationErrorHandler(() => {
         inject(TuiNotificationService)
@@ -44,6 +46,10 @@ export const appConfig: ApplicationConfig = {
       }),
       withRouterConfig({ defaultQueryParamsHandling: 'merge' }),
     ),
+    provideServiceWorker('ngsw-worker.js', {
+      enabled: !isDevMode(),
+      registrationStrategy: 'registerWhenStable:30000',
+    }),
     provideTaiga(),
     tuiButtonOptionsProvider({ size: 'm' }),
     tuiDateFormatProvider({ mode: 'yyyy/mm/dd', separator: '-' }),

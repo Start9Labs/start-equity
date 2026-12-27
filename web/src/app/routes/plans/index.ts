@@ -10,12 +10,13 @@ import {
   TuiLoader,
   TuiTitle,
 } from '@taiga-ui/core'
-import { TuiFade } from '@taiga-ui/kit'
+import { TuiButtonLoading, TuiFade } from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
 import { OBJECT_FORM } from '../../components/object-form'
 import { matches, Search, searchText } from '../../components/search'
 import { SortBy } from '../../components/sort'
 import { formatQuantity, QuantityPipe } from '../../pipes/format'
+import { ActionService } from '../../services/action.service'
 import { CapTableService } from '../../services/cap-table.service'
 import { SessionService } from '../../services/session.service'
 import { PlanActions } from './actions'
@@ -100,6 +101,7 @@ type PlanRow = ReturnType<Plans['plans']>[number]
                         tuiDropdownAuto
                         appearance="flat-grayscale"
                         iconStart="@tui.ellipsis-vertical"
+                        [loading]="actions.pending(['plan-windows', plan.key])"
                       >
                         Actions
                         <app-plan-actions
@@ -148,6 +150,7 @@ type PlanRow = ReturnType<Plans['plans']>[number]
     }
   `,
   imports: [
+    TuiButtonLoading,
     PlanActions,
     QuantityPipe,
     RouterLink,
@@ -167,6 +170,7 @@ type PlanRow = ReturnType<Plans['plans']>[number]
   ],
 })
 export default class Plans {
+  protected readonly actions = inject(ActionService)
   private readonly dialogs = inject(TuiDialogService)
   private readonly session = inject(SessionService)
   protected readonly service = inject(CapTableService)

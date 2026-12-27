@@ -23,7 +23,7 @@ import {
   TuiNotification,
   TuiTitle,
 } from '@taiga-ui/core'
-import { TUI_CONFIRM, TuiFade, TuiFiles } from '@taiga-ui/kit'
+import { TUI_CONFIRM, TuiButtonLoading, TuiFade, TuiFiles } from '@taiga-ui/kit'
 import {
   TuiCardLarge,
   tuiCardOptionsProvider,
@@ -60,6 +60,10 @@ export class DocumentActions {
     }
   }
 
+  removing(id: string) {
+    return this.action.pending(['remove-document', id])
+  }
+
   remove(id: string) {
     const basedOn = this.capTable.packageSeq()
     if (basedOn == null) return
@@ -77,7 +81,7 @@ export class DocumentActions {
       })
       .pipe(filter(Boolean))
       .subscribe(() =>
-        this.action.run('Removing', () =>
+        this.action.run(['remove-document', id], () =>
           this.capTable.removeDocument(id, basedOn),
         ),
       )
@@ -106,6 +110,7 @@ export class DocumentActions {
                     size="xs"
                     iconStart="@tui.trash"
                     type="button"
+                    [loading]="actions.removing(doc.id)"
                     (click)="actions.remove(doc.id)"
                   >
                     Remove
@@ -158,6 +163,7 @@ export class DocumentActions {
   imports: [
     FormsModule,
     TuiButton,
+    TuiButtonLoading,
     TuiFade,
     TuiFiles,
     TuiLink,

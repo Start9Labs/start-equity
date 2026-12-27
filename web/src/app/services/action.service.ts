@@ -1,16 +1,37 @@
-import { inject, Service } from '@angular/core'
+import { inject, Service, signal } from '@angular/core'
 import { TuiNotificationService } from '@taiga-ui/core'
-import { TuiNotificationMiddleService } from '@taiga-ui/kit'
 
-/** Runs a request started from a control that can't show its own progress. */
+type ActionKey =
+  | readonly ['sign-out']
+  | readonly ['user-actions', id: number]
+  | readonly [
+      (
+        | 'remove-document'
+        | 'plan-windows'
+        | 'accept-security'
+        | 'disconnect-signing'
+      ),
+      id: string,
+    ]
+
+const actionId = (key: ActionKey) => key.join(':')
+
+/** Shares progress and error reporting for requests without their own form. */
 @Service()
 export class ActionService {
-  private readonly loader = inject(TuiNotificationMiddleService)
   private readonly notifications = inject(TuiNotificationService)
+  private readonly running = signal<ReadonlySet<string>>(new Set())
+
+  /** Whether this action is running on this target. */
+  pending(key: ActionKey): boolean {
+    return this.running().has(actionId(key))
+  }
 
   /** Whether the action succeeded; a failure shows its message. */
-  async run(loading: string, action: () => Promise<unknown>): Promise<boolean> {
-    const loader = this.loader.open(loading).subscribe()
+  async run(key: ActionKey, action: () => Promise<unknown>): Promise<boolean> {
+    const id = actionId(key)
+    if (this.running().has(id)) return false
+    this.running.update(keys => new Set(keys).add(id))
     try {
       await action()
       return true
@@ -25,7 +46,9 @@ export class ActionService {
         .subscribe()
       return false
     } finally {
-      loader.unsubscribe()
+      this.running.update(
+        keys => new Set([...keys].filter(running => running !== id)),
+      )
     }
   }
 }
