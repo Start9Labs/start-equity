@@ -370,8 +370,24 @@ describe('signing agreements', () => {
     assert.deepEqual(await read(), {
       name: 'Stock agreement',
       fills: ['quantity'],
-      left: [{ signer: 'Anyone', fields: ['Job title'] }],
+      left: [{ id: 'holder', signer: 'Anyone', fields: ['Job title'] }],
       others: [],
+    })
+    service.template = {
+      fields: [
+        { ...field, name: 'Quantity' },
+        { ...field, id: 'g', name: 'Job title' },
+        { ...field, id: 'h', name: 'Title', signerId: 'company' },
+      ],
+    }
+    assert.deepEqual(await read(), {
+      name: 'Stock agreement',
+      fills: ['quantity'],
+      left: [
+        { id: 'holder', signer: 'Holder', fields: ['Job title'] },
+        { id: 'company', signer: 'Company', fields: ['Title'] },
+      ],
+      others: [{ name: 'Company', email: 'boss@example.com' }],
     })
   })
 
@@ -710,6 +726,11 @@ describe('signing agreements', () => {
         basedOn: (await latest()).seq,
         template: ref,
       })
+    const waiting = async (cookie = dev) =>
+      json<string[]>(
+        `/my-equity/amendments?basedOn=${(await latest()).seq}`,
+        cookie,
+      )
     const signedState = async (id: string) =>
       json<SignedTerms | null>(
         `/securities/${id}/amendment?basedOn=${(await latest()).seq}`,
@@ -735,6 +756,7 @@ describe('signing agreements', () => {
       assert.deepEqual((await signedState('sec-am'))?.changes, [])
 
       service.template = { fields: amendmentFields }
+      const previous = (await latest()).seq
       await done(
         await change(
           'sec-am',
@@ -751,10 +773,18 @@ describe('signing agreements', () => {
         a2: effective,
       })
       assert.equal((await mine('sec-am'))?.amendment, true)
-      const waiting = (cookie = dev) =>
-        json<string[]>('/my-equity/amendments', cookie)
       assert.deepEqual(await waiting(), ['sec-am'])
       assert.deepEqual(await waiting(eve), [])
+      await refused(
+        await call(
+          'GET',
+          `/my-equity/amendments?basedOn=${previous}`,
+          undefined,
+          dev,
+        ),
+        409,
+        /cap table has changed/,
+      )
 
       await done(await change('sec-am', { quantity: '1300' }))
       const second = await sentFor('sec-am', first.id)
@@ -799,9 +829,14 @@ describe('signing agreements', () => {
         assert.deepEqual(await documentsOf('sec-back'), [])
       })
       await done(await change('sec-back', { quantity: '800' }))
+      const { seq } = await latest()
+      assert.deepEqual(await waiting(), [])
       await done(await send('sec-back'))
       await sentFor('sec-back', id)
+      assert.deepEqual(await waiting(), ['sec-back'])
       await done(await send('sec-back', null))
+      assert.deepEqual(await waiting(), [])
+      assert.equal((await latest()).seq, seq)
       assert.deepEqual(await documentsOf('sec-back'), [])
       assert.equal((await signedState('sec-back'))?.changes.length, 1)
       assert.equal((await mine('sec-back'))?.mismatch, true)

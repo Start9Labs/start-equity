@@ -36,22 +36,24 @@ export interface HostedSigning {
   kind: ServiceKind | null
   /** Absent while the service can't be reached yet. */
   settings?: ServiceSettings
-  /** Other services the host has offered, by API key, with where each is now: null while it is gone. */
+  /** Previous services’ addresses by API key; null suspends contact. */
   others?: ReadonlyMap<string, string | null>
 }
 
-/** Reads `SIGNING_OTHERS`, a JSON object of addresses, or null, by API key. */
 function otherServices(json: string | undefined) {
   if (!json) return undefined
   try {
-    const entries = Object.entries(
-      JSON.parse(json) as Record<string, unknown>,
-    ).map(([apiKey, value]) => {
-      const address = value === null ? null : signingAddress(value)
-      if (!apiKey || address === undefined) throw new Error()
-      return [apiKey, address] as const
-    })
-    return new Map(entries)
+    const values: unknown = JSON.parse(json)
+    if (!values || typeof values !== 'object' || Array.isArray(values))
+      throw new Error()
+    const entries = Object.entries(values as Record<string, unknown>)
+    return new Map(
+      entries.map(([apiKey, value]) => {
+        const address = value === null ? null : signingAddress(value)
+        if (!apiKey || address === undefined) throw new Error()
+        return [apiKey, address] as const
+      }),
+    )
   } catch {
     throw new Error(
       'SIGNING_OTHERS must be a JSON object that gives each other service’s web address, or null, by its API key',
@@ -65,15 +67,18 @@ export function hostedSigning(
   const kind = env['SIGNING_SERVICE']
   const address = env['SIGNING_ADDRESS']
   const apiKey = env['SIGNING_API_KEY']
-  if (!kind && !address && !apiKey) return undefined
   const known = otherServices(env['SIGNING_OTHERS'])
+  if (!kind && !address && !apiKey && !known) return undefined
   const others = known && { others: known }
   if (kind === 'none' && !address && !apiKey) return { kind: null, ...others }
   if (isServiceKind(kind)) {
     if (!address && !apiKey) return { kind, ...others }
     const at = signingAddress(address)
-    if (at && apiKey)
+    if (at && apiKey) {
+      if (known?.has(apiKey))
+        throw new Error('SIGNING_OTHERS must not list the SIGNING_API_KEY')
       return { kind, settings: { kind, address: at, apiKey }, ...others }
+    }
   }
   throw new Error(
     'SIGNING_SERVICE must be none, documenso or docuseal. A service comes with both its SIGNING_ADDRESS, an HTTP or HTTPS address without credentials, a query, or a fragment, and its SIGNING_API_KEY, or with neither while it is unavailable',
@@ -91,13 +96,40 @@ export interface Connection extends ServiceSettings {
   hosted: boolean
 }
 
-/** Matches a connection by kind and either its address or its key. */
-export const isConnected = (
-  current: Connection,
-  { kind, address, apiKey }: ServiceSettings,
-) =>
-  current.kind === kind &&
-  (current.address === address || current.apiKey === apiKey)
+interface HostedConnection {
+  superseded: boolean
+  /** Undefined keeps the saved settings. Null forbids contacting the connected service. */
+  settings?: ServiceSettings | null
+}
+
+/** Listed previous services keep their identity even at a reused address. */
+export function hostedConnection(
+  host: HostedSigning | undefined,
+  current: Connection | undefined,
+): HostedConnection {
+  if (!host) return { superseded: false }
+  const { kind, settings, others } = host
+  if (current?.hosted) {
+    const { kind, apiKey } = current
+    const address = others?.get(apiKey)
+    if (address !== undefined)
+      return {
+        superseded: true,
+        settings: address === null ? null : { kind, address, apiKey },
+      }
+  }
+  if (kind === null) return { superseded: !!current?.hosted }
+  if (settings)
+    return current?.kind === kind &&
+      (current.address === settings.address ||
+        current.apiKey === settings.apiKey)
+      ? { superseded: false, settings }
+      : { superseded: true }
+  return {
+    superseded: false,
+    settings: current?.hosted && current.kind === kind ? null : undefined,
+  }
+}
 
 /** Names a template with the connection it came from, so it can't be taken for another service's. */
 export const templateRef = (connectionId: string, templateId: string) =>

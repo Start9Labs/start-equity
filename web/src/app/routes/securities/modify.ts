@@ -1,12 +1,13 @@
 import {
   Component,
   computed,
+  effect,
   inject,
   input,
   signal,
   viewChild,
 } from '@angular/core'
-import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop'
+import { toSignal } from '@angular/core/rxjs-interop'
 import {
   FormControl,
   FormRecord,
@@ -367,10 +368,6 @@ class ModifyForm {
     effectiveDate: [day(ledgerToday())],
     note: [''],
   })
-  /** Its default can be refused, for a security issued today, before anyone edits it. */
-  private readonly dated = this.form.controls.reason.valueChanges
-    .pipe(takeUntilDestroyed())
-    .subscribe(() => this.form.controls.effectiveDate.markAsTouched())
   protected readonly reasons = Object.keys(
     MODIFICATION_REASONS,
   ) as ModificationReason[]
@@ -420,6 +417,10 @@ class ModifyForm {
   protected readonly amending = computed(
     () => this.value().reason === 'amendment',
   )
+  /** The default date can be refused before anyone edits it. */
+  private readonly showEffectiveDateError = effect(() => {
+    if (this.amending()) this.form.controls.effectiveDate.markAsTouched()
+  })
   protected readonly validator = engineValidator
   protected readonly preview = computed(() =>
     previewModification(

@@ -30,6 +30,7 @@ import {
   type Connection,
   type Sent,
   type SigningDocument,
+  type SigningLink,
   type SigningStore,
 } from './store.ts'
 
@@ -41,7 +42,7 @@ export interface TemplateReading {
   /** StartEquity's field for each template field it fills, by the template field's ID. */
   fields: Record<string, string>
   /** The text fields nothing fills, by the name of the signer who does. */
-  left: { signer: string; fields: string[] }[]
+  left: { id: string; signer: string; fields: string[] }[]
 }
 
 /** Reads a template for one kind of security, or says what to change in the service. */
@@ -65,15 +66,16 @@ export function readTemplate(
     others.push({ id, name, email })
   }
   const used: Record<string, string> = Object.create(null)
-  const left = signers.map(({ id, name }) => ({
-    id,
-    signer: name,
-    fields: [] as string[],
-  }))
+  const left = new Map(
+    signers.map(({ id, name }) => [
+      id,
+      { id, signer: name, fields: [] as string[] },
+    ]),
+  )
   for (const { id, name, crops, signerId } of fields) {
     const ours = agreementFieldNamed(kind, name, amendment)
     if (!ours) {
-      left.find(({ id }) => id === signerId)?.fields.push(name)
+      left.get(signerId)?.fields.push(name)
       continue
     }
     if (crops)
@@ -93,9 +95,7 @@ export function readTemplate(
     holderSigner: holder.id,
     others,
     fields: used,
-    left: left.flatMap(({ signer, fields }) =>
-      fields.length ? [{ signer, fields }] : [],
-    ),
+    left: [...left.values()].filter(({ fields }) => fields.length),
   }
 }
 
@@ -265,6 +265,9 @@ export const signingView = (
     }
   }
 }
+
+export const holderSigningUrl = (links: readonly SigningLink[] | null) =>
+  links?.find(({ holder }) => holder)?.url ?? null
 
 export interface SyncOptions {
   store: SigningStore

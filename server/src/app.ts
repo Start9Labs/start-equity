@@ -133,7 +133,7 @@ import {
 import { SigningError } from './signing/service.ts'
 import {
   connect as connectService,
-  isConnected,
+  hostedConnection,
   isServiceKind,
   signingAddress,
   signingStore,
@@ -147,6 +147,7 @@ import {
 import {
   agreementContents,
   canAmend,
+  holderSigningUrl,
   readTemplate,
   signingSync,
   signingView,
@@ -290,14 +291,6 @@ const signingConflict = (res: Response) =>
 
 const signingLabel = ({ hosted, kind, address }: Connection) =>
   hosted ? kind : address
-
-const isSuperseded = (
-  { kind, settings }: HostedSigning,
-  current: Connection | undefined,
-) => {
-  if (kind === null) return !!current?.hosted
-  return !!settings && !(current && isConnected(current, settings))
-}
 
 const draftEdit = (req: Request, res: Response) => {
   const { fields, revision }: { fields?: unknown; revision?: unknown } =
@@ -639,6 +632,14 @@ export function createApp(
     if (row && row.seq === basedOn) return row
     capTableConflict(res)
     return undefined
+  }
+
+  const observedQueryVersion = (req: Request, res: Response) => {
+    const basedOn = req.query['basedOn']
+    return observedVersion(
+      typeof basedOn === 'string' ? Number(basedOn) : undefined,
+      res,
+    )
   }
 
   const users = () =>
@@ -992,14 +993,10 @@ export function createApp(
   const followHost = () => {
     if (!hostedSigning) return
     const current = signing.connection()
-    const { settings, others } = hostedSigning
-    if (!isSuperseded(hostedSigning, current)) {
-      if (settings) signing.followHost(settings)
-      return
-    }
-    const address = current?.hosted && others?.get(current.apiKey)
-    if (address) signing.followHost({ ...current, address })
-    if (isSending() || openAgreements().length) return
+    const target = hostedConnection(hostedSigning, current)
+    if (target.settings) signing.followHost(target.settings)
+    if (!target.superseded || isSending() || openAgreements().length) return
+    const { settings } = hostedSigning
     audit.write(record => {
       if (current) {
         signing.disconnect()
@@ -1016,15 +1013,8 @@ export function createApp(
       })
     })
   }
-  /** Whether the host says the connected service is away; its last address may be another's by now. */
-  const isAway = (current = signing.connection()) => {
-    if (!current?.hosted || !hostedSigning) return false
-    const { kind, settings, others } = hostedSigning
-    return (
-      (current.kind === kind && !settings) ||
-      others?.get(current.apiKey) === null
-    )
-  }
+  const isAway = (current = signing.connection()) =>
+    hostedConnection(hostedSigning, current).settings === null
   const reach = (connection: Connection) => {
     if (isAway(connection))
       throw new SigningError('The signing service isn’t available right now')
@@ -1707,24 +1697,25 @@ export function createApp(
       if (seq !== undefined) res.json({ seq, transactions })
     })
     .get('/_api/my-equity/amendments', authenticate, (req, res) => {
+      const row = observedQueryVersion(req, res)
+      if (!row) return
       const { user } = req as Authed
-      const row = latest()
-      const own = row && ownStakeholder(user, row.lineage)
+      const own = ownStakeholder(user, row.lineage)
       const viewFor = signingView(row, utcToday(), amendmentOf)
-      res.set('Cache-Control', 'no-store').json(
-        row && own != null
-          ? signing
+      const pending =
+        own === null
+          ? []
+          : signing
               .documents(row.lineage)
               .filter(
                 document =>
                   document.amendment &&
                   issuanceOf(row.package, document.securityId)
                     ?.stakeholder_id === own &&
-                  viewFor(document).links,
+                  holderSigningUrl(viewFor(document).links),
               )
               .map(({ securityId }) => securityId)
-          : [],
-      )
+      res.set('Cache-Control', 'no-store').json(pending)
     })
     .get('/_api/my-equity/exercises', authenticate, (req, res) => {
       const { user } = req as Authed
@@ -2804,6 +2795,7 @@ export function createApp(
       const row = latest()
       const viewFor = signingView(row, utcToday(), amendmentOf)
       const open = openAgreements()
+      const target = hostedConnection(hostedSigning, connection)
       res.set('Cache-Control', 'no-store').json({
         service: connection && {
           id: connection.id,
@@ -2816,8 +2808,8 @@ export function createApp(
         host: hostedSigning && {
           kind: hostedSigning.kind,
           available: !!hostedSigning.settings,
-          superseded: isSuperseded(hostedSigning, connection),
-          away: isAway(connection),
+          superseded: target.superseded,
+          away: target.settings === null,
         },
         open: open.map(({ id }) => id),
         stuck: open.some(({ problem }) => problem !== null),
@@ -3016,11 +3008,7 @@ export function createApp(
       res.sendStatus(204)
     })
     .get('/_api/securities/:id/amendment', authenticate, admin, (req, res) => {
-      const basedOn = req.query['basedOn']
-      const row = observedVersion(
-        typeof basedOn === 'string' ? Number(basedOn) : undefined,
-        res,
-      )
+      const row = observedQueryVersion(req, res)
       if (!row) return
       const id = String(req.params['id'])
       const issuance = issuanceOf(row.package, id)
@@ -3067,7 +3055,7 @@ export function createApp(
           ? {
               state: view.state,
               amendment: document.amendment,
-              url: view.links?.find(link => link.holder)?.url ?? null,
+              url: holderSigningUrl(view.links),
               ...(mismatch && { mismatch }),
             }
           : mismatch

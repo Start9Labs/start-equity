@@ -91,10 +91,12 @@ import { INVITE } from '../users/invite'
             }
           </div>
         }
-      }
-      @if (stakeholder.id === service.ownStakeholder()) {
         @let amended = service.amendmentsToSign();
-        @if (amended.length) {
+        @if (service.amendmentsError(); as error) {
+          <div tuiNotification appearance="warning">
+            Amendments couldn’t be checked. {{ error.message }}
+          </div>
+        } @else if (amended.length) {
           <div tuiNotification appearance="warning">
             {{
               amended.length === 1

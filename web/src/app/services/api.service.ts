@@ -215,7 +215,7 @@ export type TemplateReading = { name: string } & (
       /** The names of StartEquity's fields it fills in. */
       fills: string[]
       /** The template's text fields it leaves to each signer. */
-      left: { signer: string; fields: string[] }[]
+      left: { id: string; signer: string; fields: string[] }[]
       /** Who signs besides the holder. */
       others: { name: string; email: string }[]
     }
@@ -286,8 +286,8 @@ export abstract class ApiService {
   abstract signIn(username: string, password: string): Promise<SessionUser>
   abstract signOut(): Promise<void>
   abstract capTable(): Promise<CapTable>
-  /** The caller's own securities with an amendment to sign, by ID. */
-  abstract myAmendments(signal: AbortSignal): Promise<string[]>
+  /** IDs of the caller’s own securities with a signing link, at the observed ledger version. */
+  abstract myAmendments(basedOn: number, signal: AbortSignal): Promise<string[]>
   abstract myEquity(
     asOf: IsoDate,
     signal: AbortSignal,
@@ -541,8 +541,13 @@ export class LiveApiService implements ApiService {
     return this.call('GET', '/_api/package')
   }
 
-  myAmendments(signal: AbortSignal): Promise<string[]> {
-    return this.call('GET', '/_api/my-equity/amendments', undefined, signal)
+  myAmendments(basedOn: number, signal: AbortSignal): Promise<string[]> {
+    return this.call(
+      'GET',
+      `/_api/my-equity/amendments?basedOn=${basedOn}`,
+      undefined,
+      signal,
+    )
   }
 
   myEquity(asOf: IsoDate, signal: AbortSignal): Promise<MyEquity | null> {
