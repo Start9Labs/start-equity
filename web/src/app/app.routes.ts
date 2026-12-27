@@ -53,7 +53,11 @@ export const routes: Routes = [
     ],
     children: [
       { path: '', pathMatch: 'full', redirectTo: home },
-      { path: 'account', loadComponent: () => import('./routes/account') },
+      {
+        path: 'account',
+        canMatch: [() => !inject(SessionService).user()?.viewing],
+        loadComponent: () => import('./routes/account'),
+      },
       {
         path: 'stakeholders/:id',
         loadComponent: () => import('./routes/stakeholders/detail'),
