@@ -27,6 +27,7 @@ services:
       SIGNING_SERVICE: ${SIGNING_SERVICE:-}
       SIGNING_ADDRESS: ${SIGNING_ADDRESS:-}
       SIGNING_API_KEY: ${SIGNING_API_KEY:-}
+      SIGNING_OTHERS: ${SIGNING_OTHERS:-}
     volumes:
       - data:/data
 

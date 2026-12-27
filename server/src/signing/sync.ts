@@ -30,6 +30,7 @@ import {
   type Connection,
   type Sent,
   type SigningDocument,
+  type SigningLink,
   type SigningStore,
 } from './store.ts'
 
@@ -40,8 +41,8 @@ export interface TemplateReading {
   others: { id: string; name: string; email: string }[]
   /** StartEquity's field for each template field it fills, by the template field's ID. */
   fields: Record<string, string>
-  /** The text fields nothing fills, which the signers do. */
-  left: string[]
+  /** The text fields nothing fills, by the name of the signer who does. */
+  left: { id: string; signer: string; fields: string[] }[]
 }
 
 /** Reads a template for one kind of security, or says what to change in the service. */
@@ -65,11 +66,16 @@ export function readTemplate(
     others.push({ id, name, email })
   }
   const used: Record<string, string> = Object.create(null)
-  const left: string[] = []
-  for (const { id, name, crops } of fields) {
+  const left = new Map(
+    signers.map(({ id, name }) => [
+      id,
+      { id, signer: name, fields: [] as string[] },
+    ]),
+  )
+  for (const { id, name, crops, signerId } of fields) {
     const ours = agreementFieldNamed(kind, name, amendment)
     if (!ours) {
-      left.push(name)
+      left.get(signerId)?.fields.push(name)
       continue
     }
     if (crops)
@@ -85,7 +91,12 @@ export function readTemplate(
       problem:
         'None of the template’s text fields is named after a value, such as “Quantity”',
     }
-  return { holderSigner: holder.id, others, fields: used, left }
+  return {
+    holderSigner: holder.id,
+    others,
+    fields: used,
+    left: [...left.values()].filter(({ fields }) => fields.length),
+  }
 }
 
 /** What a security's signed agreement says, and what has changed since. */
@@ -254,6 +265,9 @@ export const signingView = (
     }
   }
 }
+
+export const holderSigningUrl = (links: readonly SigningLink[] | null) =>
+  links?.find(({ holder }) => holder)?.url ?? null
 
 export interface SyncOptions {
   store: SigningStore

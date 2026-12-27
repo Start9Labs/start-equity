@@ -25,7 +25,7 @@ A change to a signed security takes effect when it is saved, and the security sh
 
 To offer only some of the service's templates, put them in a folder there named “StartEquity”. The folder limits what admins can pick, not what the API key can reach: a DocuSeal key acts as an admin, and a Documenso key reaches its whole team, so give StartEquity a team of its own there to keep other documents out of reach.
 
-Keep the address the service puts in its links reachable until the agreements sent with it finish. When the environment names another installation, StartEquity finishes or stops the open agreements at the old one before it switches; an admin can give those up on the Templates page. Give a fresh DocuSeal installation a different API key before routing the old address to it. DocuSeal accepts a cancellation by number only, even though StartEquity checks the record first.
+Keep the address the service puts in its links reachable until the agreements sent with it finish. When the environment names another installation, StartEquity finishes or stops the open agreements at the old one before it switches; an admin can give those up on the Templates page. If the old one is gone or has moved, say so in `SIGNING_OTHERS`, so its old address isn't called. Give a fresh DocuSeal installation a different API key before routing the old address to it. DocuSeal accepts a cancellation by number only, even though StartEquity checks the record first.
 
 If upgrading from 0.1.23 with `SIGNING_SERVICE` and `SIGNING_ADDRESS` set, add `SIGNING_API_KEY` before starting 0.1.24. Use the key already connected to keep existing templates and agreements; the old connection did not store its address. Rotate the key after the first start.
 

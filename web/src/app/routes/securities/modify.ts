@@ -1,6 +1,7 @@
 import {
   Component,
   computed,
+  effect,
   inject,
   input,
   signal,
@@ -416,6 +417,10 @@ class ModifyForm {
   protected readonly amending = computed(
     () => this.value().reason === 'amendment',
   )
+  /** The default date can be refused before anyone edits it. */
+  private readonly showEffectiveDateError = effect(() => {
+    if (this.amending()) this.form.controls.effectiveDate.markAsTouched()
+  })
   protected readonly validator = engineValidator
   protected readonly preview = computed(() =>
     previewModification(

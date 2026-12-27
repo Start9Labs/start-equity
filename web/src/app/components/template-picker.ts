@@ -60,8 +60,12 @@ import { hasDistinctOptionLabels } from './select-labels'
         }
         <div tuiNotification appearance="info">
           StartEquity fills in {{ names(result.fills).join(', ') }}.
-          @if (result.left.length) {
-            <strong>Left for the signers: {{ result.left.join(', ') }}.</strong>
+          @for (left of result.left; track left.id) {
+            <strong>
+              Left for {{ left.signer }} to fill in:
+              {{ left.fields.join(', ') }}.
+            </strong>
+            &ngsp;
           }
           @if (result.others.length) {
             Also signed by

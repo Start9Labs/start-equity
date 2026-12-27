@@ -91,6 +91,26 @@ import { INVITE } from '../users/invite'
             }
           </div>
         }
+        @let amended = service.amendmentsToSign();
+        @if (service.amendmentsError(); as error) {
+          <div tuiNotification appearance="warning">
+            Amendments couldn’t be checked. {{ error.message }}
+          </div>
+        } @else if (amended.length) {
+          <div tuiNotification appearance="warning">
+            {{
+              amended.length === 1
+                ? 'An amendment waits'
+                : amended.length + ' amendments wait'
+            }}
+            for your signature:
+            @for (security of amended; track security.id) {
+              <a tuiLink [routerLink]="['/securities', security.id]">
+                {{ security.customId }}
+              </a>
+            }
+          </div>
+        }
       }
       <section [appInfoCard]="info()"></section>
       <div tuiCardLarge="compact" appearance="floating">

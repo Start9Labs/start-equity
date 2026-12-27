@@ -138,6 +138,31 @@ export class CapTableService {
     this.holder() ? this.equity()?.seq : this.packageSeq(),
   )
 
+  private readonly amendmentRefresh = signal(0)
+  private readonly amendments = resource({
+    params: () => {
+      const own = this.ownStakeholder()
+      const seq = this.viewSeq()
+      if (own === null || seq == null || this.asOf() !== ledgerToday())
+        return undefined
+      return {
+        own,
+        seq,
+        navigation: this.router.lastSuccessfulNavigation()?.id,
+        refresh: this.amendmentRefresh(),
+      }
+    },
+    loader: ({ params, abortSignal }) =>
+      this.api.myAmendments(params.seq, abortSignal),
+  })
+  readonly amendmentsError = this.amendments.error
+  /** The account's own securities with an amendment to sign, in today's view. */
+  readonly amendmentsToSign = computed(() => {
+    if (!this.amendments.hasValue()) return []
+    const securities = this.securities()
+    return this.amendments.value().flatMap(id => securities?.get(id) ?? [])
+  })
+
   private readonly state = computed(() => {
     const pkg = this.package()
     if (!pkg) return undefined
@@ -249,6 +274,11 @@ export class CapTableService {
     if (view?.stakeholder.id === id) return view.holding
     const full = this.snapshot()?.holdings.get(id)
     return full && holdingView(full)
+  }
+
+  /** Signing tasks can change independently of the ledger. */
+  refreshAmendments(): void {
+    this.amendmentRefresh.update(revision => revision + 1)
   }
 
   setAsOf(asOf: IsoDate): void {

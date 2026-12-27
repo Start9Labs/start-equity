@@ -33,7 +33,7 @@ interface NavRoute {
   icon: string
   link?: string | string[]
   items?: readonly NavItem[]
-  /** Securities waiting for the signed-in account's acceptance. */
+  /** Securities waiting for the signed-in account to accept them or sign their amendment. */
   waiting?: number
 }
 
@@ -342,7 +342,9 @@ export default class Shell {
               name: 'My equity',
               icon: '@tui.wallet',
               link: ['stakeholders', stakeholderId],
-              waiting: this.service.awaitingAcceptance().length,
+              waiting:
+                this.service.awaitingAcceptance().length +
+                this.service.amendmentsToSign().length,
             },
           ]
     return user?.role === 'holder' ? mine : [...mine, ...this.capTableRoutes()]

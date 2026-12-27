@@ -48,6 +48,7 @@ export class SigningService {
 
   refresh(): void {
     this.loaded.reload()
+    this.capTable.refreshAmendments()
   }
 
   /** The service's templates as they are now, for as long as the caller lives. */
