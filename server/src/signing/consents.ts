@@ -22,7 +22,8 @@ export interface Signer {
 export type SignerLink = Signer & { url: string }
 
 interface ConsentTemplate {
-  signers: ({ id: string } & Signer)[]
+  /** The template may leave a signer's email address to whoever sends it. */
+  signers: { id: string; name: string; email: string | null }[]
   /** StartEquity's value for each template field it fills, by the template field's ID. */
   fields: Record<string, 'company_name' | 'grants'>
   /** The text fields left to a signer. */
@@ -43,10 +44,15 @@ export function readConsentTemplate({
   for (const { id, name, email, requiresSignature } of signers) {
     if (requiresSignature === false)
       return { problem: `Require a signature from ${name} in the template` }
-    if (!email)
-      return { problem: `Give ${name} an email address in the template` }
-    if (found.some(d => d.email.toLowerCase() === email.toLowerCase()))
+    if (
+      email &&
+      found.some(d => d.email?.toLowerCase() === email.toLowerCase())
+    )
       return { problem: `Two signers in the template use ${email}` }
+    if (!email && found.some(d => !d.email && d.name === name))
+      return {
+        problem: `Two signers without an email address are named ${name} in the template. Give them different names.`,
+      }
     found.push({ id, name, email })
   }
   if (!found.length)
@@ -107,16 +113,31 @@ export function consentGrants(
       }
 }
 
-const signerKey = (signers: readonly Signer[]) =>
-  signers
-    .map(({ name, email }) => JSON.stringify([email.toLowerCase(), name]))
-    .sort()
-    .join('\n')
-
-export const sameSigners = (
-  first: readonly Signer[],
-  second: readonly Signer[],
-) => signerKey(first) === signerKey(second)
+/** The template's signers with the confirmed email addresses, or undefined when they aren't the ones confirmed. */
+export function confirmedSigners(
+  signers: ConsentTemplate['signers'],
+  confirmed: readonly Signer[],
+): ({ id: string } & Signer)[] | undefined {
+  const left = [...confirmed]
+  const emails = new Map<string, string>()
+  // A signer with an address in the template claims its own entry before one without can.
+  for (const { id, name, email } of [
+    ...signers.filter(s => s.email),
+    ...signers.filter(s => !s.email),
+  ]) {
+    const at = left.findIndex(
+      c =>
+        c.name === name &&
+        (!email || c.email.toLowerCase() === email.toLowerCase()),
+    )
+    if (at < 0) return undefined
+    emails.set(id, email ?? left[at]!.email)
+    left.splice(at, 1)
+  }
+  return left.length
+    ? undefined
+    : signers.map(({ id, name }) => ({ id, name, email: emails.get(id)! }))
+}
 
 export interface Consent {
   id: number
@@ -370,7 +391,8 @@ export function consentJobs({
     if (!now) return
     const reading = readConsentTemplate(template)
     if ('problem' in reading) throw new SigningError(reading.problem)
-    if (!sameSigners(reading.signers, consent.signers))
+    const signers = confirmedSigners(reading.signers, consent.signers)
+    if (!signers)
       throw new SigningError(
         'The template’s signers changed since you confirmed them. Stop this consent and send it again.',
       )
@@ -383,7 +405,7 @@ export function consentJobs({
       {
         template,
         reference: `Board consent ${consent.id}`,
-        signers: reading.signers,
+        signers,
         values: Object.fromEntries(
           fields.map(([id, name]) => [id, values[name]]),
         ),
@@ -392,7 +414,7 @@ export function consentJobs({
         ),
       },
       ({ id, links: urls }) => {
-        const links = reading.signers.map(({ id, name, email }) => ({
+        const links = signers.map(({ id, name, email }) => ({
           name,
           email,
           url: urls[id]!,

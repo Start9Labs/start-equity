@@ -140,11 +140,12 @@ import { CONNECT, SERVICE_NAMES } from './connect'
           </li>
           <li>
             To have drafts approved, make a consent with a signer for everyone
-            who must approve, each with an email address and a required
-            signature, and a text field named “Grants” that takes up most of a
-            page. It lists one grant per line. If more than one group approves
-            grants, such as the board and a committee, make one for each and
-            choose it when you send.
+            who must approve, each with a required signature, and a text field
+            named “Grants” that takes up most of a page. It lists one grant per
+            line. If more than one group approves grants, such as the board and
+            a committee, make one for each and choose it when you send. You’re
+            asked for the email address of any signer who has none in the
+            template.
           </li>
           @if (service.kind === 'documenso') {
             <li>

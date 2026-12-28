@@ -6,15 +6,22 @@ import {
   signal,
   viewChild,
 } from '@angular/core'
-import { toSignal } from '@angular/core/rxjs-interop'
-import { FormControl, FormsModule, ReactiveFormsModule } from '@angular/forms'
+import { toObservable, toSignal } from '@angular/core/rxjs-interop'
+import {
+  FormArray,
+  FormControl,
+  FormsModule,
+  ReactiveFormsModule,
+} from '@angular/forms'
 import { MAX_DOCUMENT_BYTES } from '@start-equity/engine'
 import { approvesOwnGrant } from '@start-equity/engine/board-consent'
-import { TuiDay } from '@taiga-ui/cdk'
+import { TuiDay, tuiMarkControlAsTouchedAndValidate } from '@taiga-ui/cdk'
 import {
   TuiButton,
   TuiCheckbox,
   type TuiDialogContext,
+  TuiError,
+  TuiInput,
   TuiLabel,
   TuiLoader,
   TuiNotification,
@@ -29,7 +36,9 @@ import {
 } from '@taiga-ui/kit'
 import { TuiForm, TuiHeader } from '@taiga-ui/layout'
 import { injectContext, PolymorpheusComponent } from '@taiga-ui/polymorpheus'
+import { startWith, switchMap } from 'rxjs'
 import { TemplatePicker } from '../../components/template-picker'
+import { email, required } from '../../components/validators'
 import {
   ApiService,
   type BoardRequest,
@@ -64,6 +73,19 @@ import { SigningService } from '../../services/signing.service'
             label="Consent to sign"
             [control]="template"
           />
+          @for (name of unaddressed(); track name) {
+            @let control = emails().controls[$index]!;
+            <tui-textfield>
+              <label tuiLabel>{{ name }}’s email</label>
+              <input
+                tuiInput
+                type="email"
+                autocomplete="email"
+                [formControl]="control"
+              />
+            </tui-textfield>
+            <tui-error [formControl]="control" />
+          }
           @if (picker.signers(); as signers) {
             <label tuiLabel>
               <input
@@ -154,9 +176,11 @@ import { SigningService } from '../../services/signing.service'
     TuiButton,
     TuiButtonLoading,
     TuiCheckbox,
+    TuiError,
     TuiFiles,
     TuiForm,
     TuiHeader,
+    TuiInput,
     TuiInputDate,
     TuiLabel,
     TuiLoader,
@@ -194,10 +218,47 @@ class BoardApproval {
     source: () => this.picker()?.signers(),
     computation: () => false,
   })
+  /** Signers the template has no email address for. */
+  protected readonly unaddressed = computed(() =>
+    (this.picker()?.signers() ?? [])
+      .filter(({ email }) => !email)
+      .map(({ name }) => name),
+  )
+  protected readonly emails = computed(
+    () =>
+      new FormArray(
+        this.unaddressed().map(
+          name =>
+            new FormControl('', {
+              nonNullable: true,
+              validators: [
+                required(`${name}’s email`),
+                email(`${name}’s email`),
+              ],
+            }),
+        ),
+      ),
+  )
+  private readonly entered = toSignal(
+    toObservable(this.emails).pipe(
+      switchMap(emails => emails.valueChanges.pipe(startWith(emails.value))),
+    ),
+    { initialValue: [] },
+  )
+  private readonly signers = computed(() => {
+    const names = this.unaddressed()
+    const entered = this.entered()
+    return this.picker()
+      ?.signers()
+      ?.map(({ name, email }) => ({
+        name,
+        email: email ?? entered[names.indexOf(name)] ?? '',
+      }))
+  })
   /** Signers who receive one of these grants. */
   protected readonly own = computed(() => {
     const pkg = this.capTable.package()
-    const signers = this.picker()?.signers()
+    const signers = this.signers()
     return pkg && signers
       ? approvesOwnGrant(
           pkg,
@@ -216,6 +277,10 @@ class BoardApproval {
 
   protected async submit() {
     if (this.saving() || !this.ready()) return
+    if (this.mode() === 0 && this.emails().invalid) {
+      tuiMarkControlAsTouchedAndValidate(this.emails())
+      return
+    }
     this.saving.set(true)
     this.error.set('')
     try {
@@ -232,7 +297,7 @@ class BoardApproval {
     if (this.mode() === 0)
       return {
         template: this.template.value,
-        signers: this.picker()?.signers() ?? [],
+        signers: this.signers() ?? [],
       }
     const approvedOn = this.approvedOn.value!.toJSON()
     const file = this.file()

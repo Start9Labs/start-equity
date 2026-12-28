@@ -73,7 +73,9 @@ import { hasDistinctOptionLabels } from './select-labels'
           @if (result.others.length) {
             {{ kind() === 'board_consent' ? 'Signed by' : 'Also signed by' }}
             @for (signer of result.others; track $index; let last = $last) {
-              {{ signer.name }} ({{ signer.email }}){{ last ? '.' : ', ' }}
+              {{ signer.name }} ({{
+                signer.email ?? 'no email address in the template'
+              }}){{ last ? '.' : ', ' }}
             }
           }
         </div>

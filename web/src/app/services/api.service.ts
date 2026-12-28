@@ -256,8 +256,8 @@ export type TemplateReading = { name: string } & (
       fills: string[]
       /** The template's text fields it leaves to each signer. */
       left: { id: string; signer: string; fields: string[] }[]
-      /** Who signs besides the holder. */
-      others: { name: string; email: string }[]
+      /** Who signs besides the holder. A board consent's may have no email address yet. */
+      others: { name: string; email: string | null }[]
     }
 )
 

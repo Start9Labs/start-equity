@@ -241,8 +241,13 @@ test('a consent template names its directors and a Grants field', () => {
     /cut off a long value/,
   )
   problem(
-    { signers: [{ ...directors[0]!, email: null }] },
-    /Give Director 1 an email/,
+    {
+      signers: [
+        { ...directors[0]!, email: null },
+        { id: 'd2', name: 'Director 1', email: null },
+      ],
+    },
+    /Give them different names/,
   )
   problem(
     {
@@ -315,6 +320,53 @@ test('R-BOARD-4, R-BOARD-5: everyone signs, then an admin issues with the approv
     ),
   )
   assert.equal((await f.row('b')).board?.approvedOn, today)
+})
+
+test('R-BOARD-4: whoever sends a consent gives the email addresses its template lacks', async t => {
+  const mail: { to: string; text: string }[] = []
+  const f = await fixture(t, mail)
+  const [one, two] = directors as [
+    (typeof directors)[number],
+    (typeof directors)[number],
+  ]
+  f.state.template = {
+    ...boardTemplate,
+    signers: [
+      { ...one, email: null },
+      { ...two, name: one.name },
+    ],
+  }
+  await f.save('a', option)
+  const send = (emails: string[], status = 0) =>
+    f.consent(
+      ['a'],
+      {
+        template: f.template,
+        signers: emails.map(email => ({ name: one.name, email })),
+      },
+      status,
+    )
+  await send(['', two.email], 422)
+  await send(['nobody', two.email], 422)
+  await send(['TWO@example.com', two.email], 422)
+  await send(['three@example.com', 'four@example.com'], 409)
+  await send([two.email], 409)
+  assert.deepEqual(await f.open(), [])
+  await send([two.email, ' three@example.com '])
+  await eventually(async () =>
+    assert.equal((await f.open())[0]?.state, 'pending'),
+  )
+  assert.deepEqual(f.sent.get('doc1')!.request.signers, [
+    { id: 'd1', name: one.name, email: 'three@example.com' },
+    { id: 'd2', name: one.name, email: two.email },
+  ])
+  await eventually(async () =>
+    assert.deepEqual(
+      mail.map(({ to }) => to),
+      ['three@example.com'],
+    ),
+  )
+  assert.match(mail[0]!.text, /\/d1\b/)
 })
 
 test('R-BOARD-4: a change to a listed term ends the consent for every draft in it', async t => {

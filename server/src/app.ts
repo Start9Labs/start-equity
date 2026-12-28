@@ -137,12 +137,12 @@ import {
   type GrantTerms,
 } from '@start-equity/engine/board-consent'
 import {
+  confirmedSigners,
   consentGrants,
   consentJobs,
   consentStore,
   isOut,
   readConsentTemplate,
-  sameSigners,
   type Consent,
   type Signer,
   type SignerLink,
@@ -1307,8 +1307,27 @@ export function createApp(
       res.status(422).json({ error: reading.problem })
       return
     }
-    if (!sameSigners(reading.signers, signers)) {
+    const approvers = confirmedSigners(reading.signers, signers)?.map(
+      ({ name, email }) => ({ name, email: email.trim() }),
+    )
+    if (!approvers) {
       consentChanged(res, 'The template’s signers changed.')
+      return
+    }
+    const unreachable = approvers.find(({ email }) => !emailAddress(email))
+    if (unreachable) {
+      res.status(422).json({
+        error: `Enter an email address for ${unreachable.name}`,
+      })
+      return
+    }
+    if (
+      new Set(approvers.map(({ email }) => email.toLowerCase())).size !==
+      approvers.length
+    ) {
+      res
+        .status(422)
+        .json({ error: 'Each signer needs an email address of their own' })
       return
     }
     if (signing.connection()?.id !== connection.id) {
@@ -1324,15 +1343,11 @@ export function createApp(
       return
     }
     audit.write(record => {
-      const approvers = reading.signers.map(({ name, email }) => ({
-        name,
-        email,
-      }))
       consents.request(row.lineage, template, approvers, grants)
       record(user, {
         action: 'board_consent.sent',
         label,
-        note: `“${found.done.name}”, to ${reading.signers.map(({ name, email }) => `${name} (${email})`).join(', ')}`,
+        note: `“${found.done.name}”, to ${approvers.map(({ name, email }) => `${name} (${email})`).join(', ')}`,
       })
     })
     res.sendStatus(204)
