@@ -1663,12 +1663,13 @@ export function createApp(
 
   const app = express()
     .set('trust proxy', 'loopback, linklocal, uniquelocal')
-    // StartOS and LAN installs serve over plain HTTP, where an upgrade would break every asset.
+    // The app, or another service on a port of the same hostname, may be served over plain HTTP.
     .use(
       helmet({
         contentSecurityPolicy: {
           directives: { upgradeInsecureRequests: null },
         },
+        strictTransportSecurity: false,
       }),
       compression({
         // Content-Range addresses the uncompressed file.
