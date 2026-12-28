@@ -241,8 +241,13 @@ test('a consent template names its directors and a Grants field', () => {
     /cut off a long value/,
   )
   problem(
-    { signers: [{ ...directors[0]!, email: null }] },
-    /Give Director 1 an email/,
+    {
+      signers: [
+        { ...directors[0]!, email: null },
+        { id: 'd2', name: 'Director 1', email: null },
+      ],
+    },
+    /Give them different names/,
   )
   problem(
     {
@@ -315,6 +320,55 @@ test('R-BOARD-4, R-BOARD-5: everyone signs, then an admin issues with the approv
     ),
   )
   assert.equal((await f.row('b')).board?.approvedOn, today)
+})
+
+test('R-BOARD-4: whoever sends a consent gives the email addresses its template lacks', async t => {
+  const mail: { to: string; text: string }[] = []
+  const f = await fixture(t, mail)
+  const [one, two] = directors as [
+    (typeof directors)[number],
+    (typeof directors)[number],
+  ]
+  f.state.template = {
+    ...boardTemplate,
+    signers: [
+      { ...one, email: null },
+      { ...two, name: one.name },
+    ],
+  }
+  await f.save('a', option)
+  const send = (entered: string, fixed: string, status = 0) =>
+    f.consent(
+      ['a'],
+      {
+        template: f.template,
+        signers: [
+          { name: one.name, email: fixed },
+          { name: one.name, email: entered, enteredEmail: true },
+        ],
+      },
+      status,
+    )
+  await send('', two.email, 422)
+  await send('nobody', two.email, 422)
+  await send('TWO@example.com', two.email, 422)
+  await send('three@example.com', 'four@example.com', 409)
+  assert.deepEqual(await f.open(), [])
+  await send(' three@example.com ', two.email)
+  await eventually(async () =>
+    assert.equal((await f.open())[0]?.state, 'pending'),
+  )
+  assert.deepEqual(f.sent.get('doc1')!.request.signers, [
+    { id: 'd1', name: one.name, email: 'three@example.com' },
+    { id: 'd2', name: one.name, email: two.email },
+  ])
+  await eventually(async () =>
+    assert.deepEqual(
+      mail.map(({ to }) => to),
+      ['three@example.com'],
+    ),
+  )
+  assert.match(mail[0]!.text, /\/d1\b/)
 })
 
 test('R-BOARD-4: a change to a listed term ends the consent for every draft in it', async t => {
@@ -475,6 +529,28 @@ test('an unfinished draft can’t go to the board, and signers changed since sto
       ++reads > 1
         ? { ...boardTemplate, signers: directors.slice(0, 1) }
         : boardTemplate,
+  })
+  await f.consent(['a'], f.byTemplate)
+  await eventually(async () =>
+    assert.match((await f.open())[0]?.problem ?? '', /signers changed/),
+  )
+  assert.equal(f.sent.size, 0)
+})
+
+test('R-BOARD-4: removing a template address invalidates confirmation before queueing and dispatch', async t => {
+  const f = await fixture(t)
+  await f.save('a', option)
+  const withoutAddress = {
+    ...boardTemplate,
+    signers: [{ ...directors[0]!, email: null }, directors[1]!],
+  }
+  f.state.template = withoutAddress
+  await f.consent(['a'], f.byTemplate, 409)
+  assert.deepEqual(await f.open(), [])
+
+  let reads = 0
+  Object.defineProperty(f.state, 'template', {
+    get: () => (++reads === 1 ? boardTemplate : withoutAddress),
   })
   await f.consent(['a'], f.byTemplate)
   await eventually(async () =>
