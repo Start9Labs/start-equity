@@ -78,6 +78,8 @@ export type SsoSignIn = {
   sub: string
   sid: string | null
   verifiedEmail: string | null
+  /** The address the provider gave without verifying it, when it verified none. */
+  unverifiedEmail: string | null
   username: string | null
   groups: string[]
 }
@@ -172,10 +174,14 @@ export function ssoClient(settings: SsoSettings): Sso {
         .userinfo_endpoint
         ? await oidc.fetchUserInfo(config, tokens.access_token, id.sub)
         : {}
+      const verifiedEmail = verifiedAddress(id) ?? verifiedAddress(info) ?? null
       return {
         sub: id.sub,
         sid: text(id['sid']),
-        verifiedEmail: verifiedAddress(id) ?? verifiedAddress(info) ?? null,
+        verifiedEmail,
+        unverifiedEmail: verifiedEmail
+          ? null
+          : (emailAddress(id['email'] ?? info['email']) ?? null),
         username: text(id['preferred_username'] ?? info['preferred_username']),
         groups: groupsFrom(
           id[settings.groupsClaim] ?? info[settings.groupsClaim],

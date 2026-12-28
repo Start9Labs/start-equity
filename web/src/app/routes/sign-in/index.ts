@@ -35,6 +35,8 @@ const SSO_PROBLEMS: Record<string, string> = {
     'The identity provider signed you out. Sign in again to continue.',
   'no-access':
     'Your account at the identity provider has no access to StartEquity. Ask an admin.',
+  unverified:
+    'A StartEquity account already uses your email, but the identity provider hasn’t verified it. Verify it there, or ask an admin to, then sign in again.',
   conflict:
     'Another StartEquity account already uses your email. Ask an admin.',
 }

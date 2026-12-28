@@ -19,7 +19,8 @@ import {
 
 export const SSO_PENDING_MS = 10 * 60_000
 
-export type SsoRefusal = 'no-access' | 'conflict' | 'expired' | 'signed-out'
+export type SsoRefusal =
+  'no-access' | 'conflict' | 'unverified' | 'expired' | 'signed-out'
 
 export type PendingSignIn = { logoutCursor: number; expiresAt: string }
 
@@ -75,12 +76,14 @@ export function ssoAccounts(
     identity: SsoSignIn,
     record: AuditRecord,
   ): { user: User; role: User['role'] } | SsoRefusal => {
-    const { sub, verifiedEmail } = identity
+    const { sub, verifiedEmail, unverifiedEmail } = identity
     const linked = account('sso_issuer = ? AND sso_sub = ?', issuer, sub)
     const existing =
       linked ??
       (verifiedEmail ? account('username = ?', verifiedEmail) : undefined)
     if (!linked && existing?.ssoIssuer === issuer) return 'conflict'
+    if (!linked && unverifiedEmail && account('username = ?', unverifiedEmail))
+      return 'unverified'
     const role =
       roleForGroups(identity.groups, settings) ??
       (existing &&

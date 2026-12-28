@@ -43,6 +43,7 @@ function server(
     sub: '',
     sid: 'sid-1',
     verifiedEmail: null,
+    unverifiedEmail: null,
     username: null,
     groups: [],
   }
@@ -255,25 +256,41 @@ describe('single sign-on from the groups claim', () => {
     assert.equal(await s.me(session), 401)
   })
 
-  test('an unverified email links nothing', async () => {
-    await s.signInPassword('admin')
+  test('an unverified email that an account already uses is refused', async () => {
     s.db
       .prepare(
         "UPDATE user SET username = 'admin@example.com' WHERE username = 'admin'",
       )
       .run()
-    const unverified = await s.signInAs({
-      sub: 'u-mallory',
+    const users = () => s.db.prepare('SELECT * FROM user ORDER BY id').all()
+    const before = users()
+    for (const groups of [['startequity-viewer'], []]) {
+      const refused = await s.signInAs({
+        sub: 'u-mallory',
+        username: 'mallory',
+        unverifiedEmail: 'admin@example.com',
+        groups,
+      })
+      assert.equal(refused.session, undefined)
+      assert.equal(refused.location, '/sign-in?sso=unverified')
+    }
+    assert.deepEqual(users(), before)
+    assert.ok(await s.signInPassword('admin@example.com'))
+  })
+
+  test('an unverified email nobody uses names no account', async () => {
+    const { session } = await s.signInAs({
+      sub: 'u-new',
       username: 'admin@example.com',
+      unverifiedEmail: 'new@example.com',
       groups: ['startequity-viewer'],
     })
-    assert.deepEqual(await s.me(unverified.session), {
+    assert.deepEqual(await s.me(session), {
       username: 'sso:admin%40example.com',
       role: 'viewer',
       stakeholderId: null,
       sso: true,
     })
-    assert.ok(await s.signInPassword('admin@example.com'))
   })
 
   test('verified email links an account and retires its password sessions', async () => {

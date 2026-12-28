@@ -15,7 +15,7 @@ The second command creates the admin account (`admin [admin|viewer]` sets that u
 
 To let people sign in with emailed links, configure SMTP and set `PUBLIC_ORIGIN` to the browser origin recipients use, such as `https://equity.example.com`. Invited people with email sign-ins can then choose to sign in without a password, and password-reset links are emailed too. If either setting is missing, new invitations require a password. If email stops working, an admin can copy a password link from Users for another account, even one without a password.
 
-For single sign-on through an OpenID Connect provider, set `OIDC_*` from [`.env.sample`](.env.sample) and have the provider return the groups claim and a verified email. Register `/_api/auth/sso/callback` on `PUBLIC_ORIGIN` if set, or on the origin people use to sign in otherwise. A reverse proxy must preserve the public `Host` and forward the scheme in `X-Forwarded-Proto`.
+For single sign-on through an OpenID Connect provider, set `OIDC_*` from [`.env.sample`](.env.sample) and have the provider return the groups claim and a verified email. Someone who already has an account can't sign in through the provider until it has verified their email. Register `/_api/auth/sso/callback` on `PUBLIC_ORIGIN` if set, or on the origin people use to sign in otherwise. A reverse proxy must preserve the public `Host` and forward the scheme in `X-Forwarded-Proto`.
 
 Members of the admin and viewer groups sign in with that role; the provider then manages their role, email and password, and everyone else, such as outside investors, signs in by email or password. To move someone back to a password, turn off single sign-on from Users; if the provider is gone, `admin.js` with their sign-in name resets an admin or viewer.
 
