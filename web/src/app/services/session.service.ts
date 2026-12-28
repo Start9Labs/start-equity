@@ -2,7 +2,7 @@ import { DOCUMENT, inject, Service, signal } from '@angular/core'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { Router } from '@angular/router'
 import { WA_LOCATION, WA_WINDOW } from '@ng-web-apis/common'
-import { filter, fromEvent } from 'rxjs'
+import { filter, fromEvent, merge } from 'rxjs'
 
 import { ApiService, type SessionUser } from './api.service'
 import { HolderPreview } from './holder-preview'
@@ -13,18 +13,22 @@ export class SessionService {
   private readonly router = inject(Router)
   private readonly location = inject(WA_LOCATION)
   private readonly preview = inject(HolderPreview)
-  private readonly scopeAtLoad = this.preview.scope()
   private readonly root = inject(DOCUMENT).documentElement
-  /** History can restore a document after its account or preview selection changed. */
-  private readonly restore = fromEvent<PageTransitionEvent>(
-    inject(WA_WINDOW),
-    'pageshow',
+  private readonly window = inject(WA_WINDOW)
+
+  /** A restored document reloads before showing equity. */
+  private readonly history = merge(
+    fromEvent<PageTransitionEvent>(this.window, 'pagehide'),
+    fromEvent<PageTransitionEvent>(this.window, 'pageshow'),
   )
     .pipe(
       filter(event => event.persisted),
       takeUntilDestroyed(),
     )
-    .subscribe(() => this.recheck())
+    .subscribe(event => {
+      this.root.hidden = true
+      if (event.type === 'pageshow') this.location.reload()
+    })
 
   private checked?: Promise<SessionUser | null>
 
@@ -63,20 +67,6 @@ export class SessionService {
   /** Rereads the signed-in account after an admin changed it. */
   async refresh(): Promise<void> {
     this.start(await this.api.session())
-  }
-
-  /** Keeps a restored page hidden until the server confirms its account; one signed out here is already hidden. */
-  private async recheck(): Promise<void> {
-    const { hidden } = this.root
-    this.root.hidden = true
-    if (!hidden && this.scopeAtLoad === this.preview.scope()) {
-      const user = await this.api.session().catch(() => undefined)
-      if (JSON.stringify(user) === JSON.stringify(this.user())) {
-        this.root.hidden = false
-        return
-      }
-    }
-    this.location.reload()
   }
 
   private start(user: SessionUser | null) {

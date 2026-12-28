@@ -349,7 +349,13 @@ describe('api', () => {
       (await call('PUT', '/package', body, auth)).status
     assert.equal(await save(), 413)
     assert.equal(await save(await signedIn('reader')), 413)
-    assert.equal(await save(await signedIn('admin')), 400)
+    const admin = await signedIn('admin')
+    assert.equal(await save(admin), 400)
+    assert.equal(
+      (await call('DELETE', '/session', undefined, admin)).status,
+      204,
+    )
+    assert.equal(await save(admin), 413)
   })
 
   test('repeated failures are throttled', async () => {

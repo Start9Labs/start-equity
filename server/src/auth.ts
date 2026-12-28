@@ -41,8 +41,8 @@ export const hashPassword = (password: string): string => {
   return `scrypt$${N}$${R}$${P}$${salt.toString('base64')}$${hash.toString('base64')}`
 }
 
-/** Checked when an account has no password, so that sign-in takes as long as when it has one. */
-const NO_PASSWORD_HASH = `scrypt$${N}$${R}$${P}$${Buffer.alloc(16).toString('base64')}$${Buffer.alloc(64).toString('base64')}`
+/** Unknown and passwordless accounts still incur a password check. */
+const DUMMY_PASSWORD_HASH = hashPassword('')
 
 export const verifyPassword = (
   password: string,
@@ -170,7 +170,7 @@ export function signIn(
     (User & { password_hash: string | null }) | undefined
   const verified = verifyPassword(
     password,
-    row?.password_hash ?? NO_PASSWORD_HASH,
+    row?.password_hash ?? DUMMY_PASSWORD_HASH,
   )
   if (!row?.password_hash || !verified) return undefined
   const { password_hash: _, ...user } = row

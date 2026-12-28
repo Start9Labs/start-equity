@@ -556,9 +556,12 @@ export function createApp(
   const canonicalOrigin = configuredOrigin(publicOrigin)
 
   const nextAttempt = (key: string, name = '') => {
-    const now = Date.now()
-    for (const [expired, { reset }] of attempts)
-      if (reset <= now) attempts.delete(expired)
+    const now = performance.now()
+    // Windows expire in insertion order.
+    for (const [attemptKey, { reset }] of attempts) {
+      if (reset > now) break
+      attempts.delete(attemptKey)
+    }
     const { names, reset } = attempts.get(key) ?? {
       names: [],
       reset: now + WINDOW_MS,
@@ -1658,8 +1661,9 @@ export function createApp(
     next()
   }
 
-  const publicJson = express.json()
-  const adminJson = express.json({ limit: '10mb' })
+  const jsonType = 'application/json'
+  const publicJson = express.json({ type: jsonType })
+  const adminJson = express.json({ type: jsonType, limit: '10mb' })
 
   const app = express()
     .set('trust proxy', 'loopback, linklocal, uniquelocal')
@@ -1714,7 +1718,7 @@ export function createApp(
       },
     )
     .use('/_api', (req, res, next) => {
-      const token = cookieToken(req)
+      const token = req.is(jsonType) && cookieToken(req)
       const parse =
         token && userForToken(db, token)?.role === 'admin'
           ? adminJson
