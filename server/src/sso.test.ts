@@ -798,7 +798,7 @@ describe('connecting a signed-in account', () => {
     ]
     for (const [who, reason] of refusals) {
       assert.deepEqual(await finish(s, await connect(s, session, who)), {
-        location: `/account?sso=${reason}`,
+        location: `/sign-in?sso=${reason}`,
         session: undefined,
       })
     }
@@ -817,6 +817,70 @@ describe('connecting a signed-in account', () => {
       session: undefined,
     })
     assert.ok(await s.signInPassword('admin'))
+  })
+
+  test('refuses to start if the session ends during provider discovery', async t => {
+    const s = server(base)
+    t.after(() => s.app.close())
+    const session = (await s.signInPassword('admin'))!
+    const prepare = s.client.start
+    const preparing = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    s.client.start = async (...args) => {
+      preparing.resolve()
+      await release.promise
+      return prepare(...args)
+    }
+    const pending = s.call(
+      'POST',
+      '/account/sso',
+      { password: PASSWORD },
+      session,
+    )
+    try {
+      await Promise.race([preparing.promise, pending])
+      assert.equal(
+        (await s.call('DELETE', '/session', undefined, session)).status,
+        204,
+      )
+      release.resolve()
+      const result = await pending
+      assert.equal(result.status, 401)
+      assert.deepEqual(result.headers.getSetCookie(), [])
+    } finally {
+      release.resolve()
+    }
+  })
+
+  test('cannot link an account if its session ends while the provider is completing the connection', async t => {
+    const s = server(base)
+    t.after(() => s.app.close())
+    const session = (await s.signInPassword('admin'))!
+    const started = await connect(s, session, {})
+    const complete = s.client.complete
+    const completing = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    s.client.complete = async (...args) => {
+      completing.resolve()
+      await release.promise
+      return complete(...args)
+    }
+    const pending = finish(s, started)
+    try {
+      await Promise.race([completing.promise, pending])
+      assert.equal(
+        (await s.call('DELETE', '/session', undefined, session)).status,
+        204,
+      )
+      release.resolve()
+      assert.deepEqual(await pending, {
+        location: '/sign-in?sso=expired',
+        session: undefined,
+      })
+      assert.ok(await s.signInPassword('admin'))
+    } finally {
+      release.resolve()
+    }
   })
 })
 

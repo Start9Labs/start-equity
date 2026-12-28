@@ -15,7 +15,7 @@ export const SSO_PROBLEMS: Record<string, string> = {
   conflict:
     'Another StartEquity account already uses your email. Ask an admin.',
   'other-account':
-    'Your account at the identity provider already signs in to another StartEquity account. Ask an admin to remove that one, then connect again.',
+    'Your account at the identity provider already signs in to another StartEquity account. Ask an admin to turn off single sign-on for that account, then connect again.',
   'lower-role':
     'Your groups at the identity provider don’t make you an admin here, so connecting would cost you that role. Join an admin group there first.',
 }

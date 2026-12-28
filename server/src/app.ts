@@ -583,6 +583,23 @@ export function createApp(
     return result
   }
 
+  const currentPasswordMatches = (
+    userId: number,
+    password: string,
+    res: Response,
+  ) =>
+    attemptPassword(
+      `account:${userId}`,
+      res,
+      {
+        status: 403,
+        error: localUser(db, userId)?.passwordless
+          ? 'Set a password first'
+          : 'Your current password is wrong',
+      },
+      () => hasPassword(db, userId, password) || undefined,
+    )
+
   const withCurrentPassword = <T>(
     userId: number,
     password: string,
@@ -590,18 +607,7 @@ export function createApp(
     write: (record: AuditRecord) => T,
   ): T | undefined =>
     audit.write(record => {
-      const verified = attemptPassword(
-        `account:${userId}`,
-        res,
-        {
-          status: 403,
-          error: localUser(db, userId)?.passwordless
-            ? 'Set a password first'
-            : 'Your current password is wrong',
-        },
-        () => hasPassword(db, userId, password) || undefined,
-      )
-      if (verified) return write(record)
+      if (currentPasswordMatches(userId, password, res)) return write(record)
     })
 
   const latest = () => {
@@ -1581,39 +1587,50 @@ export function createApp(
       path: '/',
     })
 
-  /** Binds a sign-in to this browser, and to a session when it connects that account. Undefined when the provider can't be reached. */
+  const ssoOriginToMoveTo = (req: Request) =>
+    URL.parse(requestOrigin(req))?.origin === canonicalOrigin
+      ? undefined
+      : canonicalOrigin
+
   const startSso = async (
     req: Request,
     res: Response,
     client: Sso,
     next: string,
-    session?: string,
-  ) => {
+    sessionHash: string | null,
+  ): Promise<{ url: string } | 'expired' | 'unreachable'> => {
     let started: Awaited<ReturnType<Sso['start']>>
     try {
       started = await client.start(
         `${canonicalOrigin ?? requestOrigin(req)}/_api/auth/sso/callback`,
       )
     } catch {
-      return undefined
+      return 'unreachable'
     }
     const browser = randomBytes(32).toString('base64url')
     const now = Date.now()
     db.prepare('DELETE FROM sso_pending WHERE expires_at < ?').run(
       new Date(now).toISOString(),
     )
-    db.prepare(
-      `INSERT INTO sso_pending (state, verifier, nonce, browser_hash, next, logout_cursor, expires_at, session_hash)
-       VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(id), 0) FROM sso_logout), ?, ?)`,
-    ).run(
-      started.state,
-      started.verifier,
-      started.nonce,
-      tokenHash(browser),
-      next,
-      new Date(now + SSO_PENDING_MS).toISOString(),
-      session === undefined ? null : tokenHash(session),
-    )
+    const { changes } = db
+      .prepare(
+        `INSERT INTO sso_pending (state, verifier, nonce, browser_hash, next, logout_cursor, expires_at, session_hash)
+         SELECT ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(id), 0) FROM sso_logout), ?, $sessionHash
+         WHERE $sessionHash IS NULL OR EXISTS (
+           SELECT 1 FROM session WHERE token_hash = $sessionHash AND ${UNEXPIRED_SESSION}
+         )`,
+      )
+      .run(
+        { $sessionHash: sessionHash },
+        started.state,
+        started.verifier,
+        started.nonce,
+        tokenHash(browser),
+        next,
+        new Date(now + SSO_PENDING_MS).toISOString(),
+        new Date().toISOString(),
+      )
+    if (!changes) return 'expired'
     // The provider returns on a cross-site navigation.
     res.cookie(SSO_COOKIE, browser, {
       httpOnly: true,
@@ -1622,7 +1639,7 @@ export function createApp(
       maxAge: SSO_PENDING_MS,
       path: '/_api/auth/sso',
     })
-    return started.url
+    return { url: started.url }
   }
 
   const admin = (req: Request, res: Response, next: NextFunction) => {
@@ -1718,21 +1735,20 @@ export function createApp(
         res.redirect('/sign-in?sso=unavailable')
         return
       }
-      const origin = requestOrigin(req)
       const next = localReturnPath(req.query['next'])
       // The browser binding must be set on the callback origin.
-      if (canonicalOrigin && URL.parse(origin)?.origin !== canonicalOrigin) {
-        res.redirect(
-          `${canonicalOrigin}${req.path}?${new URLSearchParams({ next })}`,
-        )
+      const origin = ssoOriginToMoveTo(req)
+      if (origin) {
+        res.redirect(`${origin}${req.path}?${new URLSearchParams({ next })}`)
         return
       }
-      const url = await startSso(req, res, sso.client, next)
-      res.redirect(url ?? '/sign-in?sso=unreachable')
+      const started = await startSso(req, res, sso.client, next, null)
+      res.redirect(
+        typeof started === 'string' ? `/sign-in?sso=${started}` : started.url,
+      )
     })
     .get('/_api/auth/sso/callback', async (req, res) => {
-      let page = '/sign-in'
-      const refuse = (reason: string) => res.redirect(`${page}?sso=${reason}`)
+      const refuse = (reason: string) => res.redirect(`/sign-in?sso=${reason}`)
       if (!sso) {
         refuse('unavailable')
         return
@@ -1748,18 +1764,12 @@ export function createApp(
                    expires_at AS expiresAt, session_hash AS sessionHash`,
               )
               .get(state, tokenHash(browser), new Date().toISOString()) as
-              | (SsoPending &
-                  PendingSignIn & {
-                    next: string
-                    sessionHash: string | null
-                  })
-              | undefined)
+              (SsoPending & PendingSignIn & { next: string }) | undefined)
           : undefined
       if (!pending) {
         refuse('expired')
         return
       }
-      if (pending.sessionHash !== null) page = '/account'
       let identity: Awaited<ReturnType<Sso['complete']>>
       try {
         identity = await sso.client.complete(
@@ -1770,24 +1780,7 @@ export function createApp(
         refuse('refused')
         return
       }
-      // The session may have ended while the provider answered.
-      const connecting =
-        pending.sessionHash === null
-          ? undefined
-          : db
-              .prepare(
-                'SELECT user_id AS id FROM session WHERE token_hash = ? AND expires_at > ?',
-              )
-              .get(pending.sessionHash, new Date().toISOString())
-      if (pending.sessionHash !== null && !connecting) {
-        refuse('expired')
-        return
-      }
-      const signedIn = accounts.signIn(
-        identity,
-        pending,
-        connecting && Number(connecting['id']),
-      )
+      const signedIn = accounts.signIn(identity, pending)
       if (typeof signedIn === 'string') {
         refuse(signedIn)
         return
@@ -1935,12 +1928,10 @@ export function createApp(
         res.status(409).json({ error: 'You already sign in that way' })
         return
       }
-      if (
-        canonicalOrigin &&
-        URL.parse(requestOrigin(req))?.origin !== canonicalOrigin
-      ) {
+      const origin = ssoOriginToMoveTo(req)
+      if (origin) {
         res.status(409).json({
-          error: `Open StartEquity at ${canonicalOrigin} to connect`,
+          error: `Open StartEquity at ${origin} to connect`,
         })
         return
       }
@@ -1949,15 +1940,25 @@ export function createApp(
         res.status(400).json({ error: 'Expected your current password' })
         return
       }
-      if (!withCurrentPassword(user.id, password, res, () => true)) return
-      const url = await startSso(req, res, sso.client, '/account', token)
-      if (!url) {
+      if (!currentPasswordMatches(user.id, password, res)) return
+      const started = await startSso(
+        req,
+        res,
+        sso.client,
+        '/account',
+        tokenHash(token),
+      )
+      if (started === 'expired') {
+        res.status(401).json({ error: 'Sign in again to connect' })
+        return
+      }
+      if (started === 'unreachable') {
         res.status(502).json({
           error: `StartEquity couldn’t reach ${sso.settings.name}. Try again shortly.`,
         })
         return
       }
-      res.json({ url })
+      res.json(started)
     })
     .post('/_api/account/password', authenticate, (req, res) => {
       if ((req as Authed).user.ssoSub !== null) {
