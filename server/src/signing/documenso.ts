@@ -29,7 +29,12 @@ export function documenso(address: string, apiKey: string): SigningService {
         return { state: 'declined' }
       case 'PENDING':
       case 'DRAFT':
-        return { state: 'pending' }
+        return {
+          state: 'pending',
+          signed: list(found['recipients']).filter(
+            r => r['role'] !== 'CC' && r['signingStatus'] === 'SIGNED',
+          ).length,
+        }
       default:
         throw api.unexpected()
     }
@@ -71,6 +76,62 @@ export function documenso(address: string, apiKey: string): SigningService {
         }),
     }
   }
+
+  const labelOf = (field: Record<string, unknown>) =>
+    text(object(field['fieldMeta'])['label'])
+
+  /** The document's fields that hold the values. Several lines would run off the page unless wrapped. */
+  const filledFields = (
+    document: Record<string, unknown>,
+    filled: ReadonlyMap<string, string | undefined>,
+  ) =>
+    list(document['fields'])
+      .filter(
+        field =>
+          field['type'] === 'TEXT' &&
+          filled.has(labelOf(field)) &&
+          object(field['fieldMeta'])['text'] === filled.get(labelOf(field)),
+      )
+      .map(field =>
+        filled.get(labelOf(field))?.includes('\n')
+          ? {
+              ...field,
+              fieldMeta: {
+                ...object(field['fieldMeta']),
+                overflow: 'vertical',
+              },
+            }
+          : field,
+      )
+
+  /**
+   * A signer sees another's fields only once the other has signed, so each gets a copy of every
+   * value filled in, in the same place.
+   */
+  const copiesFor = (
+    document: Record<string, unknown>,
+    fields: Record<string, unknown>[],
+  ) =>
+    list(document['recipients'])
+      .filter(({ role }) => role === 'SIGNER')
+      .flatMap(({ id: recipientId }) => {
+        const own = new Set(
+          fields.filter(f => f['recipientId'] === recipientId).map(labelOf),
+        )
+        return fields
+          .filter(field => !own.has(labelOf(field)))
+          .map(field => ({
+            recipientId,
+            envelopeItemId: field['envelopeItemId'],
+            type: 'TEXT',
+            page: field['page'],
+            positionX: Number(field['positionX']),
+            positionY: Number(field['positionY']),
+            width: Number(field['width']),
+            height: Number(field['height']),
+            fieldMeta: field['fieldMeta'],
+          }))
+      })
 
   const templatesIn = async (folderId?: string) => {
     const folder = folderId ? `&folderId=${encodeURIComponent(folderId)}` : ''
@@ -153,6 +214,33 @@ export function documenso(address: string, apiKey: string): SigningService {
       )
       const id = text(created['id'])
       if (!id) throw api.unexpected()
+      const filled = new Map(
+        template.fields.flatMap(field =>
+          Object.hasOwn(values, field.id)
+            ? [[field.name, values[field.id]] as const]
+            : [],
+        ),
+      )
+      const document = await envelope(id)
+      const fields = filledFields(document, filled)
+      const wrapped = fields.filter(field =>
+        filled.get(labelOf(field))?.includes('\n'),
+      )
+      if (wrapped.length)
+        await api.json('POST', '/api/v2/envelope/field/update-many', {
+          envelopeId: id,
+          data: wrapped.map(({ id, type, fieldMeta }) => ({
+            id,
+            type,
+            fieldMeta,
+          })),
+        })
+      const copies = copiesFor(document, fields)
+      if (copies.length)
+        await api.json('POST', '/api/v2/envelope/field/create-many', {
+          envelopeId: id,
+          data: copies,
+        })
       const sent = object(
         await api.json('POST', '/api/v2/envelope/distribute', {
           envelopeId: id,

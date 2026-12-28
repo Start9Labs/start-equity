@@ -1,7 +1,6 @@
 import { Component, computed, inject, signal } from '@angular/core'
 import { FormControl, FormsModule } from '@angular/forms'
 import { WA_IS_MOBILE } from '@ng-web-apis/platform'
-import type { SecurityKind } from '@start-equity/engine'
 import {
   AGREEMENT_FIELDS,
   AMENDMENT_FIELDS,
@@ -36,7 +35,11 @@ import {
 import { filter } from 'rxjs'
 import { TemplatePicker } from '../../components/template-picker'
 import { ActionService } from '../../services/action.service'
-import { ApiService, type SigningServiceKind } from '../../services/api.service'
+import {
+  ApiService,
+  type SigningServiceKind,
+  type TemplateUse,
+} from '../../services/api.service'
 import { SigningService } from '../../services/signing.service'
 import { DRAFT_KINDS } from '../drafts/labels'
 import { CONNECT, SERVICE_NAMES } from './connect'
@@ -80,7 +83,7 @@ import { CONNECT, SERVICE_NAMES } from './connect'
                 [loading]="actions.pending(['disconnect-signing', service.id])"
                 (click)="disconnect(service.id, service.kind)"
               >
-                {{ hosted() ? 'Give up open agreements' : 'Disconnect' }}
+                {{ hosted() ? 'Give up open documents' : 'Disconnect' }}
               </button>
             }
           </aside>
@@ -90,7 +93,7 @@ import { CONNECT, SERVICE_NAMES } from './connect'
             <div tuiNotification appearance="warning">
               StartEquity’s server settings now choose
               {{ host.kind ? names[host.kind] : 'no signing service' }}. It
-              switches once no agreement is open in {{ names[service.kind] }}:
+              switches once no document is open in {{ names[service.kind] }}:
               {{ signing.open().length }} still to be signed or stopped.
               @if (host.away) {
                 {{ names[service.kind] }} isn’t available, so they are on hold
@@ -107,7 +110,7 @@ import { CONNECT, SERVICE_NAMES } from './connect'
             <h3>Templates</h3>
             <p tuiSubtitle>
               Make one in {{ names[service.kind] }} for each agreement holders
-              sign.
+              sign, and one for board consents.
             </p>
           </hgroup>
         </header>
@@ -134,6 +137,11 @@ import { CONNECT, SERVICE_NAMES } from './connect'
             To have a change to a signed security signed, make an amendment with
             a text field named “Changes”. It lists each changed term as signed
             and as it is now.
+          </li>
+          <li>
+            For the board to approve drafts, make a consent with a signer for
+            each director, each with an email address, and a text field named
+            “Grants” that takes up most of a page. It lists one grant per line.
           </li>
           @if (service.kind === 'documenso') {
             <li>
@@ -187,15 +195,17 @@ import { CONNECT, SERVICE_NAMES } from './connect'
               <tui-data-list-wrapper *tuiDropdown [items]="kinds" />
             }
           </tui-textfield>
-          <label tuiLabel>
-            <input
-              type="checkbox"
-              tuiCheckbox
-              name="amendment"
-              [(ngModel)]="amendment"
-            />
-            Amendment template
-          </label>
+          @if (kind() !== 'board_consent') {
+            <label tuiLabel>
+              <input
+                type="checkbox"
+                tuiCheckbox
+                name="amendment"
+                [(ngModel)]="amendment"
+              />
+              Amendment template
+            </label>
+          }
           <app-template-picker
             label="Check a template"
             [amendment]="amendment()"
@@ -282,19 +292,28 @@ export default class Templates {
   protected readonly signing = inject(SigningService)
   protected readonly names = SERVICE_NAMES
   protected readonly isMobile = inject(WA_IS_MOBILE)
-  protected readonly kinds = Object.keys(DRAFT_KINDS) as SecurityKind[]
-  protected readonly kindName = (kind: SecurityKind) => DRAFT_KINDS[kind]
-  protected readonly kind = signal<SecurityKind>('equity_compensation')
+  private readonly uses: Record<TemplateUse, string> = {
+    ...DRAFT_KINDS,
+    board_consent: 'Board consent',
+  }
+  protected readonly kinds = Object.keys(this.uses) as TemplateUse[]
+  protected readonly kindName = (kind: TemplateUse) => this.uses[kind]
+  protected readonly kind = signal<TemplateUse>('equity_compensation')
   protected readonly amendment = signal(false)
   protected readonly template = new FormControl('', { nonNullable: true })
-  protected readonly fields = computed(() =>
-    [
-      ...(this.amendment() ? AMENDMENT_FIELDS : []),
-      ...AGREEMENT_FIELDS.filter(({ kinds }) =>
-        kinds.includes(this.kind()),
-      ).map(({ name }) => name),
-    ].map(agreementFieldLabel),
-  )
+  protected readonly fields = computed(() => {
+    const kind = this.kind()
+    return (
+      kind === 'board_consent'
+        ? ['company_name', 'grants']
+        : [
+            ...(this.amendment() ? AMENDMENT_FIELDS : []),
+            ...AGREEMENT_FIELDS.filter(({ kinds }) => kinds.includes(kind)).map(
+              ({ name }) => name,
+            ),
+          ]
+    ).map(agreementFieldLabel)
+  })
 
   /** The host's service reconnects at once, so an admin has nothing to disconnect. */
   protected readonly hosted = computed(() => {
@@ -322,12 +341,12 @@ export default class Templates {
     this.dialogs
       .open<boolean>(TUI_CONFIRM, {
         label: open
-          ? `Give up ${open} open agreement${open === 1 ? '' : 's'}?`
+          ? `Give up ${open} open document${open === 1 ? '' : 's'}?`
           : 'Disconnect?',
         size: 's',
         data: {
           content: open
-            ? `If ${name} still works, stop each one from its security’s page first, which ends its signing links. Otherwise StartEquity stops following them: people may still sign there, but it won’t be recorded. Holders can then accept without signing, or be sent a new agreement. ${forgets}`
+            ? `If ${name} still works, stop each one first, from its security’s page or Drafts, which ends its signing links. Otherwise StartEquity stops following them: people may still sign there, but it won’t be recorded. Holders can then accept without signing, or be sent a new agreement, and drafts waiting for the board are free again. ${forgets}`
             : forgets,
           yes: hosted ? 'Give up' : open ? 'Disconnect anyway' : 'Disconnect',
           no: 'Cancel',

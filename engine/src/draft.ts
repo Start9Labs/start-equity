@@ -19,6 +19,7 @@ import {
   isOptionType,
   isSar,
   type CompensationType,
+  type IsoDate,
   type SecurityIssuance,
   type StockIssuanceType,
   type TerminationWindow,
@@ -327,11 +328,12 @@ export function suggestedCustomId(
   return nextCustomId(pkg, prefix || PREFIXES[kind])
 }
 
-/** The candidate issuance for editable fields. The caller validates OCF and folds the appended ledger. */
+/** The candidate issuance for editable fields, with its board approval (R-BOARD-3). The caller validates OCF and folds the appended ledger. */
 export function draftIssuance(
   pkg: Package,
   securityId: string,
   v: DraftValue,
+  approvedOn?: IsoDate | null,
 ): SecurityIssuance {
   const [field, first] = Object.entries(draftFieldProblems(pkg, v))[0] ?? []
   const problem =
@@ -342,6 +344,10 @@ export function draftIssuance(
       ? windowsProblem(draftWindows(v.windows))
       : undefined)
   if (problem !== undefined) throw new EngineError(problem)
+  if (approvedOn && v.date < approvedOn)
+    throw new EngineError(
+      `The board approved it on ${approvedOn}. Set the issue date to that day.`,
+    )
   const custom_id =
     v.custom_id || suggestedCustomId(pkg, v.kind, v.stock_class_id)
   const money = (amount: string) => ({ amount, currency: v.currency })
@@ -352,6 +358,7 @@ export function draftIssuance(
     date: v.date,
     stakeholder_id: v.stakeholder_id,
     security_law_exemptions: [],
+    ...(approvedOn && { board_approval_date: approvedOn }),
   }
   const vesting = v.vesting_terms_id
     ? { vesting_terms_id: v.vesting_terms_id }
@@ -428,8 +435,9 @@ export function draftTransactions(
   pkg: Package,
   securityId: string,
   v: DraftValue,
+  approvedOn?: IsoDate | null,
 ): [SecurityIssuance, ...VestingStart[]] {
-  const issuance = draftIssuance(pkg, securityId, v)
+  const issuance = draftIssuance(pkg, securityId, v, approvedOn)
   const date = v.vesting_start
   if (!date || date === v.date) return [issuance]
   return [

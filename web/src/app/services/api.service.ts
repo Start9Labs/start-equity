@@ -16,6 +16,7 @@ import type {
   Transaction,
 } from '@start-equity/engine'
 import type { AgreementChange } from '@start-equity/engine/agreement-fields'
+import type { GrantTerms } from '@start-equity/engine/board-consent'
 import type {
   ClosingInput,
   LaterClosingInput,
@@ -89,6 +90,34 @@ export type InvitationRequest = { email: string } & (
   | { role: 'admin' | 'viewer' }
 )
 
+/** Where a draft stands with the board. */
+export interface DraftBoard {
+  consentId: number
+  state: 'sending' | 'pending' | 'approved' | 'declined'
+  approvedOn: IsoDate | null
+  /** What the board approved, or is asked to. */
+  terms: GrantTerms
+}
+
+/** A board consent waiting for signatures, or refused by one. */
+export interface BoardConsent {
+  id: number
+  state: 'sending' | 'pending' | 'declined'
+  signers: { name: string; email: string }[]
+  links: { name: string; url: string }[] | null
+  signed: number
+  problem: string | null
+  /** How emailing the links went; null when the server sends no mail. */
+  notice: string | null
+  createdAt: string
+  drafts: string[]
+}
+
+/** How the board approves drafts: by signing a template, or already, elsewhere. */
+export type BoardRequest =
+  | { template: string; signers: { name: string; email: string }[] }
+  | { approvedOn: IsoDate; document?: { name: string; md5: string } }
+
 /** A saved draft and whether it can be issued on the current cap table. */
 export interface Draft {
   id: string
@@ -96,6 +125,7 @@ export interface Draft {
   revision: number
   current: boolean
   problem: string | null
+  board: DraftBoard | null
   updatedBy: string | null
   updatedAt: string
 }
@@ -107,6 +137,9 @@ export interface DraftEdit {
   /** Null for an unsaved draft. */
   revision: number | null
 }
+
+/** What a template is for: agreements for one kind of security, or a board consent. */
+export type TemplateUse = SecurityKind | 'board_consent'
 
 /** A saved pro forma and whether its references belong to the current cap table. */
 export interface Round {
@@ -259,8 +292,8 @@ export interface Signing {
     /** Whether the connected service is gone for now, so nothing is asked of it. */
     away: boolean
   }
-  /** IDs of the open agreements across all cap table lineages. */
-  open: number[]
+  /** Keys of the open documents across all cap table lineages. */
+  open: string[]
   /** Whether the last try at one of them failed. */
   stuck: boolean
   /** Each plan's default templates, by kind of security. */
@@ -406,9 +439,31 @@ export abstract class ApiService {
     windowsKey: string,
   ): Promise<CapTableVersion>
   abstract drafts(): Promise<Draft[]>
-  abstract saveDraft(edit: DraftEdit, basedOn: number): Promise<void>
-  abstract deleteDraft(id: string, revision: number): Promise<void>
-  abstract issueDraft(edit: DraftEdit, basedOn: number): Promise<IssuedDraft>
+  /** `endConsent` names the consent or approval the admin agreed to end. */
+  abstract saveDraft(
+    edit: DraftEdit,
+    basedOn: number,
+    endConsent?: number,
+  ): Promise<void>
+  abstract deleteDraft(
+    id: string,
+    revision: number,
+    endConsent?: number,
+  ): Promise<void>
+  /** Refuses unless the board's approval has the date given, or null for none. */
+  abstract issueDraft(
+    edit: DraftEdit,
+    basedOn: number,
+    approvedOn: IsoDate | null,
+  ): Promise<IssuedDraft>
+  abstract boardConsents(): Promise<BoardConsent[]>
+  abstract requestApproval(
+    drafts: readonly { id: string; revision: number }[],
+    request: BoardRequest,
+    basedOn: number,
+  ): Promise<void>
+  /** Stops an open consent, or clears a refused one from its drafts. */
+  abstract stopConsent(id: number): Promise<void>
   abstract signing(): Promise<Signing>
   abstract signedTerms(
     id: string,
@@ -429,12 +484,12 @@ export abstract class ApiService {
   /** Refuses to disconnect another service or abandon an unlisted agreement. */
   abstract disconnectSigning(
     connectionId: string,
-    abandon: readonly number[],
+    abandon: readonly string[],
   ): Promise<void>
   abstract signingTemplates(): Promise<SigningTemplate[]>
   abstract readTemplate(
     id: string,
-    kind: SecurityKind,
+    kind: TemplateUse,
     amendment: boolean,
     signal: AbortSignal,
   ): Promise<TemplateReading>
@@ -694,11 +749,36 @@ export class LiveApiService implements ApiService {
     return this.call('GET', '/_api/drafts')
   }
 
-  saveDraft({ id, ...edit }: DraftEdit, basedOn: number): Promise<void> {
+  saveDraft(
+    { id, ...edit }: DraftEdit,
+    basedOn: number,
+    endConsent?: number,
+  ): Promise<void> {
     return this.call('PUT', `/_api/drafts/${encodeURIComponent(id)}`, {
       ...edit,
       basedOn,
+      endConsent,
     })
+  }
+
+  boardConsents(): Promise<BoardConsent[]> {
+    return this.call('GET', '/_api/board-consents')
+  }
+
+  requestApproval(
+    drafts: readonly { id: string; revision: number }[],
+    request: BoardRequest,
+    basedOn: number,
+  ): Promise<void> {
+    return this.call('POST', '/_api/board-consents', {
+      ...request,
+      drafts: drafts.map(({ id, revision }) => ({ id, revision })),
+      basedOn,
+    })
+  }
+
+  stopConsent(id: number): Promise<void> {
+    return this.call('DELETE', `/_api/board-consents/${id}`)
   }
 
   exercises(): Promise<ExerciseRequest[]> {
@@ -768,19 +848,26 @@ export class LiveApiService implements ApiService {
     return this.call('POST', `/_api/exercises/${id}/reject`, { reason })
   }
 
-  deleteDraft(id: string, revision: number): Promise<void> {
+  deleteDraft(
+    id: string,
+    revision: number,
+    endConsent?: number,
+  ): Promise<void> {
     return this.call('DELETE', `/_api/drafts/${encodeURIComponent(id)}`, {
       revision,
+      endConsent,
     })
   }
 
   issueDraft(
     { id, ...edit }: DraftEdit,
     basedOn: number,
+    approvedOn: IsoDate | null,
   ): Promise<IssuedDraft> {
     return this.call('POST', `/_api/drafts/${encodeURIComponent(id)}/issue`, {
       ...edit,
       basedOn,
+      approvedOn,
     })
   }
 
@@ -824,7 +911,7 @@ export class LiveApiService implements ApiService {
 
   disconnectSigning(
     connectionId: string,
-    abandon: readonly number[],
+    abandon: readonly string[],
   ): Promise<void> {
     return this.call('DELETE', '/_api/signing/service', {
       connectionId,
@@ -838,7 +925,7 @@ export class LiveApiService implements ApiService {
 
   readTemplate(
     id: string,
-    kind: SecurityKind,
+    kind: TemplateUse,
     amendment: boolean,
     signal: AbortSignal,
   ): Promise<TemplateReading> {

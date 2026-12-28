@@ -91,7 +91,13 @@ describe('documenso', () => {
 
   const sendTemplate = {
     type: 'TEMPLATE',
-    fields: [{ id: 1, type: 'TEXT', fieldMeta: { overflow: 'auto' } }],
+    fields: [
+      {
+        id: 1,
+        type: 'TEXT',
+        fieldMeta: { label: 'Holder name', overflow: 'auto' },
+      },
+    ],
     recipients: [
       { id: 1, role: 'SIGNER' },
       { id: 2, role: 'SIGNER' },
@@ -101,6 +107,30 @@ describe('documenso', () => {
   test('sends without email, and pairs each signer with their link', async () => {
     answers['GET /api/v2/envelope/envelope_t'] = sendTemplate
     answers['POST /api/v2/envelope/use'] = { id: 'envelope_d' }
+    const place = { envelopeItemId: 'item', page: 2 }
+    const fieldMeta = { label: 'Holder name', text: 'Dev Patel' }
+    answers['GET /api/v2/envelope/envelope_d'] = {
+      fields: [
+        {
+          ...place,
+          id: 9,
+          type: 'TEXT',
+          recipientId: 7,
+          positionX: '11.8',
+          positionY: '20',
+          width: '30',
+          height: '5',
+          fieldMeta,
+        },
+        { ...place, id: 10, type: 'SIGNATURE', recipientId: 8 },
+      ],
+      recipients: [
+        { id: 7, role: 'SIGNER' },
+        { id: 8, role: 'SIGNER' },
+        { id: 9, role: 'CC' },
+      ],
+    }
+    answers['POST /api/v2/envelope/field/create-many'] = { data: [] }
     answers['POST /api/v2/envelope/distribute'] = {
       recipients: [
         { id: 8, email: 'boss@example.com', signingUrl: 'https://s/2' },
@@ -121,7 +151,65 @@ describe('documenso', () => {
       asked[1]!.body,
       /"prefillFields":\[\{"id":1,"type":"text","value":"Dev Patel"\}\]/,
     )
-    assert.match(asked[2]!.body, /"distributionMethod":"NONE"/)
+    // The company sees the holder's values before the holder has signed.
+    assert.deepEqual(JSON.parse(asked[3]!.body), {
+      envelopeId: 'envelope_d',
+      data: [
+        {
+          ...place,
+          recipientId: 8,
+          type: 'TEXT',
+          positionX: 11.8,
+          positionY: 20,
+          width: 30,
+          height: 5,
+          fieldMeta,
+        },
+      ],
+    })
+    assert.match(asked[4]!.body, /"distributionMethod":"NONE"/)
+  })
+
+  test('wraps a list instead of letting it run off the page', async () => {
+    answers['GET /api/v2/envelope/envelope_t'] = sendTemplate
+    answers['POST /api/v2/envelope/use'] = { id: 'envelope_d' }
+    const fieldMeta = { label: 'Holder name', overflow: 'auto', text: 'a\nb' }
+    answers['GET /api/v2/envelope/envelope_d'] = {
+      fields: [{ id: 9, type: 'TEXT', recipientId: 7, fieldMeta }],
+      recipients: [{ id: 7, role: 'SIGNER' }],
+    }
+    answers['POST /api/v2/envelope/field/update-many'] = { data: [] }
+    answers['POST /api/v2/envelope/distribute'] = {
+      recipients: signers.map(({ email }) => ({ email, signingUrl: 'x' })),
+    }
+    await signing().send({
+      template: await signing().template('envelope_t'),
+      reference: 'OPT-1',
+      signers,
+      values: { 1: 'a\nb' },
+    })
+    assert.deepEqual(JSON.parse(asked[3]!.body).data, [
+      {
+        id: 9,
+        type: 'TEXT',
+        fieldMeta: { ...fieldMeta, overflow: 'vertical' },
+      },
+    ])
+  })
+
+  test('says how many have signed so far', async () => {
+    answers['GET /api/v2/envelope/envelope_d'] = {
+      status: 'PENDING',
+      recipients: [
+        { role: 'SIGNER', signingStatus: 'SIGNED' },
+        { role: 'SIGNER', signingStatus: 'NOT_SIGNED' },
+        { role: 'CC', signingStatus: 'SIGNED' },
+      ],
+    }
+    assert.deepEqual(await signing().status('envelope_d'), {
+      state: 'pending',
+      signed: 1,
+    })
   })
 
   test('cancelling says when it was signed first, and does nothing twice', async () => {
@@ -217,6 +305,20 @@ describe('docuseal', () => {
         },
       ],
     )
+  })
+
+  test('says how many have signed so far', async () => {
+    answers['GET /api/submissions/4'] = {
+      submitters: [
+        { slug: 'sub', status: 'completed' },
+        { slug: 'co', status: 'opened' },
+      ],
+      status: 'pending',
+    }
+    assert.deepEqual(await signing().status('4:sub'), {
+      state: 'pending',
+      signed: 1,
+    })
   })
 
   test('an archived submission has ended, unless it was completed', async () => {

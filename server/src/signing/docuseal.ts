@@ -82,7 +82,12 @@ export function docuseal(address: string, apiKey: string): SigningService {
       case 'expired':
         return { state: 'declined' }
       case 'pending':
-        return { state: 'pending' }
+        return {
+          state: 'pending',
+          signed: list(found['submitters']).filter(
+            signer => signer['status'] === 'completed',
+          ).length,
+        }
       default:
         throw api.unexpected()
     }

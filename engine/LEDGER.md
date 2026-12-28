@@ -805,3 +805,32 @@ the editor and report show no cap. A positive cap is the participation multiple.
 Edits and closings do not write zero. An imported negative cap remains visible
 as recorded in the report, not as a valid participation term on the class page.
 (`participationCap`, ledger.ts; `saveObject`, objects.ts; `closeRound`, closing.ts)
+
+## 17. Board approval of drafts (BOARD)
+
+**R-BOARD-1.** A draft's board approval covers its listed terms: the holder, the
+kind and type of security, the plan and stock class, the quantity or amount, the
+price, a SAFE's cap, discount and most favored nation, a warrant's purchase
+price, what vests and from when, an option's early exercise, the issue date and
+the expiration. Holders, plans and classes count by identity, not name, and
+numbers by value. (`grantTerms`, board-consent.ts)
+
+**R-BOARD-2.** An approval stands while the draft's listed terms are the ones
+approved. A draft approved after its listed issue date takes the approval date as
+its issue date, and only that change of date keeps the approval.
+(`approvalCovers`, board-consent.ts)
+
+**R-BOARD-3.** A draft with an approval that stands issues with that board
+approval date, never earlier than it. Without one it issues with none.
+(`draftIssuance`, draft.ts)
+
+**R-BOARD-4.** A consent approves nothing until everyone its template names has
+signed, and its approval is dated the day the last of them did. A draft can't be
+issued while its consent is out. Saving a change to its listed terms, deleting
+it, or stopping the consent ends it for every draft in it; so does one refusal.
+Once approved, a change to one draft's listed terms ends that draft's approval
+alone. (`consentJobs`, server/src/signing/consents.ts; server/src/app.ts)
+
+**R-BOARD-5.** A signed consent is a company document. It isn't attached to the
+securities it approves, whose holders would see one another's grants.
+(`approveConsent`, server/src/app.ts)

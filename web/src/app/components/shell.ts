@@ -25,6 +25,7 @@ import {
 } from '@taiga-ui/kit'
 import { TuiBlockStatus, TuiNavigation } from '@taiga-ui/layout'
 import { filter } from 'rxjs'
+import { version } from '../../../package.json'
 import { ActionService } from '../services/action.service'
 import { CapTableService } from '../services/cap-table.service'
 import { SessionService } from '../services/session.service'
@@ -160,6 +161,9 @@ const group = (
           >
             {{ open() ? 'Collapse' : 'Expand' }}
           </button>
+          @if (open()) {
+            <small>Version {{ version }}</small>
+          }
         </footer>
       </aside>
       <main tuiNavigationMain>
@@ -293,6 +297,14 @@ const group = (
       --tui-background-neutral-1-pressed: var(--tui-background-elevation-3);
     }
 
+    small {
+      display: block;
+      padding: 0.25rem 0.75rem;
+      color: var(--tui-text-tertiary);
+      font: var(--tui-typography-body-xs);
+      white-space: nowrap;
+    }
+
     .viewing {
       display: flex;
       flex-wrap: wrap;
@@ -348,6 +360,7 @@ const group = (
   ],
 })
 export default class Shell {
+  protected readonly version = version
   protected readonly actions = inject(ActionService)
   private readonly breakpoint = inject(TUI_BREAKPOINT)
   protected readonly navigation = toSignal(

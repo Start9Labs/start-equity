@@ -3,7 +3,7 @@ import { TuiNotificationService } from '@taiga-ui/core'
 
 type ActionKey =
   | readonly ['sign-out']
-  | readonly ['user-actions', id: number]
+  | readonly ['user-actions' | 'stop-consent', id: number]
   | readonly [
       (
         | 'remove-document'

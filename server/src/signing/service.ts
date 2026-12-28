@@ -37,7 +37,8 @@ export interface SentDocument {
 }
 
 export type DocumentStatus =
-  | { state: 'pending' }
+  /** With how many signers have signed so far. */
+  | { state: 'pending'; signed: number }
   /** A signer refused, or the service stopped the document. */
   | { state: 'declined' }
   /** Everyone has signed. */

@@ -59,7 +59,7 @@ const fake: SigningService = {
   async send(request) {
     if (service.down) throw new SigningError('The service can’t be reached')
     const id = `doc${service.sent.size + 1}`
-    service.sent.set(id, { request, status: { state: 'pending' } })
+    service.sent.set(id, { request, status: { state: 'pending', signed: 0 } })
     return {
       id,
       links: {
@@ -136,7 +136,7 @@ const done = async (response: Response) =>
 
 interface Signing {
   service?: { id: string; kind: string; address: string }
-  open: number[]
+  open: string[]
   stuck: boolean
   plans: Record<string, Record<string, string>>
   documents: {
@@ -1180,7 +1180,7 @@ describe('signing agreements', () => {
     await refused(
       await call('DELETE', '/signing/service', { connectionId, abandon: open }),
       409,
-      /open agreements changed/,
+      /open documents changed/,
     )
     const { open: abandon } = await json<Signing>('/signing')
     assert.equal(abandon.length, 2)

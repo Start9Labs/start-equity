@@ -1,6 +1,6 @@
 {
   "name": "@start-equity/engine",
-  "version": "0.1.32",
+  "version": "0.1.33",
   "private": true,
   "type": "module",
   "main": "dist/index.js",
@@ -29,6 +29,10 @@
     "./agreement-fields": {
       "types": "./dist/agreement-fields.d.ts",
       "import": "./dist/agreement-fields.js"
+    },
+    "./board-consent": {
+      "types": "./dist/board-consent.d.ts",
+      "import": "./dist/board-consent.js"
     },
     "./repurchase": {
       "types": "./dist/repurchase.d.ts",
