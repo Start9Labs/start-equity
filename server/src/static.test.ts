@@ -40,6 +40,15 @@ test('byte ranges are not compressed', async () => {
   assert.equal((await res.text()).length, 3000)
 })
 
+test('no response makes the browser require HTTPS of the hostname', async () => {
+  for (const path of ['/assets/icon.svg', '/_api/health']) {
+    const res = await get(path)
+    assert.equal(res.status, 200, path)
+    assert.equal(res.headers.get('strict-transport-security'), null, path)
+    await res.text()
+  }
+})
+
 test('a script an update replaced is not found', async () => {
   assert.equal((await get('/chunk-gone.js')).status, 404)
 })

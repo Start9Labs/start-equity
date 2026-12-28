@@ -305,6 +305,59 @@ describe('api', () => {
     assert.equal((await call('GET', '/session', undefined, second)).status, 401)
   })
 
+  test('a sign-in forgives only the failures against its own account', async () => {
+    const attempt = async (
+      address: string,
+      username: string,
+      password = 'nope nope nope',
+    ) =>
+      (
+        await call(
+          'POST',
+          '/session',
+          { username, password },
+          { 'x-forwarded-for': address },
+        )
+      ).status
+    const password = 'correct horse battery'
+
+    const guesser = '203.0.113.1'
+    for (let i = 0; i < 9; i++)
+      assert.equal(await attempt(guesser, 'admin'), 401)
+    assert.equal(await attempt(guesser, 'reader', password), 200)
+    assert.equal(await attempt(guesser, 'admin'), 401)
+    assert.equal(await attempt(guesser, 'admin'), 429)
+
+    const owner = '203.0.113.2'
+    for (const name of [' Reader ', 'READER']) {
+      for (let i = 0; i < 9; i++) assert.equal(await attempt(owner, name), 401)
+      assert.equal(await attempt(owner, 'reader', password), 200)
+    }
+  })
+
+  test('no API answer is stored', async () => {
+    const auth = await signedIn('admin')
+    for (const path of ['/users', '/signing/templates', '/health']) {
+      const res = await call('GET', path, undefined, auth)
+      assert.equal(res.headers.get('cache-control'), 'no-store', path)
+    }
+  })
+
+  test('only an admin may send a large body', async () => {
+    const body = { package: null, note: 'x'.repeat(200_000) }
+    const save = async (auth?: { cookie: string }) =>
+      (await call('PUT', '/package', body, auth)).status
+    assert.equal(await save(), 413)
+    assert.equal(await save(await signedIn('reader')), 413)
+    const admin = await signedIn('admin')
+    assert.equal(await save(admin), 400)
+    assert.equal(
+      (await call('DELETE', '/session', undefined, admin)).status,
+      204,
+    )
+    assert.equal(await save(admin), 413)
+  })
+
   test('repeated failures are throttled', async () => {
     let status = 0
     for (let i = 0; i < 11; i++) {

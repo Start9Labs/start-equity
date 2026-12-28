@@ -1,8 +1,8 @@
-import { inject, Service, signal } from '@angular/core'
+import { DOCUMENT, inject, Service, signal } from '@angular/core'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { Router } from '@angular/router'
 import { WA_LOCATION, WA_WINDOW } from '@ng-web-apis/common'
-import { filter, fromEvent } from 'rxjs'
+import { filter, fromEvent, merge } from 'rxjs'
 
 import { ApiService, type SessionUser } from './api.service'
 import { HolderPreview } from './holder-preview'
@@ -13,19 +13,22 @@ export class SessionService {
   private readonly router = inject(Router)
   private readonly location = inject(WA_LOCATION)
   private readonly preview = inject(HolderPreview)
-  private readonly scopeAtLoad = this.preview.scope()
-  /** History can restore a document under a different preview selection. */
-  private readonly restore = fromEvent<PageTransitionEvent>(
-    inject(WA_WINDOW),
-    'pageshow',
+  private readonly root = inject(DOCUMENT).documentElement
+  private readonly window = inject(WA_WINDOW)
+
+  /** A restored document reloads before showing equity. */
+  private readonly history = merge(
+    fromEvent<PageTransitionEvent>(this.window, 'pagehide'),
+    fromEvent<PageTransitionEvent>(this.window, 'pageshow'),
   )
     .pipe(
-      filter(
-        event => event.persisted && this.scopeAtLoad !== this.preview.scope(),
-      ),
+      filter(event => event.persisted),
       takeUntilDestroyed(),
     )
-    .subscribe(() => this.location.reload())
+    .subscribe(event => {
+      this.root.hidden = true
+      if (event.type === 'pageshow') this.location.reload()
+    })
 
   private checked?: Promise<SessionUser | null>
 
@@ -95,6 +98,7 @@ export class SessionService {
 
   async signOut(): Promise<void> {
     await this.api.signOut()
+    this.root.hidden = true
     // A full reload drops every service holding the cap table.
     this.location.assign(
       this.router.serializeUrl(this.router.createUrlTree(['/sign-in'])),
