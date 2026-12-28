@@ -69,21 +69,21 @@ export function ssoAccounts(
       )
       .get(...values) as (User & { ssoIssuer: string | null }) | undefined
 
-  /** A refused first sign-in leaves the account's credentials unchanged. */
+  /** A refused first sign-in preserves existing credentials and sessions. */
   const admit = (
     settings: SsoSettings,
     issuer: string,
     identity: SsoSignIn,
     record: AuditRecord,
   ): { user: User; role: User['role'] } | SsoRefusal => {
-    const { sub, verifiedEmail, unverifiedEmail } = identity
+    const { sub, email } = identity
+    const verifiedEmail = email?.verified ? email.address : undefined
     const linked = account('sso_issuer = ? AND sso_sub = ?', issuer, sub)
-    const existing =
-      linked ??
-      (verifiedEmail ? account('username = ?', verifiedEmail) : undefined)
-    if (!linked && existing?.ssoIssuer === issuer) return 'conflict'
-    if (!linked && unverifiedEmail && account('username = ?', unverifiedEmail))
-      return 'unverified'
+    const byEmail =
+      !linked && email ? account('username = ?', email.address) : undefined
+    if (byEmail && !verifiedEmail) return 'unverified'
+    if (byEmail?.ssoIssuer === issuer) return 'conflict'
+    const existing = linked ?? byEmail
     const role =
       roleForGroups(identity.groups, settings) ??
       (existing &&
@@ -113,7 +113,7 @@ export function ssoAccounts(
     const username =
       verifiedEmail ??
       `${SSO_USERNAME_PREFIX}${encodeURIComponent(identity.username ?? sub)}`
-    if (account('username = ?', username)) return 'conflict'
+    if (!verifiedEmail && account('username = ?', username)) return 'conflict'
     const id = Number(
       db
         .prepare(
@@ -165,9 +165,13 @@ export function ssoAccounts(
           ],
         })
       }
-      const email = identity.verifiedEmail
-      if (email && email !== user.username && !emailTaken(db, email, user.id)) {
-        setEmail(db, user, email, record)
+      const email = identity.email
+      if (
+        email?.verified &&
+        email.address !== user.username &&
+        !emailTaken(db, email.address, user.id)
+      ) {
+        setEmail(db, user, email.address, record)
       }
       return {
         token: startSession(db, user.id, { sid: identity.sid }),
