@@ -20,7 +20,13 @@ import {
 export const SSO_PENDING_MS = 10 * 60_000
 
 export type SsoRefusal =
-  'no-access' | 'conflict' | 'unverified' | 'expired' | 'signed-out'
+  | 'no-access'
+  | 'conflict'
+  | 'unverified'
+  | 'other-account'
+  | 'lower-role'
+  | 'expired'
+  | 'signed-out'
 
 export type PendingSignIn = { logoutCursor: number; expiresAt: string }
 
@@ -75,14 +81,25 @@ export function ssoAccounts(
     issuer: string,
     identity: SsoSignIn,
     record: AuditRecord,
+    connecting?: number,
   ): { user: User; role: User['role'] } | SsoRefusal => {
     const { sub, verifiedEmail, unverifiedEmail } = identity
     const linked = account('sso_issuer = ? AND sso_sub = ?', issuer, sub)
+    if (linked && connecting !== undefined && linked.id !== connecting)
+      return 'other-account'
     const existing =
       linked ??
-      (verifiedEmail ? account('username = ?', verifiedEmail) : undefined)
+      (connecting !== undefined
+        ? account('id = ?', String(connecting))
+        : verifiedEmail
+          ? account('username = ?', verifiedEmail)
+          : undefined)
     if (!linked && existing?.ssoIssuer === issuer) return 'conflict'
-    if (!linked && unverifiedEmail && account('username = ?', unverifiedEmail))
+    if (
+      !existing &&
+      unverifiedEmail &&
+      account('username = ?', unverifiedEmail)
+    )
       return 'unverified'
     const role =
       roleForGroups(identity.groups, settings) ??
@@ -95,6 +112,13 @@ export function ssoAccounts(
       if (linked) endSessions(db, linked.id)
       return 'no-access'
     }
+    // Connecting is a choice, so it never costs an admin the role.
+    if (
+      connecting !== undefined &&
+      existing?.role === 'admin' &&
+      role !== 'admin'
+    )
+      return 'lower-role'
     if (linked) return { user: linked, role }
     if (existing) {
       db.prepare(
@@ -133,10 +157,14 @@ export function ssoAccounts(
     return { user: account('id = ?', String(id))!, role }
   }
 
-  /** Signs someone in, writing the role their groups grant and their verified email to the account. */
+  /**
+   * Signs someone in, writing the role their groups grant and their verified email to the account.
+   * `connecting` is the signed-in account to link, whatever its email.
+   */
   const signIn = (
     identity: SsoSignIn,
     pending: PendingSignIn,
+    connecting?: number,
   ): { token: string; user: User } | SsoRefusal => {
     if (!settings || !issuer) return 'no-access'
     const now = new Date().toISOString()
@@ -150,7 +178,7 @@ export function ssoAccounts(
         )
         .get(identity.sub, identity.sid, pending.logoutCursor)
       if (ended) return 'signed-out'
-      const admitted = admit(settings, issuer, identity, record)
+      const admitted = admit(settings, issuer, identity, record, connecting)
       if (typeof admitted === 'string') return admitted
       const { user, role } = admitted
       if (role !== user.role) {

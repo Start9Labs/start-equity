@@ -17,29 +17,13 @@ import { TuiButtonLoading, TuiPassword } from '@taiga-ui/kit'
 import { TuiCardLarge, TuiForm, TuiHeader } from '@taiga-ui/layout'
 
 import { Logo } from '../../components/logo'
+import { SSO_PROBLEMS } from '../../components/sso-problems'
 import { email, required } from '../../components/validators'
 import { ApiError, ApiService } from '../../services/api.service'
 import { SessionService } from '../../services/session.service'
 
 /** Choosing how to sign in, or one of the ways StartEquity itself signs people in. */
 type Step = 'choose' | 'email' | 'password'
-
-const SSO_PROBLEMS: Record<string, string> = {
-  unavailable: 'Single sign-on is not set up on this server.',
-  unreachable:
-    "StartEquity couldn't reach the identity provider. Try again shortly.",
-  expired:
-    'That sign-in took too long or started in another browser. Try again.',
-  refused: 'The identity provider did not complete the sign-in.',
-  'signed-out':
-    'The identity provider signed you out. Sign in again to continue.',
-  'no-access':
-    'Your account at the identity provider has no access to StartEquity. Ask an admin.',
-  unverified:
-    'A StartEquity account already uses your email, but the identity provider hasn’t verified it. Verify it there, or ask an admin to, then sign in again.',
-  conflict:
-    'Another StartEquity account already uses your email. Ask an admin.',
-}
 
 @Component({
   template: `

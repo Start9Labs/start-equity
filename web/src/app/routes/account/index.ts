@@ -6,6 +6,8 @@ import {
   NonNullableFormBuilder,
   ReactiveFormsModule,
 } from '@angular/forms'
+import { ActivatedRoute } from '@angular/router'
+import { WA_WINDOW } from '@ng-web-apis/common'
 import { tuiMarkControlAsTouchedAndValidate, TuiValidator } from '@taiga-ui/cdk'
 import {
   TuiButton,
@@ -29,6 +31,7 @@ import {
   ApiService,
 } from '../../services/api.service'
 import { SessionService } from '../../services/session.service'
+import { SSO_PROBLEMS } from '../../components/sso-problems'
 import { email, minLength, required } from '../../components/validators'
 
 class Step {
@@ -58,6 +61,9 @@ class Step {
         {{ account.error()?.message }}
       </div>
     } @else if (account.value(); as state) {
+      @if (ssoProblem) {
+        <div tuiNotification appearance="negative">{{ ssoProblem }}</div>
+      }
       @if (state.sso) {
         <section tuiCardLarge appearance="floating">
           <header tuiHeader="body-l">
@@ -81,7 +87,8 @@ class Step {
             </hgroup>
           </header>
           <p>
-            Set a password to sign in with one too, or to change your email.
+            Set a password to sign in with one too, or to change your email
+            {{ state.provider ? 'or connect ' + state.provider : '' }}.
           </p>
           @if (password.error(); as error) {
             <div tuiNotification appearance="negative">{{ error }}</div>
@@ -226,6 +233,47 @@ class Step {
             </button>
           </footer>
         </form>
+
+        @if (state.provider; as provider) {
+          <form
+            tuiCardLarge
+            appearance="floating"
+            tuiForm="m"
+            [formGroup]="connectForm"
+            (submit.prevent)="connect()"
+          >
+            <header tuiHeader="body-l">
+              <tui-icon icon="@tui.link" />
+              <hgroup tuiTitle>
+                <h2>{{ provider }}</h2>
+                <p tuiSubtitle>
+                  Sign in with {{ provider }} instead. It then manages your
+                  role, email and password, and your password here stops
+                  working.
+                </p>
+              </hgroup>
+            </header>
+            <tui-textfield>
+              <label tuiLabel>Current password</label>
+              <input
+                tuiInput
+                type="password"
+                autocomplete="current-password"
+                formControlName="password"
+              />
+              <tui-icon tuiPassword />
+            </tui-textfield>
+            <tui-error formControlName="password" />
+            @if (connecting.error(); as error) {
+              <div tuiNotification appearance="negative">{{ error }}</div>
+            }
+            <footer>
+              <button tuiButton [loading]="connecting.pending()">
+                Connect {{ provider }}
+              </button>
+            </footer>
+          </form>
+        }
       }
 
       <section tuiCardLarge appearance="floating" tuiForm="m">
@@ -328,6 +376,10 @@ export default class Account {
   private readonly api = inject(ApiService)
   private readonly session = inject(SessionService)
   private readonly fb = inject(NonNullableFormBuilder)
+  private readonly window = inject(WA_WINDOW)
+
+  protected readonly ssoProblem =
+    SSO_PROBLEMS[inject(ActivatedRoute).snapshot.queryParamMap.get('sso') ?? '']
 
   protected readonly account = resource({
     loader: () => this.api.account(),
@@ -337,6 +389,7 @@ export default class Account {
   )
   protected readonly email = new Step()
   protected readonly password = new Step()
+  protected readonly connecting = new Step()
   protected readonly sessions = new Step()
   protected readonly preferences = new Step()
 
@@ -348,6 +401,9 @@ export default class Account {
     current: ['', required('Current password')],
     password: ['', [required('New password'), minLength('New password', 12)]],
     confirm: ['', required('New password again')],
+  })
+  protected readonly connectForm = this.fb.group({
+    password: ['', required('Current password')],
   })
   protected readonly matches = ({ value }: AbstractControl<string>) =>
     value && value !== this.passwordForm.controls.password.value
@@ -383,6 +439,18 @@ export default class Account {
       this.patchAccount({ pendingEmail: null })
       this.passwordForm.reset()
       return 'Your password is changed. Other browsers are signed out.'
+    })
+  }
+
+  protected connect() {
+    tuiMarkControlAsTouchedAndValidate(this.connectForm)
+    if (this.connectForm.invalid) return
+    return this.connecting.run(async () => {
+      const { url } = await this.api.connectSso(
+        this.connectForm.getRawValue().password,
+      )
+      this.window.location.assign(url)
+      return ''
     })
   }
 

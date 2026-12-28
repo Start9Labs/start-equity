@@ -66,6 +66,8 @@ export interface Account extends SessionUser {
   canEmail: boolean
   /** Signs in by emailed link alone. */
   passwordless: boolean
+  /** The identity provider this account could connect to, by name. */
+  provider: string | null
 }
 
 export interface EmailPreferences {
@@ -566,6 +568,8 @@ export abstract class ApiService {
   /** Reminds the holder of a pending security on the observed version. */
   abstract remindToAccept(securityId: string, basedOn: number): Promise<void>
   abstract account(): Promise<Account>
+  /** Where to sign in at the identity provider to connect this account to it. */
+  abstract connectSso(password: string): Promise<{ url: string }>
   abstract changePassword(current: string, password: string): Promise<void>
   /** Changes the sign-in email, at once or once the new address confirms. */
   abstract changeEmail(
@@ -1067,6 +1071,10 @@ export class LiveApiService implements ApiService {
 
   account(): Promise<Account> {
     return this.call('GET', '/_api/account')
+  }
+
+  connectSso(password: string): Promise<{ url: string }> {
+    return this.call('POST', '/_api/account/sso', { password })
   }
 
   changePassword(current: string, password: string): Promise<void> {
