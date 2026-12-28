@@ -22,6 +22,8 @@ import {
 import { emailAddress } from '../auth.ts'
 import {
   SigningError,
+  type SendRequest,
+  type SentDocument,
   type SigningService,
   type TemplateDetails,
 } from './service.ts'
@@ -269,6 +271,25 @@ export const signingView = (
 export const holderSigningUrl = (links: readonly SigningLink[] | null) =>
   links?.find(({ holder }) => holder)?.url ?? null
 
+export interface SigningContext {
+  signing: SigningService
+  connection: Connection
+  /** Has the service make a document and records it, holding off a disconnection meanwhile. */
+  send: (
+    request: SendRequest,
+    record: (document: SentDocument) => void,
+  ) => Promise<void>
+}
+
+/** One document the service still has to be asked about. */
+export interface SigningJob {
+  key: string
+  state: string
+  problem: string | null
+  run: (context: SigningContext) => Promise<void>
+  fail: (problem: string) => void
+}
+
 export interface SyncOptions {
   store: SigningStore
   connect: (connection: Connection) => SigningService
@@ -285,6 +306,8 @@ export interface SyncOptions {
     files: { name: string; bytes: Buffer }[],
     signedOn: string,
   ) => string | undefined
+  /** Documents of other kinds to follow in the same service. */
+  others: () => SigningJob[]
 }
 
 /**
@@ -300,14 +323,25 @@ export function signingSync({
   transact,
   amendmentOf,
   accept,
+  others: otherJobs,
 }: SyncOptions) {
   const targetNow = (document: SigningDocument) =>
     signingTargets(latest(), today(), amendmentOf)(document)
 
   let sending = false
+  const sendDocument =
+    (signing: SigningService): SigningContext['send'] =>
+    async (request, record) => {
+      sending = true
+      try {
+        record(await signing.send(request))
+      } finally {
+        sending = false
+      }
+    }
+
   const send = async (
-    signing: SigningService,
-    connection: Connection,
+    { signing, connection, send }: SigningContext,
     document: SigningDocument,
   ) => {
     /** The security to send for, unless nobody should sign or signing is paused. */
@@ -351,9 +385,8 @@ export function signingSync({
       amendment,
     )
     if ('problem' in contents) throw new SigningError(contents.problem)
-    sending = true
-    try {
-      const { id, links } = await signing.send({
+    await send(
+      {
         template,
         reference: issuance.custom_id,
         signers: [{ id: holderSigner, ...contents.holder }, ...others],
@@ -363,18 +396,17 @@ export function signingSync({
             contents.values[name]!,
           ]),
         ),
-      })
-      store.sent(document.id, id, contents, [
-        { name: 'Holder', url: links[holderSigner]!, holder: true },
-        ...others.map(({ id, name }) => ({
-          name,
-          url: links[id]!,
-          holder: false,
-        })),
-      ])
-    } finally {
-      sending = false
-    }
+      },
+      ({ id, links }) =>
+        store.sent(document.id, id, contents, [
+          { name: 'Holder', url: links[holderSigner]!, holder: true },
+          ...others.map(({ id, name }) => ({
+            name,
+            url: links[id]!,
+            holder: false,
+          })),
+        ]),
+    )
   }
 
   const reconcile = (document: SigningDocument) => {
@@ -447,29 +479,40 @@ export function signingSync({
     }
   }
 
+  const agreementJob = (document: SigningDocument): SigningJob => ({
+    key: `agreement-${document.id}`,
+    state: document.state,
+    problem: document.problem,
+    run: context =>
+      document.state === 'sending'
+        ? send(context, document)
+        : document.state === 'cancelling'
+          ? cancel(context.signing, document)
+          : check(context.signing, document),
+    fail: problem => store.setProblem(document, problem),
+  })
+
   const once = async () => {
     const connection = store.connection()
     if (!connection) return
     const signing = connect(connection)
+    const context = { signing, connection, send: sendDocument(signing) }
     // What a run withdraws or replaces is new work for the same run.
     const tried = new Set<string>()
-    const key = ({ id, state }: SigningDocument) => `${id}:${state}`
+    const attempt = ({ key, state }: SigningJob) => `${key}:${state}`
     const remaining = () =>
       store.connection()?.id === connection.id
-        ? store.unfinished().filter(document => !tried.has(key(document)))
+        ? [...store.unfinished().map(agreementJob), ...otherJobs()].filter(
+            job => !tried.has(attempt(job)),
+          )
         : []
     for (let batch = remaining(); batch.length; batch = remaining()) {
-      for (const document of batch) {
-        tried.add(key(document))
+      for (const job of batch) {
+        tried.add(attempt(job))
         try {
-          if (document.state === 'sending')
-            await send(signing, connection, document)
-          else if (document.state === 'cancelling')
-            await cancel(signing, document)
-          else await check(signing, document)
+          await job.run(context)
         } catch (error) {
-          store.setProblem(
-            document,
+          job.fail(
             error instanceof SigningError
               ? error.message
               : 'Something went wrong. StartEquity will try again.',
@@ -499,15 +542,24 @@ export function signingSync({
     return running
   }
   /** Includes eligible documents that have not been sent yet. */
-  const openAgreements = () => {
+  const openDocuments = () => {
     const target = signingTargets(latest(), today(), amendmentOf)
-    return store
-      .unfinished()
-      .filter(
-        document =>
-          document.state !== 'sending' ||
-          target(document)?.state === 'eligible',
-      )
+    return [
+      ...store
+        .unfinished()
+        .filter(
+          document =>
+            document.state !== 'sending' ||
+            target(document)?.state === 'eligible',
+        )
+        .map(agreementJob),
+      ...otherJobs(),
+    ]
   }
-  return { run, openAgreements, isSending: () => sending }
+  return {
+    run,
+    openDocuments,
+    hasUnfinished: () => store.hasUnfinished() || otherJobs().length > 0,
+    isSending: () => sending,
+  }
 }

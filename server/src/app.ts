@@ -131,6 +131,23 @@ import {
   agreementChanges,
   agreementValues,
 } from '@start-equity/engine/agreement-fields'
+import {
+  approvalCovers,
+  grantTerms,
+  type GrantTerms,
+} from '@start-equity/engine/board-consent'
+import {
+  consentGrants,
+  consentJobs,
+  consentStore,
+  isOut,
+  readConsentTemplate,
+  sameSigners,
+  type Consent,
+  type Director,
+  type DirectorLink,
+  type DraftApproval,
+} from './signing/consents.ts'
 import { SigningError } from './signing/service.ts'
 import {
   connect as connectService,
@@ -323,8 +340,96 @@ const draftEdit = (req: Request, res: Response) => {
   }
 }
 
+const consentChanged = (res: Response, error: string) =>
+  res.status(409).json({ error: `${error} Reload and try again.` })
+
+const isDirector = (value: unknown): value is Director =>
+  !!value &&
+  typeof value === 'object' &&
+  'name' in value &&
+  typeof value.name === 'string' &&
+  'email' in value &&
+  typeof value.email === 'string'
+
+interface ObservedDraft {
+  id: string
+  revision: number
+  approvedConsent: number | null
+}
+
+type BoardApprovalRequest = { basedOn: unknown; drafts: ObservedDraft[] } & (
+  | { kind: 'send'; template: string; signers: Director[] }
+  | { kind: 'record'; approvedOn: string; document: unknown }
+)
+
+const isObservedDraft = (value: unknown): value is ObservedDraft =>
+  !!value &&
+  typeof value === 'object' &&
+  'id' in value &&
+  typeof value.id === 'string' &&
+  'revision' in value &&
+  isDraftRevision(value.revision) &&
+  'approvedConsent' in value &&
+  (value.approvedConsent === null ||
+    (typeof value.approvedConsent === 'number' &&
+      Number.isSafeInteger(value.approvedConsent) &&
+      value.approvedConsent > 0))
+
+function boardApprovalRequest(req: Request): BoardApprovalRequest | undefined {
+  const { basedOn, drafts, template, signers, approvedOn, document } =
+    req.body ?? {}
+  if (
+    !Array.isArray(drafts) ||
+    !drafts.length ||
+    !drafts.every(isObservedDraft) ||
+    new Set(drafts.map(({ id }) => id)).size !== drafts.length
+  )
+    return undefined
+  if (template === undefined)
+    return isIsoDate(approvedOn)
+      ? { kind: 'record', basedOn, drafts, approvedOn, document }
+      : undefined
+  if (
+    typeof template === 'string' &&
+    Array.isArray(signers) &&
+    signers.length &&
+    signers.every(isDirector)
+  )
+    return { kind: 'send', basedOn, drafts, template, signers }
+  return undefined
+}
+
 /** Rolls back a closing whose pro forma changed under it. */
 class RoundConflict extends Error {}
+
+/** A board consent as a company document, out of holders' sight. */
+const consentDocument = (
+  { issuer }: Package,
+  on: string,
+  name: string,
+  md5: string,
+): Document => ({
+  id: randomUUID(),
+  object_type: 'DOCUMENT',
+  path: `Board consents/${on} ${name.replace(/[\\/:\p{Cc}]/gu, '-')}`,
+  md5,
+  related_objects: [{ object_type: 'ISSUER', object_id: issuer.id }],
+})
+
+function recordDocumentAdds(
+  record: AuditRecord,
+  user: User | null,
+  packageSeq: number,
+  documents: readonly Document[],
+) {
+  for (const doc of documents)
+    record(user, {
+      action: 'document.added',
+      subject: String(doc.id),
+      label: documentName(doc),
+      packageSeq,
+    })
+}
 
 /** Runs a request to the signing service, or answers 422 with why it failed. */
 const askService = async <T>(
@@ -440,6 +545,7 @@ export function createApp(
   const attempts = new Map<string, { count: number; reset: number }>()
   const drafts = draftStore(db)
   const signing = signingStore(db)
+  const consents = consentStore(db)
   const repurchaseTerms = repurchaseTermsStore(db)
   const optionTerms = optionTermsStore(db)
   const rounds = roundStore(db)
@@ -954,17 +1060,78 @@ export function createApp(
           label: issuance.custom_id,
           packageSeq: seq,
         })
-      for (const doc of attached.added) {
-        record(null, {
-          action: 'document.added',
-          subject: String(doc.id),
-          label: documentName(doc),
-          packageSeq: seq,
-        })
-      }
+      recordDocumentAdds(record, null, seq, attached.added)
       signing.finish(document, 'signed')
     })
     return undefined
+  }
+
+  /** Keeps a signed consent as a company document, with its approval unless it was stopped first (R-BOARD-5). */
+  const approveConsent = (
+    consent: Consent,
+    pkg: Package,
+    signed: { name: string; bytes: Buffer }[],
+    signedOn: string,
+  ): string | undefined => {
+    if (!files) return 'Documents are not stored on this server'
+    const attached = prepareDocuments(
+      pkg,
+      signed.map(({ name, bytes }) =>
+        consentDocument(
+          pkg,
+          signedOn,
+          `${name.replace(/\.pdf$/i, '')}.pdf`,
+          files.put(bytes).md5,
+        ),
+      ),
+    )
+    if (attached.problem !== undefined) return attached.problem
+    const approved = consent.state === 'pending'
+    const note = approved
+      ? 'Board consent signed'
+      : 'A stopped board consent was signed first'
+    audit.write(record => {
+      const seq = saveVersion(attached.pkg, note, null, false)
+      record(null, {
+        action: approved ? 'board_consent.approved' : 'board_consent.late',
+        label: signedOn,
+        packageSeq: seq,
+      })
+      recordDocumentAdds(record, null, seq, attached.added)
+      consents.finish(
+        consent,
+        approved ? 'approved' : 'cancelled',
+        approved ? signedOn : null,
+      )
+    })
+    return undefined
+  }
+
+  /** A failed email leaves the links for an admin to pass on. */
+  const notifyDirectors = async (
+    send: Mailer,
+    consentId: number,
+    issuer: string,
+    links: readonly DirectorLink[],
+  ) => {
+    const failed: string[] = []
+    for (const { name, email, url } of links) {
+      try {
+        await send(
+          email,
+          `A board consent from ${issuer} to sign`,
+          `${issuer} asks its board of directors to approve grants by written consent. Review and sign it here:\n\n${url}\n\nThis link is yours alone. Don’t forward it.\n`,
+        )
+      } catch {
+        failed.push(name)
+      }
+    }
+    consents.setNotice(
+      consentId,
+      failed.length
+        ? `Couldn’t email ${failed.join(', ')}. Pass on their links yourself.`
+        : 'Each signer was emailed their link.',
+    )
   }
 
   /** Why a security's holder can't be sent the template, as far as StartEquity can tell alone. */
@@ -997,11 +1164,54 @@ export function createApp(
     return templateProblem(ledger.package, issuance, template)
   }
 
+  const approvalOf = (id: string, terms: GrantTerms) => {
+    const approval = consents.approval(id)
+    return (
+      approval && {
+        ...approval,
+        covered: approvalCovers(approval.terms, terms, approval.approvedOn),
+      }
+    )
+  }
+
+  const approvedDate = (approval: ReturnType<typeof approvalOf>) =>
+    approval?.state === 'approved' && approval.covered
+      ? approval.approvedOn
+      : null
+
+  /** Ends an open consent for every draft in it, or an approval for this draft alone (R-BOARD-4). */
+  const endApproval = (
+    draftId: string,
+    approval: DraftApproval,
+    user: User,
+    record: AuditRecord,
+  ) => {
+    if (isOut(approval)) {
+      consents.withdraw(approval.consentId)
+      record(user, {
+        action: 'board_consent.stopped',
+        note: 'A draft in it changed',
+      })
+    } else consents.unlink(draftId)
+  }
+
+  /** Whether saving these fields ends an approval or a consent the admin hasn't agreed to end. */
+  const endsConsent = (
+    approval: DraftApproval | undefined,
+    covered: boolean,
+    agreed: unknown,
+  ) =>
+    !!approval &&
+    !covered &&
+    (approval.state === 'approved' || isOut(approval)) &&
+    approval.consentId !== agreed
+
   const prepareDraft = (
     pkg: Package,
     id: string,
     fields: DraftValue,
     today: string,
+    approvedOn: string | null,
   ):
     | { problem: string }
     | {
@@ -1009,7 +1219,7 @@ export function createApp(
         pkg: Package
       } => {
     try {
-      const transactions = draftTransactions(pkg, id, fields)
+      const transactions = draftTransactions(pkg, id, fields, approvedOn)
       const appended = prepareAppend(pkg, transactions, today)
       if ('problem' in appended) return appended
       const problem =
@@ -1026,9 +1236,170 @@ export function createApp(
     }
   }
 
+  const reviewedConsentDrafts = (
+    { basedOn, drafts: chosen }: BoardApprovalRequest,
+    res: Response,
+  ) => {
+    const row = observedVersion(basedOn, res)
+    if (!row) return undefined
+    const saved = new Map(drafts.list().map(draft => [draft.id, draft]))
+    const grants: { id: string; fields: DraftValue; terms: GrantTerms }[] = []
+    const today = utcToday()
+    for (const { id, revision, approvedConsent } of chosen) {
+      const draft = saved.get(id)
+      if (
+        !draft ||
+        draft.revision !== revision ||
+        draft.lineage !== row.lineage
+      ) {
+        draftConflict(res)
+        return undefined
+      }
+      const { fields } = draft
+      const terms = grantTerms(row.package, fields)
+      const approval = approvalOf(id, terms)
+      if (approval && isOut(approval)) {
+        draftConflict(res)
+        return undefined
+      }
+      const existing =
+        approval && approvedDate(approval) ? approval.consentId : null
+      if (existing !== approvedConsent) {
+        consentChanged(res, 'This draft’s board approval has changed.')
+        return undefined
+      }
+      const prepared = prepareDraft(row.package, id, fields, today, null)
+      if ('problem' in prepared) {
+        const holder = row.package.stakeholders.find(
+          s => s.id === fields.stakeholder_id,
+        )?.name.legal_name
+        res.status(422).json({
+          error: `${fields.custom_id || holder || 'A draft'} isn’t ready: ${prepared.problem}`,
+        })
+        return undefined
+      }
+      grants.push({ id, fields, terms })
+    }
+    const label = `${grants.length} draft${grants.length === 1 ? '' : 's'}`
+    return { row, grants, label }
+  }
+
+  const sendBoardConsent = async (
+    request: Extract<BoardApprovalRequest, { kind: 'send' }>,
+    res: Response,
+    user: User,
+  ) => {
+    const { template, signers } = request
+    const connection = signing.connection()
+    const id = templateIdIn(connection, template)
+    if (!connection || id === undefined) {
+      res.status(422).json({
+        error: 'The template is no longer available. Choose another.',
+      })
+      return
+    }
+    const found = await askService(res, async () =>
+      reach(connection).template(id),
+    )
+    if (!found) return
+    const reading = readConsentTemplate(found.done)
+    if ('problem' in reading) {
+      res.status(422).json({ error: reading.problem })
+      return
+    }
+    if (!sameSigners(reading.signers, signers)) {
+      consentChanged(res, 'The template’s signers changed.')
+      return
+    }
+    if (signing.connection()?.id !== connection.id) {
+      signingConflict(res)
+      return
+    }
+    const selection = reviewedConsentDrafts(request, res)
+    if (!selection) return
+    const { row, grants, label } = selection
+    const document = consentGrants(row.package, grants)
+    if ('problem' in document) {
+      res.status(422).json({ error: document.problem })
+      return
+    }
+    audit.write(record => {
+      const directors = reading.signers.map(({ name, email }) => ({
+        name,
+        email,
+      }))
+      consents.request(row.lineage, template, directors, grants)
+      record(user, { action: 'board_consent.sent', label })
+    })
+    res.sendStatus(204)
+  }
+
+  const recordBoardApproval = (
+    request: Extract<BoardApprovalRequest, { kind: 'record' }>,
+    res: Response,
+    user: User,
+  ) => {
+    const { approvedOn, document } = request
+    if (approvedOn > utcToday()) {
+      res
+        .status(422)
+        .json({ error: 'The approval date can’t be in the future' })
+      return
+    }
+    const selection = reviewedConsentDrafts(request, res)
+    if (!selection) return
+    const { row, grants, label } = selection
+    let attached: ReturnType<typeof prepareDocuments> | undefined
+    if (document !== undefined) {
+      if (
+        !document ||
+        typeof document !== 'object' ||
+        !('name' in document) ||
+        typeof document.name !== 'string' ||
+        !('md5' in document) ||
+        typeof document.md5 !== 'string' ||
+        !files?.find(document.md5)
+      ) {
+        res.status(400).json({ error: 'Expected an uploaded document' })
+        return
+      }
+      attached = prepareDocuments(row.package, [
+        consentDocument(row.package, approvedOn, document.name, document.md5),
+      ])
+      if (attached.problem !== undefined) {
+        res.status(422).json({ error: attached.problem })
+        return
+      }
+    }
+    const version = audit.write(record => {
+      consents.record(row.lineage, approvedOn, grants)
+      const version = attached?.pkg && {
+        seq: saveVersion(
+          attached.pkg,
+          'Board approval recorded',
+          user.id,
+          false,
+        ),
+        package: attached.pkg,
+      }
+      record(user, {
+        action: 'board_consent.recorded',
+        label,
+        note: `Approved on ${approvedOn}`,
+        packageSeq: version?.seq,
+      })
+      if (version && attached?.added)
+        recordDocumentAdds(record, user, version.seq, attached.added)
+      return version
+    })
+    if (version) res.json(version)
+    else res.sendStatus(204)
+  }
+
   const {
     run: syncSigning,
-    openAgreements,
+    openDocuments,
+    hasUnfinished,
     isSending,
   } = signingSync({
     store: signing,
@@ -1038,17 +1409,32 @@ export function createApp(
     transact: change => transact(db, change),
     amendmentOf,
     accept: acceptSigned,
+    others: consentJobs({
+      store: consents,
+      latest,
+      today: utcToday,
+      transact: change => transact(db, change),
+      approve: approveConsent,
+      notify: (consentId, issuer, links) => {
+        if (mailer) void notifyDirectors(mailer, consentId, issuer, links)
+      },
+    }),
   })
+  /** Forgets the connected service and whatever is open there. */
+  const disconnectSigning = () => {
+    signing.disconnect()
+    consents.abandon()
+  }
   const followHost = () => {
     if (!hostedSigning) return
     const current = signing.connection()
     const target = hostedConnection(hostedSigning, current)
     if (target.settings) signing.followHost(target.settings)
-    if (!target.superseded || isSending() || openAgreements().length) return
+    if (!target.superseded || isSending() || openDocuments().length) return
     const { settings } = hostedSigning
     audit.write(record => {
       if (current) {
-        signing.disconnect()
+        disconnectSigning()
         record(null, {
           action: 'signing_service.disconnected',
           label: signingLabel(current),
@@ -1070,7 +1456,7 @@ export function createApp(
     return connect(connection)
   }
   const tendSigning = async () => {
-    if (signing.hasUnfinished() && !isAway()) await syncSigning()
+    if (hasUnfinished() && !isAway()) await syncSigning()
     followHost()
   }
   followHost()
@@ -2462,14 +2848,7 @@ export function createApp(
           user.id,
           false,
         )
-        for (const doc of added) {
-          record(user, {
-            action: 'document.added',
-            subject: String(doc.id),
-            label: documentName(doc),
-            packageSeq,
-          })
-        }
+        recordDocumentAdds(record, user, packageSeq, added)
         return packageSeq
       })
       res.json({ seq, documents: added })
@@ -2746,13 +3125,35 @@ export function createApp(
       res.set('Cache-Control', 'no-store').json(
         drafts.list().map(({ lineage, ...draft }) => {
           const current = row !== undefined && lineage === row.lineage
+          const approval = current
+            ? approvalOf(draft.id, grantTerms(row.package, draft.fields))
+            : undefined
+          const approvedOn = approvedDate(approval)
           const prepared = current
-            ? prepareDraft(row.package, draft.id, draft.fields, today)
+            ? prepareDraft(
+                row.package,
+                draft.id,
+                draft.fields,
+                today,
+                approvedOn,
+              )
             : { problem: 'Draft belongs to a previous cap table' }
           return {
             ...draft,
             current,
             problem: 'problem' in prepared ? prepared.problem : null,
+            board:
+              approval &&
+              (isOut(approval) ||
+                approval.state === 'declined' ||
+                approvedOn !== null)
+                ? {
+                    consentId: approval.consentId,
+                    state: approval.state,
+                    approvedOn: approval.approvedOn,
+                    terms: approval.terms,
+                  }
+                : null,
           }
         }),
       )
@@ -2773,15 +3174,28 @@ export function createApp(
         res.status(409).json({ error: 'This security has already been issued' })
         return
       }
-      if (
-        !drafts.save(
-          edit.id,
-          edit.fields,
-          row.lineage,
-          edit.revision,
-          (req as Authed).user.id,
+      const { user } = req as Authed
+      const approval = approvalOf(edit.id, grantTerms(row.package, edit.fields))
+      if (endsConsent(approval, !!approval?.covered, req.body.endConsent)) {
+        consentChanged(res, 'This draft’s board approval has changed.')
+        return
+      }
+      const saved = audit.write(record => {
+        if (
+          !drafts.save(
+            edit.id,
+            edit.fields,
+            row.lineage,
+            edit.revision,
+            user.id,
+          )
         )
-      ) {
+          return false
+        if (approval && !approval.covered)
+          endApproval(edit.id, approval, user, record)
+        return true
+      })
+      if (!saved) {
         draftConflict(res)
         return
       }
@@ -2794,8 +3208,15 @@ export function createApp(
         return
       }
       const id = String(req.params['id'])
+      const approval = consents.approval(id)
+      const out = approval && isOut(approval)
+      if (out && approval.consentId !== req.body.endConsent) {
+        consentChanged(res, 'This draft’s board approval has changed.')
+        return
+      }
       const removed = audit.write(record => {
         if (!drafts.discard(id, revision)) return false
+        if (out) endApproval(id, approval, (req as Authed).user, record)
         record((req as Authed).user, {
           action: 'draft.deleted',
           subject: id,
@@ -2813,11 +3234,25 @@ export function createApp(
       if (!edit) return
       const row = observedVersion(req.body.basedOn, res)
       if (!row) return
+      const approval = approvalOf(edit.id, grantTerms(row.package, edit.fields))
+      if (approval && isOut(approval)) {
+        res.status(409).json({
+          error:
+            'The board hasn’t approved it yet. Stop its consent first to issue it without.',
+        })
+        return
+      }
+      const approvedOn = approvedDate(approval)
+      if (approvedOn !== (req.body.approvedOn ?? null)) {
+        consentChanged(res, 'This draft’s board approval has changed.')
+        return
+      }
       const prepared = prepareDraft(
         row.package,
         edit.id,
         edit.fields,
         utcToday(),
+        approvedOn,
       )
       if ('problem' in prepared) {
         res.status(422).json({ error: prepared.problem })
@@ -2856,7 +3291,7 @@ export function createApp(
       const connection = signing.connection()
       const row = latest()
       const viewFor = signingView(row, utcToday(), amendmentOf)
-      const open = openAgreements()
+      const open = openDocuments()
       const target = hostedConnection(hostedSigning, connection)
       res.set('Cache-Control', 'no-store').json({
         service: connection && {
@@ -2873,7 +3308,7 @@ export function createApp(
           superseded: target.superseded,
           away: target.settings === null,
         },
-        open: open.map(({ id }) => id),
+        open: open.map(({ key }) => key),
         stuck: open.some(({ problem }) => problem !== null),
         plans: signing.planDefaults(row?.lineage ?? 0),
         documents: row
@@ -2950,27 +3385,27 @@ export function createApp(
       }
       if (isSending()) {
         res.status(409).json({
-          error: 'An agreement is being sent. Try again in a moment.',
+          error: 'A document is being sent. Try again in a moment.',
         })
         return
       }
-      const open = openAgreements()
+      const open = openDocuments()
       const reviewed = new Set(Array.isArray(abandon) ? abandon : [])
-      if (open.some(({ id }) => !reviewed.has(id))) {
+      if (open.some(({ key }) => !reviewed.has(key))) {
         res.status(409).json({
           error: Array.isArray(abandon)
-            ? 'The open agreements changed. Review them and try again.'
-            : 'Some agreements are waiting to be signed. Stop them first, or wait until they are.',
+            ? 'The open documents changed. Review them and try again.'
+            : 'Some documents are waiting to be signed. Stop them first, or wait until they are.',
         })
         return
       }
       audit.write(record => {
-        signing.disconnect()
+        disconnectSigning()
         record((req as Authed).user, {
           action: 'signing_service.disconnected',
           label: signingLabel(current),
           note: open.length
-            ? `Stopped following ${open.length} open agreement${open.length === 1 ? '' : 's'}`
+            ? `Stopped following ${open.length} open document${open.length === 1 ? '' : 's'}`
             : undefined,
         })
       })
@@ -3002,7 +3437,8 @@ export function createApp(
         const connection = signing.connection()
         const id = templateIdIn(connection, String(req.params['id']))
         const kind = req.params['kind']
-        if (!connection || id === undefined || !isDraftKind(kind)) {
+        const board = kind === 'board_consent'
+        if (!connection || id === undefined || !(board || isDraftKind(kind))) {
           res.status(404).json({
             error:
               'The agreement’s template is no longer available. Choose another.',
@@ -3013,6 +3449,23 @@ export function createApp(
           reach(connection).template(id),
         )
         if (!found) return
+        if (board) {
+          const reading = readConsentTemplate(found.done)
+          res.json({
+            name: found.done.name,
+            ...('problem' in reading
+              ? { problem: reading.problem }
+              : {
+                  fills: [...new Set(Object.values(reading.fields))],
+                  left: reading.left,
+                  others: reading.signers.map(({ name, email }) => ({
+                    name,
+                    email,
+                  })),
+                }),
+          })
+          return
+        }
         const reading = readTemplate(
           found.done,
           kind,
@@ -3033,6 +3486,63 @@ export function createApp(
         })
       },
     )
+    .get('/_api/board-consents', authenticate, admin, (_req, res) => {
+      const row = latest()
+      res.set('Cache-Control', 'no-store').json(
+        row
+          ? consents
+              .open(row.lineage)
+              .map(
+                ({
+                  id,
+                  state,
+                  signers,
+                  links,
+                  signed,
+                  problem,
+                  notice,
+                  createdAt,
+                }) => ({
+                  id,
+                  state,
+                  signers,
+                  links,
+                  signed,
+                  problem,
+                  notice,
+                  createdAt,
+                  drafts: consents.drafts(id).map(draft => draft.id),
+                }),
+              )
+          : [],
+      )
+    })
+    .post('/_api/board-consents', authenticate, admin, async (req, res) => {
+      const request = boardApprovalRequest(req)
+      if (!request) {
+        res.status(400).json({
+          error:
+            'Expected drafts and either a template and its signers, or the date the board approved them',
+        })
+        return
+      }
+      const { user } = req as Authed
+      if (request.kind === 'send') await sendBoardConsent(request, res, user)
+      else recordBoardApproval(request, res, user)
+    })
+    .delete('/_api/board-consents/:id', authenticate, admin, (req, res) => {
+      const consent = consents.find(Number(req.params['id']))
+      if (!consent || !(isOut(consent) || consent.state === 'declined')) {
+        consentChanged(res, 'This consent is no longer open.')
+        return
+      }
+      audit.write(record => {
+        consents.withdraw(consent.id)
+        if (isOut(consent))
+          record((req as Authed).user, { action: 'board_consent.stopped' })
+      })
+      res.sendStatus(204)
+    })
     .put('/_api/plans/:id/agreement/:kind', authenticate, admin, (req, res) => {
       const planId = String(req.params['id'])
       const kind = req.params['kind']

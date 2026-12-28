@@ -1,8 +1,11 @@
+import { inject } from '@angular/core'
 import type {
   CompensationType,
+  DraftValue,
   SecurityKind,
   StockIssuanceType,
 } from '@start-equity/engine'
+import { CapTableService } from '../../services/cap-table.service'
 
 export const DRAFT_KINDS: Record<SecurityKind, string> = {
   stock: 'Stock',
@@ -24,4 +27,18 @@ export const ISSUANCE_TYPES: Record<StockIssuanceType | '', string> = {
   '': 'Standard issuance',
   RSA: 'Restricted stock award (RSA)',
   FOUNDERS_STOCK: 'Founders’ stock',
+}
+
+/** Names a draft by its ID, or by its holder and kind while it has none. */
+export function draftName() {
+  const capTable = inject(CapTableService)
+  return ({ custom_id, stakeholder_id, kind }: DraftValue): string => {
+    const holder = capTable.stakeholders().get(stakeholder_id)?.name.legal_name
+    return (
+      custom_id ||
+      (holder
+        ? `${holder} (${DRAFT_KINDS[kind].replace(/^[A-Z](?=[a-z])/, c => c.toLowerCase())})`
+        : 'Untitled')
+    )
+  }
 }

@@ -422,9 +422,16 @@ export class CapTableService {
       this.acceptPackage(removeVestingSchedule(ledger.package, id).package, seq)
   }
 
-  async issueDraft(edit: DraftEdit): Promise<SecurityIssuance> {
+  async issueDraft(
+    edit: DraftEdit,
+    approvedOn: string | null,
+  ): Promise<SecurityIssuance> {
     const ledger = this.loadedLedger()
-    const { seq, transactions } = await this.api.issueDraft(edit, ledger.seq)
+    const { seq, transactions } = await this.api.issueDraft(
+      edit,
+      ledger.seq,
+      approvedOn,
+    )
     this.observeAppend(ledger.package, seq, transactions)
     return transactions[0]
   }

@@ -25,6 +25,11 @@ import {
 } from '@start-equity/engine'
 import { agreementValues } from '@start-equity/engine/agreement-fields'
 import {
+  approvalCovers,
+  changedTerms,
+  grantTerms,
+} from '@start-equity/engine/board-consent'
+import {
   optionExpiration,
   recordedOptionTerms,
 } from '@start-equity/engine/option-terms'
@@ -37,6 +42,7 @@ import {
 import {
   TuiButton,
   TuiCheckbox,
+  TuiDialogService,
   TuiError,
   TuiFilterByInputPipe,
   TuiIcon,
@@ -47,6 +53,7 @@ import {
   TuiTitle,
 } from '@taiga-ui/core'
 import {
+  TUI_CONFIRM,
   TuiButtonLoading,
   TuiChevron,
   TuiComboBox,
@@ -56,7 +63,7 @@ import {
   TuiTooltip,
 } from '@taiga-ui/kit'
 import { TuiCardLarge, TuiForm, TuiHeader } from '@taiga-ui/layout'
-import { combineLatest, map, merge, startWith } from 'rxjs'
+import { combineLatest, firstValueFrom, map, merge, startWith } from 'rxjs'
 import {
   EXERCISE_WINDOW_HELP,
   ExerciseWindow,
@@ -71,7 +78,12 @@ import { CapTableService } from '../../services/cap-table.service'
 import { DraftsService } from '../../services/drafts.service'
 import { SigningService } from '../../services/signing.service'
 import { newEntityId } from '../../services/entity-id'
-import { COMPENSATION_TYPES, DRAFT_KINDS, ISSUANCE_TYPES } from './labels'
+import {
+  COMPENSATION_TYPES,
+  DRAFT_KINDS,
+  draftName,
+  ISSUANCE_TYPES,
+} from './labels'
 const TIMINGS = { POST_MONEY: 'Post-money', PRE_MONEY: 'Pre-money' }
 
 const day = (date: string) => (isIsoDate(date) ? TuiDay.jsonParse(date) : null)
@@ -501,6 +513,23 @@ const label =
           <div tuiNotification appearance="warning">{{ problem }}</div>
         }
       }
+      @if (waiting) {
+        <div tuiNotification appearance="info">
+          Waiting for the board to sign: {{ consent()?.signed ?? 0 }} of
+          {{ consent()?.signers?.length ?? 0 }} so far. You can issue it once
+          everyone has.
+        </div>
+      } @else if (approvedOn(); as date) {
+        <div tuiNotification appearance="positive">
+          The board approved it on {{ date }}.
+        </div>
+      } @else if (option() && kind === 'equity_compensation') {
+        <div tuiNotification appearance="warning">
+          The board hasn’t approved it. An option granted without the board’s
+          approval may not be valid. Save the draft, then select it under Drafts
+          to get approval.
+        </div>
+      }
       @if (!planAgreementReady()) {
         <div tuiNotification appearance="info">
           {{ signing.error() || 'Loading the plan’s agreement defaults.' }}
@@ -537,7 +566,10 @@ const label =
         <button
           tuiButton
           [disabled]="
-            !!pending() || saved?.current === false || !planAgreementReady()
+            !!pending() ||
+            waiting ||
+            saved?.current === false ||
+            !planAgreementReady()
           "
           [loading]="pending() === 'issuing'"
         >
@@ -585,6 +617,8 @@ export class DraftForm {
   private readonly router = inject(Router)
   private readonly fb = inject(NonNullableFormBuilder)
   private readonly drafts = inject(DraftsService)
+  private readonly dialogs = inject(TuiDialogService)
+  private readonly name = draftName()
   protected readonly signing = inject(SigningService)
   private readonly capTable = inject(CapTableService)
   private readonly params = inject(ActivatedRoute).snapshot.paramMap
@@ -785,6 +819,28 @@ export class DraftForm {
     return !!pkg && draftStartConditions(pkg, this.fields()).length > 0
   })
   protected readonly validator = engineValidator
+  private readonly board = this.saved?.board
+  protected readonly waiting =
+    this.board?.state === 'sending' || this.board?.state === 'pending'
+  protected readonly consent = computed(() =>
+    this.drafts.consents().find(({ id }) => id === this.board?.consentId),
+  )
+  /** The listed terms edited since the board was asked, while that would end its approval. */
+  private readonly outgrown = computed(() => {
+    const pkg = this.capTable.package()
+    const { board } = this
+    if (!pkg || !board || board.state === 'declined') return []
+    const now = grantTerms(pkg, this.fields())
+    return approvalCovers(board.terms, now, board.approvedOn)
+      ? []
+      : changedTerms(board.terms, now)
+  })
+  /** When the board approved the fields as they are, or null. */
+  protected readonly approvedOn = computed(() =>
+    this.board?.state === 'approved' && !this.outgrown().length
+      ? this.board.approvedOn
+      : null,
+  )
 
   protected shownByField(message: string): boolean {
     const { windows, ...controls } = this.form.controls
@@ -819,7 +875,24 @@ export class DraftForm {
   protected save() {
     if (!this.planAgreementReady()) return
     return this.run('saving', async () => {
-      await this.drafts.save(this.edit())
+      const ends = !!this.outgrown().length
+      if (
+        ends &&
+        !(await this.confirm(
+          this.waiting
+            ? 'Stop the board consent?'
+            : 'Clear the board’s approval?',
+          this.waiting
+            ? `You changed the ${this.outgrown().join(', ')}, which the consent lists. Saving stops it. ${this.consentCost()}`
+            : `You changed the ${this.outgrown().join(', ')}, which the board approved as it was. Saving clears its approval of this draft.`,
+          'Save anyway',
+        ))
+      )
+        return
+      await this.drafts.save(
+        this.edit(),
+        ends ? this.board?.consentId : undefined,
+      )
       await this.router.navigate(['/drafts'])
     })
   }
@@ -828,7 +901,21 @@ export class DraftForm {
     if (!this.saved) return
     const { id, revision } = this.saved
     return this.run('deleting', async () => {
-      await this.drafts.remove(id, revision)
+      const waiting = this.waiting
+      if (
+        waiting &&
+        !(await this.confirm(
+          'Stop the board consent?',
+          `The consent lists this draft, so deleting it stops the consent. ${this.consentCost()}`,
+          'Delete anyway',
+        ))
+      )
+        return
+      await this.drafts.remove(
+        id,
+        revision,
+        waiting ? this.board?.consentId : undefined,
+      )
       await this.router.navigate(['/drafts'])
     })
   }
@@ -842,12 +929,59 @@ export class DraftForm {
     )
       return
     return this.run('issuing', async () => {
-      const issuance = await this.capTable.issueDraft(this.edit())
+      if (
+        this.outgrown().length &&
+        !(await this.confirm(
+          'Issue without board approval?',
+          `You changed the ${this.outgrown().join(', ')}, which the board approved as it was. Its approval doesn’t cover this.`,
+          'Issue anyway',
+        ))
+      )
+        return
+      const issuance = await this.capTable.issueDraft(
+        this.edit(),
+        this.approvedOn(),
+      )
       const asOf = this.capTable.asOf()
       await this.router.navigate(['/securities', issuance.security_id], {
         queryParams: issuance.date > asOf ? { asOf: issuance.date } : {},
       })
     })
+  }
+
+  private consentCost(): string {
+    const consent = this.consent()
+    const signed = consent?.signed ?? 0
+    const byId = this.drafts.byId()
+    const others = (consent?.drafts ?? [])
+      .filter(id => id !== this.securityId)
+      .flatMap(id => byId.get(id) ?? [])
+      .map(({ fields }) => this.name(fields))
+    return [
+      signed &&
+        `${signed} of ${consent?.signers.length} directors ${signed === 1 ? 'has' : 'have'} signed, and would have to sign again.`,
+      others.length &&
+        `It also covers ${others.join(', ')}, which would need approval again.`,
+    ]
+      .filter(Boolean)
+      .join(' ')
+  }
+
+  /** Dialog content is HTML. */
+  private confirm(label: string, content: string, yes: string) {
+    return firstValueFrom(
+      this.dialogs.open<boolean>(TUI_CONFIRM, {
+        label,
+        size: 's',
+        data: {
+          content: content.replaceAll('&', '&amp;').replaceAll('<', '&lt;'),
+          yes,
+          no: 'Cancel',
+          appearance: ['primary-destructive', 'flat'],
+        },
+      }),
+      { defaultValue: false },
+    )
   }
 
   private async run(

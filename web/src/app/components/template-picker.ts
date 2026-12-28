@@ -2,7 +2,6 @@ import { Component, computed, inject, input, resource } from '@angular/core'
 import { toObservable, toSignal } from '@angular/core/rxjs-interop'
 import { type FormControl, ReactiveFormsModule } from '@angular/forms'
 import { WA_IS_MOBILE } from '@ng-web-apis/platform'
-import type { SecurityKind } from '@start-equity/engine'
 import { agreementFieldLabel } from '@start-equity/engine/agreement-fields'
 import {
   TuiInput,
@@ -13,7 +12,11 @@ import {
 } from '@taiga-ui/core'
 import { TuiChevron, TuiDataListWrapper, TuiSelect } from '@taiga-ui/kit'
 import { startWith, switchMap } from 'rxjs'
-import { ApiService, type SigningTemplate } from '../services/api.service'
+import {
+  ApiService,
+  type SigningTemplate,
+  type TemplateUse,
+} from '../services/api.service'
 import { SigningService } from '../services/signing.service'
 import { hasDistinctOptionLabels } from './select-labels'
 
@@ -68,7 +71,7 @@ import { hasDistinctOptionLabels } from './select-labels'
             &ngsp;
           }
           @if (result.others.length) {
-            Also signed by
+            {{ kind() === 'board_consent' ? 'Signed by' : 'Also signed by' }}
             @for (signer of result.others; track $index; let last = $last) {
               {{ signer.name }} ({{ signer.email }}){{ last ? '.' : ', ' }}
             }
@@ -132,7 +135,7 @@ export class TemplatePicker {
     fields.map(agreementFieldLabel)
 
   public readonly control = input.required<FormControl<string>>()
-  public readonly kind = input.required<SecurityKind>()
+  public readonly kind = input.required<TemplateUse>()
   public readonly label = input('Agreement to sign')
   /** What the security says, once it says enough to check for missing values. */
   public readonly values = input<ReadonlyMap<string, string>>()
@@ -160,6 +163,11 @@ export class TemplatePicker {
     return values && result && 'fills' in result
       ? this.names(result.fills.filter(name => !values.has(name)))
       : []
+  })
+  /** Who signs besides a holder, once the template can be sent. */
+  public readonly signers = computed(() => {
+    const result = this.reading.hasValue() ? this.reading.value() : undefined
+    return result && 'others' in result ? result.others : undefined
   })
   /** The chosen template, once the service has listed it. */
   public readonly template = computed((): SigningTemplate | undefined =>

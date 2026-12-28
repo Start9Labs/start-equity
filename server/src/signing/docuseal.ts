@@ -50,17 +50,40 @@ export function docuseal(address: string, apiKey: string): SigningService {
     )
     if (!Array.isArray(found['fields'])) throw api.unexpected()
     if (found['slug'] !== slug) throw unverified()
+    const fields = list(found['fields'])
+    const unconditionalDocuments = new Set(
+      list(found['schema'])
+        .filter(item => !list(item['conditions']).length)
+        .map(item => item['attachment_uuid']),
+    )
+    const signingRoles = new Set(
+      fields
+        .filter(
+          field =>
+            field['type'] === 'signature' &&
+            field['required'] === true &&
+            field['readonly'] !== true &&
+            !list(field['conditions']).length &&
+            list(field['areas']).some(area =>
+              unconditionalDocuments.has(area['attachment_uuid']),
+            ),
+        )
+        .map(field => field['submitter_uuid']),
+    )
     const signers = list(found['submitters']).map(submitter => ({
       id: text(submitter['uuid']),
       name: text(submitter['name']),
       email: text(submitter['email']) || null,
+      ...(!signingRoles.has(submitter['uuid']) && {
+        requiresSignature: false as const,
+      }),
     }))
     const signerIds = new Set(signers.map(({ id }) => id))
     if (signerIds.has('')) throw api.unexpected()
     return {
       id,
       name: text(found['name']),
-      fields: list(found['fields']).flatMap(field => {
+      fields: fields.flatMap(field => {
         const signerId = text(field['submitter_uuid'])
         const name = text(field['name'])
         return field['type'] === 'text' && name && signerIds.has(signerId)
@@ -82,7 +105,12 @@ export function docuseal(address: string, apiKey: string): SigningService {
       case 'expired':
         return { state: 'declined' }
       case 'pending':
-        return { state: 'pending' }
+        return {
+          state: 'pending',
+          signed: list(found['submitters']).filter(
+            signer => signer['status'] === 'completed',
+          ).length,
+        }
       default:
         throw api.unexpected()
     }

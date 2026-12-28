@@ -61,6 +61,11 @@ const ACTIONS: Record<string, string> = {
   'amendment.sent': 'Sent an amendment to sign for',
   'amendment.stopped': 'Stopped the amendment for',
   'amendment.signed': 'Attached the signed amendment of',
+  'board_consent.sent': 'Asked the board to approve',
+  'board_consent.recorded': 'Recorded the board’s approval of',
+  'board_consent.approved': 'The board approved drafts by consent on',
+  'board_consent.stopped': 'Stopped a board consent',
+  'board_consent.late': 'Kept a stopped board consent signed on',
   'plan_agreement.changed': 'Changed the agreements of',
 }
 
