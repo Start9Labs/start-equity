@@ -72,6 +72,9 @@ export function documenso(address: string, apiKey: string): SigningService {
             email: /^recipient\.\d+@documenso\.com$/.test(email)
               ? null
               : email || null,
+            ...(recipient['role'] !== 'SIGNER' && {
+              requiresSignature: false as const,
+            }),
           }
         }),
     }
@@ -80,29 +83,29 @@ export function documenso(address: string, apiKey: string): SigningService {
   const labelOf = (field: Record<string, unknown>) =>
     text(object(field['fieldMeta'])['label'])
 
-  /** The document's fields that hold the values. Several lines would run off the page unless wrapped. */
+  /** Prefills are editable until the document's field metadata locks them. */
   const filledFields = (
     document: Record<string, unknown>,
-    filled: ReadonlyMap<string, string | undefined>,
-  ) =>
-    list(document['fields'])
-      .filter(
-        field =>
-          field['type'] === 'TEXT' &&
-          filled.has(labelOf(field)) &&
-          object(field['fieldMeta'])['text'] === filled.get(labelOf(field)),
-      )
-      .map(field =>
-        filled.get(labelOf(field))?.includes('\n')
-          ? {
-              ...field,
-              fieldMeta: {
-                ...object(field['fieldMeta']),
-                overflow: 'vertical',
-              },
-            }
-          : field,
-      )
+    filled: ReadonlyMap<string, { value: string; wrap: boolean }>,
+  ): Record<string, unknown>[] =>
+    list(document['fields']).flatMap(field => {
+      const meta = object(field['fieldMeta'])
+      const fill = filled.get(labelOf(field))
+      if (field['type'] !== 'TEXT' || !fill || meta['text'] !== fill.value)
+        return []
+      return [
+        {
+          ...field,
+          fieldMeta: {
+            ...meta,
+            type: 'text',
+            readOnly: true,
+            required: false,
+            ...(fill.wrap && { overflow: 'vertical' }),
+          },
+        },
+      ]
+    })
 
   /**
    * A signer sees another's fields only once the other has signed, so each gets a copy of every
@@ -189,7 +192,7 @@ export function documenso(address: string, apiKey: string): SigningService {
       return templatesOr(await preferredTemplates(), () => templatesIn())
     },
 
-    async send({ template, reference, signers, values }) {
+    async send({ template, reference, signers, values, wrapFields }) {
       const form = new FormData()
       form.append(
         'payload',
@@ -215,32 +218,35 @@ export function documenso(address: string, apiKey: string): SigningService {
       const id = text(created['id'])
       if (!id) throw api.unexpected()
       const filled = new Map(
-        template.fields.flatMap(field =>
-          Object.hasOwn(values, field.id)
-            ? [[field.name, values[field.id]] as const]
-            : [],
-        ),
+        template.fields.flatMap(({ id, name }) => {
+          const value = values[id]
+          if (value === undefined) return []
+          const wrap = !!wrapFields?.includes(id) || value.includes('\n')
+          return [[name, { value, wrap }] as const]
+        }),
       )
-      const document = await envelope(id)
-      const fields = filledFields(document, filled)
-      const wrapped = fields.filter(field =>
-        filled.get(labelOf(field))?.includes('\n'),
-      )
-      if (wrapped.length)
+      if (filled.size) {
+        const document = await envelope(id)
+        const fields = filledFields(document, filled)
+        if (fields.length !== Object.keys(values).length)
+          throw new SigningError(
+            'Documenso did not fill all the template fields. Check the template and try again.',
+          )
         await api.json('POST', '/api/v2/envelope/field/update-many', {
           envelopeId: id,
-          data: wrapped.map(({ id, type, fieldMeta }) => ({
+          data: fields.map(({ id, type, fieldMeta }) => ({
             id,
             type,
             fieldMeta,
           })),
         })
-      const copies = copiesFor(document, fields)
-      if (copies.length)
-        await api.json('POST', '/api/v2/envelope/field/create-many', {
-          envelopeId: id,
-          data: copies,
-        })
+        const copies = copiesFor(document, fields)
+        if (copies.length)
+          await api.json('POST', '/api/v2/envelope/field/create-many', {
+            envelopeId: id,
+            data: copies,
+          })
+      }
       const sent = object(
         await api.json('POST', '/api/v2/envelope/distribute', {
           envelopeId: id,

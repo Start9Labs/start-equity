@@ -140,8 +140,9 @@ import { CONNECT, SERVICE_NAMES } from './connect'
           </li>
           <li>
             For the board to approve drafts, make a consent with a signer for
-            each director, each with an email address, and a text field named
-            “Grants” that takes up most of a page. It lists one grant per line.
+            each director, each with an email address and a required signature,
+            and a text field named “Grants” that takes up most of a page. It
+            lists one grant per line.
           </li>
           @if (service.kind === 'documenso') {
             <li>

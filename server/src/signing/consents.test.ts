@@ -66,7 +66,7 @@ interface Open {
   drafts: string[]
 }
 
-async function fixture(t: TestContext, mailTo?: string[]) {
+async function fixture(t: TestContext, mail?: { to: string; text: string }[]) {
   const sent = new Map<
     string,
     { request: SendRequest; status: DocumentStatus }
@@ -104,10 +104,10 @@ async function fixture(t: TestContext, mailTo?: string[]) {
     files: data,
     connect: () => service,
     signingInterval: 20,
-    ...(mailTo && {
-      mailer: async (to: string) => {
+    ...(mail && {
+      mailer: async (to: string, _subject: string, text: string) => {
         if (to === 'two@example.com') throw new Error('refused')
-        mailTo.push(to)
+        mail.push({ to, text })
       },
     }),
   }).listen(0)
@@ -172,10 +172,15 @@ async function fixture(t: TestContext, mailTo?: string[]) {
       '/board-consents',
       {
         basedOn: (await latest()).seq,
-        drafts: ids.map(id => ({
-          id,
-          revision: all.find(r => r.id === id)!.revision,
-        })),
+        drafts: ids.map(id => {
+          const { revision, board } = all.find(r => r.id === id)!
+          return {
+            id,
+            revision,
+            approvedConsent:
+              board?.state === 'approved' ? board.consentId : null,
+          }
+        }),
         ...body,
       },
       status,
@@ -246,6 +251,12 @@ test('a consent template names its directors and a Grants field', () => {
     /Two signers/,
   )
   problem({ signers: [] }, /signer for each director/)
+  problem(
+    {
+      signers: [directors[0]!, { ...directors[1]!, requiresSignature: false }],
+    },
+    /Require a signature from Director 2/,
+  )
 })
 
 test('R-BOARD-4, R-BOARD-5: everyone signs, then an admin issues with the approval date', async t => {
@@ -272,6 +283,7 @@ test('R-BOARD-4, R-BOARD-5: everyone signs, then an admin issues with the approv
   const { request } = f.sent.get('doc1')!
   assert.equal(request.values['f1'], referenceCompany.issuer.legal_name)
   assert.match(request.values['f2']!, /^1\. Dev Patel; .*\n2\. /)
+  assert.deepEqual(request.wrapFields, ['f2'])
   assert.deepEqual((await f.open())[0]!.drafts, ['a', 'b'])
   await f.issue('a', option, null, 409)
   await f.consent(['a'], f.byTemplate, 409)
@@ -336,6 +348,26 @@ test('R-BOARD-4: once approved, a change ends one draft’s approval alone', asy
   await f.save('a', changed, { endConsent: consentId })
   assert.equal((await f.row('a')).board, null)
   assert.equal((await f.row('b')).board?.state, 'approved')
+})
+
+test('R-BOARD-4: a selection cannot replace an approval the admin did not review', async t => {
+  const f = await fixture(t)
+  await f.save('a', option)
+  const { revision } = await f.row('a')
+  const { seq: basedOn } = await f.latest()
+  await f.consent(['a'], { approvedOn: today })
+  await f.call(
+    'POST',
+    '/board-consents',
+    {
+      basedOn,
+      drafts: [{ id: 'a', revision, approvedConsent: null }],
+      ...f.byTemplate,
+    },
+    409,
+  )
+  assert.equal((await f.row('a')).board?.approvedOn, today)
+  await f.consent(['a'], f.byTemplate)
 })
 
 test('R-BOARD-2: a draft approved after its issue date takes the approval date', async t => {
@@ -409,10 +441,21 @@ test('a recorded approval keeps its document with the company', async t => {
   const document = { name: 'Minutes.pdf', md5: 'a'.repeat(32) }
   await f.consent(['a'], { approvedOn: today, document }, 400)
   const { md5 } = await f.call('PUT', '/files', 'bytes')
-  await f.consent(['a'], { approvedOn: today, document: { ...document, md5 } })
-  const added = (await f.latest()).package.documents.at(-1)!
+  const version = await f.consent(['a'], {
+    approvedOn: today,
+    document: { ...document, md5 },
+  })
+  const { seq, package: pkg } = await f.latest()
+  assert.deepEqual(version, { seq, package: pkg })
+  const added = pkg.documents.at(-1)!
   assert.equal(added.path, `Board consents/${today} Minutes.pdf`)
   assert.equal(added.related_objects?.[0]?.object_type, 'ISSUER')
+  await f.call('POST', '/drafts/a/issue', {
+    basedOn: version.seq,
+    revision: (await f.row('a')).revision,
+    fields: option,
+    approvedOn: today,
+  })
 })
 
 test('an unfinished draft can’t go to the board, and signers changed since stop the sending', async t => {
@@ -434,10 +477,17 @@ test('an unfinished draft can’t go to the board, and signers changed since sto
   assert.equal(f.sent.size, 0)
 })
 
-test('directors are emailed their links, and a failure is shown', async t => {
-  const mail: string[] = []
+test('directors receive their own links after template reordering, and a failure is shown', async t => {
+  const mail: { to: string; text: string }[] = []
   const f = await fixture(t, mail)
   await f.save('a', option)
+  let reads = 0
+  Object.defineProperty(f.state, 'template', {
+    get: () =>
+      ++reads === 1
+        ? boardTemplate
+        : { ...boardTemplate, signers: [...directors].reverse() },
+  })
   await f.consent(['a'], f.byTemplate)
   await eventually(async () =>
     assert.match(
@@ -445,7 +495,11 @@ test('directors are emailed their links, and a failure is shown', async t => {
       /Couldn’t email Director 2/,
     ),
   )
-  assert.deepEqual(mail, ['one@example.com'])
+  assert.deepEqual(
+    mail.map(({ to }) => to),
+    ['one@example.com'],
+  )
+  assert.match(mail[0]!.text, /https:\/\/sign\.example\.com\/d1\b/)
 })
 
 test('disconnecting counts an open consent, and abandoning frees its drafts', async t => {

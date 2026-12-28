@@ -56,11 +56,12 @@ export class DraftsService {
     drafts: readonly Draft[],
     request: BoardRequest,
   ): Promise<void> {
-    await this.api.requestApproval(
+    const saved = await this.api.requestApproval(
       drafts,
       request,
       this.capTable.loadedLedger().seq,
     )
+    if (saved) this.capTable.acceptPackage(saved.package, saved.seq)
     await this.refresh()
   }
 

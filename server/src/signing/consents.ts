@@ -19,6 +19,8 @@ export interface Director {
   email: string
 }
 
+export type DirectorLink = Director & { url: string }
+
 interface ConsentTemplate {
   signers: ({ id: string } & Director)[]
   /** StartEquity's value for each template field it fills, by the template field's ID. */
@@ -27,10 +29,10 @@ interface ConsentTemplate {
   left: { id: string; signer: string; fields: string[] }[]
 }
 
-const FIELD_NAMES: Record<string, 'company_name' | 'grants'> = {
-  'company name': 'company_name',
-  grants: 'grants',
-}
+const FIELD_NAMES = new Map<string, ConsentTemplate['fields'][string]>([
+  ['company name', 'company_name'],
+  ['grants', 'grants'],
+])
 
 /** Reads a template as a board consent, or says what to change in the service. */
 export function readConsentTemplate({
@@ -38,7 +40,9 @@ export function readConsentTemplate({
   signers,
 }: TemplateDetails): ConsentTemplate | { problem: string } {
   const directors: ConsentTemplate['signers'] = []
-  for (const { id, name, email } of signers) {
+  for (const { id, name, email, requiresSignature } of signers) {
+    if (requiresSignature === false)
+      return { problem: `Require a signature from ${name} in the template` }
     if (!email)
       return { problem: `Give ${name} an email address in the template` }
     if (directors.some(d => d.email.toLowerCase() === email.toLowerCase()))
@@ -55,13 +59,12 @@ export function readConsentTemplate({
     ]),
   )
   for (const { id, name, crops, signerId } of fields) {
-    const value =
-      FIELD_NAMES[
-        name
-          .trim()
-          .toLowerCase()
-          .replace(/[\s_-]+/g, ' ')
-      ]
+    const value = FIELD_NAMES.get(
+      name
+        .trim()
+        .toLowerCase()
+        .replace(/[\s_-]+/g, ' '),
+    )
     if (!value) {
       left.get(signerId)?.fields.push(name)
       continue
@@ -84,16 +87,27 @@ export function readConsentTemplate({
 
 const PAGE_LINES = 44
 const LINE_LENGTH = 70
-/** Whether the list fits a full-page field at Documenso's normal text size. DocuSeal shrinks a longer one. */
-export const fitsPage = (grants: string) =>
-  grants
+
+/** The Grants value, bounded for a full-page Documenso field at normal text size. */
+export function consentGrants(
+  pkg: Package,
+  drafts: readonly { id: string; fields: DraftValue }[],
+): { grants: string } | { problem: string } {
+  const grants = describeGrants(pkg, drafts)
+  const lines = grants
     .split('\n')
-    .reduce((lines, text) => lines + Math.ceil(text.length / LINE_LENGTH), 0) <=
-  PAGE_LINES
+    .reduce((total, text) => total + Math.ceil(text.length / LINE_LENGTH), 0)
+  return lines <= PAGE_LINES
+    ? { grants }
+    : {
+        problem:
+          'These grants are too long to list on one page. Send fewer at once.',
+      }
+}
 
 const signerKey = (signers: readonly Director[]) =>
   signers
-    .map(({ name, email }) => `${email.toLowerCase()} ${name}`)
+    .map(({ name, email }) => JSON.stringify([email.toLowerCase(), name]))
     .sort()
     .join('\n')
 
@@ -261,7 +275,7 @@ export function consentStore(db: DatabaseSync) {
          WHERE id = ?`,
       ).run(documentId, JSON.stringify(links), id)
     },
-    hasState: ({ id, state }: Consent) =>
+    hasState: ({ id, state }: Pick<Consent, 'id' | 'state'>) =>
       !!db
         .prepare('SELECT 1 FROM board_consent WHERE id = ? AND state = ?')
         .get(id, state),
@@ -309,8 +323,8 @@ export interface ConsentOptions {
     files: { name: string; bytes: Buffer }[],
     signedOn: string,
   ) => string | undefined
-  /** Emails each director their link, where the server can send mail. */
-  notify: (consent: Consent, issuer: string, links: SigningLink[]) => void
+  /** Emails each director only the link issued for their signer ID. */
+  notify: (consentId: number, issuer: string, links: DirectorLink[]) => void
 }
 
 /** What the signing service still has to be asked about each board consent (R-BOARD-4). */
@@ -358,32 +372,36 @@ export function consentJobs({
       throw new SigningError(
         'The template’s signers changed since you confirmed them. Stop this consent and send it again.',
       )
+    const document = consentGrants(now.pkg, now.drafts)
+    if ('problem' in document) throw new SigningError(document.problem)
     const issuer = now.pkg.issuer.legal_name
-    const values = {
-      company_name: issuer,
-      grants: describeGrants(now.pkg, now.drafts),
-    }
+    const values = { company_name: issuer, grants: document.grants }
+    const fields = Object.entries(reading.fields)
     await send(
       {
         template,
         reference: `Board consent ${consent.id}`,
         signers: reading.signers,
         values: Object.fromEntries(
-          Object.entries(reading.fields).map(([id, name]) => [
-            id,
-            values[name],
-          ]),
+          fields.map(([id, name]) => [id, values[name]]),
+        ),
+        wrapFields: fields.flatMap(([id, name]) =>
+          name === 'grants' ? [id] : [],
         ),
       },
       ({ id, links: urls }) => {
-        const links = reading.signers.map(({ id, name }) => ({
+        const links = reading.signers.map(({ id, name, email }) => ({
           name,
+          email,
           url: urls[id]!,
-          holder: false,
         }))
-        store.sent(consent.id, id, links)
-        const sent = store.find(consent.id)
-        if (sent?.state === 'pending') notify(sent, issuer, links)
+        store.sent(
+          consent.id,
+          id,
+          links.map(({ name, url }) => ({ name, url, holder: false })),
+        )
+        if (store.hasState({ id: consent.id, state: 'pending' }))
+          notify(consent.id, issuer, links)
       },
     )
   }

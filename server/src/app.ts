@@ -133,19 +133,19 @@ import {
 } from '@start-equity/engine/agreement-fields'
 import {
   approvalCovers,
-  describeGrants,
   grantTerms,
   type GrantTerms,
 } from '@start-equity/engine/board-consent'
 import {
+  consentGrants,
   consentJobs,
   consentStore,
-  fitsPage,
   isOut,
   readConsentTemplate,
   sameSigners,
   type Consent,
   type Director,
+  type DirectorLink,
   type DraftApproval,
 } from './signing/consents.ts'
 import { SigningError } from './signing/service.ts'
@@ -161,7 +161,6 @@ import {
   type Connection,
   type HostedSigning,
   type SigningDocument,
-  type SigningLink,
 } from './signing/store.ts'
 import {
   agreementContents,
@@ -347,8 +346,58 @@ const consentChanged = (res: Response, error: string) =>
 const isDirector = (value: unknown): value is Director =>
   !!value &&
   typeof value === 'object' &&
-  typeof (value as Director).name === 'string' &&
-  typeof (value as Director).email === 'string'
+  'name' in value &&
+  typeof value.name === 'string' &&
+  'email' in value &&
+  typeof value.email === 'string'
+
+interface ObservedDraft {
+  id: string
+  revision: number
+  approvedConsent: number | null
+}
+
+type BoardApprovalRequest = { basedOn: unknown; drafts: ObservedDraft[] } & (
+  | { kind: 'send'; template: string; signers: Director[] }
+  | { kind: 'record'; approvedOn: string; document: unknown }
+)
+
+const isObservedDraft = (value: unknown): value is ObservedDraft =>
+  !!value &&
+  typeof value === 'object' &&
+  'id' in value &&
+  typeof value.id === 'string' &&
+  'revision' in value &&
+  isDraftRevision(value.revision) &&
+  'approvedConsent' in value &&
+  (value.approvedConsent === null ||
+    (typeof value.approvedConsent === 'number' &&
+      Number.isSafeInteger(value.approvedConsent) &&
+      value.approvedConsent > 0))
+
+function boardApprovalRequest(req: Request): BoardApprovalRequest | undefined {
+  const { basedOn, drafts, template, signers, approvedOn, document } =
+    req.body ?? {}
+  if (
+    !Array.isArray(drafts) ||
+    !drafts.length ||
+    !drafts.every(isObservedDraft) ||
+    new Set(drafts.map(({ id }) => id)).size !== drafts.length
+  )
+    return undefined
+  if (template === undefined)
+    return isIsoDate(approvedOn)
+      ? { kind: 'record', basedOn, drafts, approvedOn, document }
+      : undefined
+  if (
+    typeof template === 'string' &&
+    Array.isArray(signers) &&
+    signers.length &&
+    signers.every(isDirector)
+  )
+    return { kind: 'send', basedOn, drafts, template, signers }
+  return undefined
+}
 
 /** Rolls back a closing whose pro forma changed under it. */
 class RoundConflict extends Error {}
@@ -366,6 +415,21 @@ const consentDocument = (
   md5,
   related_objects: [{ object_type: 'ISSUER', object_id: issuer.id }],
 })
+
+function recordDocumentAdds(
+  record: AuditRecord,
+  user: User | null,
+  packageSeq: number,
+  documents: readonly Document[],
+) {
+  for (const doc of documents)
+    record(user, {
+      action: 'document.added',
+      subject: String(doc.id),
+      label: documentName(doc),
+      packageSeq,
+    })
+}
 
 /** Runs a request to the signing service, or answers 422 with why it failed. */
 const askService = async <T>(
@@ -996,14 +1060,7 @@ export function createApp(
           label: issuance.custom_id,
           packageSeq: seq,
         })
-      for (const doc of attached.added) {
-        record(null, {
-          action: 'document.added',
-          subject: String(doc.id),
-          label: documentName(doc),
-          packageSeq: seq,
-        })
-      }
+      recordDocumentAdds(record, null, seq, attached.added)
       signing.finish(document, 'signed')
     })
     return undefined
@@ -1040,13 +1097,7 @@ export function createApp(
         label: signedOn,
         packageSeq: seq,
       })
-      for (const doc of attached.added)
-        record(null, {
-          action: 'document.added',
-          subject: String(doc.id),
-          label: documentName(doc),
-          packageSeq: seq,
-        })
+      recordDocumentAdds(record, null, seq, attached.added)
       consents.finish(
         consent,
         approved ? 'approved' : 'cancelled',
@@ -1059,13 +1110,12 @@ export function createApp(
   /** A failed email leaves the links for an admin to pass on. */
   const notifyDirectors = async (
     send: Mailer,
-    consent: Consent,
+    consentId: number,
     issuer: string,
-    links: readonly SigningLink[],
+    links: readonly DirectorLink[],
   ) => {
     const failed: string[] = []
-    for (const [index, { url }] of links.entries()) {
-      const { name, email } = consent.signers[index]!
+    for (const { name, email, url } of links) {
       try {
         await send(
           email,
@@ -1077,7 +1127,7 @@ export function createApp(
       }
     }
     consents.setNotice(
-      consent.id,
+      consentId,
       failed.length
         ? `Couldn’t email ${failed.join(', ')}. Pass on their links yourself.`
         : 'Each signer was emailed their link.',
@@ -1114,28 +1164,20 @@ export function createApp(
     return templateProblem(ledger.package, issuance, template)
   }
 
-  /** Where a draft with these fields stands with the board. */
-  const approvalOf = (pkg: Package, id: string, fields: DraftValue) => {
+  const approvalOf = (id: string, terms: GrantTerms) => {
     const approval = consents.approval(id)
     return (
       approval && {
         ...approval,
-        covered: approvalCovers(
-          approval.terms,
-          grantTerms(pkg, fields),
-          approval.approvedOn,
-        ),
+        covered: approvalCovers(approval.terms, terms, approval.approvedOn),
       }
     )
   }
 
-  /** The date of the board's approval, while it still covers the fields. */
-  const approvedDate = (pkg: Package, id: string, fields: DraftValue) => {
-    const approval = approvalOf(pkg, id, fields)
-    return approval?.state === 'approved' && approval.covered
+  const approvedDate = (approval: ReturnType<typeof approvalOf>) =>
+    approval?.state === 'approved' && approval.covered
       ? approval.approvedOn
       : null
-  }
 
   /** Ends an open consent for every draft in it, or an approval for this draft alone (R-BOARD-4). */
   const endApproval = (
@@ -1194,6 +1236,166 @@ export function createApp(
     }
   }
 
+  const reviewedConsentDrafts = (
+    { basedOn, drafts: chosen }: BoardApprovalRequest,
+    res: Response,
+  ) => {
+    const row = observedVersion(basedOn, res)
+    if (!row) return undefined
+    const saved = new Map(drafts.list().map(draft => [draft.id, draft]))
+    const grants: { id: string; fields: DraftValue; terms: GrantTerms }[] = []
+    const today = utcToday()
+    for (const { id, revision, approvedConsent } of chosen) {
+      const draft = saved.get(id)
+      if (
+        !draft ||
+        draft.revision !== revision ||
+        draft.lineage !== row.lineage
+      ) {
+        draftConflict(res)
+        return undefined
+      }
+      const { fields } = draft
+      const terms = grantTerms(row.package, fields)
+      const approval = approvalOf(id, terms)
+      if (approval && isOut(approval)) {
+        draftConflict(res)
+        return undefined
+      }
+      const existing =
+        approval && approvedDate(approval) ? approval.consentId : null
+      if (existing !== approvedConsent) {
+        consentChanged(res, 'This draft’s board approval has changed.')
+        return undefined
+      }
+      const prepared = prepareDraft(row.package, id, fields, today, null)
+      if ('problem' in prepared) {
+        const holder = row.package.stakeholders.find(
+          s => s.id === fields.stakeholder_id,
+        )?.name.legal_name
+        res.status(422).json({
+          error: `${fields.custom_id || holder || 'A draft'} isn’t ready: ${prepared.problem}`,
+        })
+        return undefined
+      }
+      grants.push({ id, fields, terms })
+    }
+    const label = `${grants.length} draft${grants.length === 1 ? '' : 's'}`
+    return { row, grants, label }
+  }
+
+  const sendBoardConsent = async (
+    request: Extract<BoardApprovalRequest, { kind: 'send' }>,
+    res: Response,
+    user: User,
+  ) => {
+    const { template, signers } = request
+    const connection = signing.connection()
+    const id = templateIdIn(connection, template)
+    if (!connection || id === undefined) {
+      res.status(422).json({
+        error: 'The template is no longer available. Choose another.',
+      })
+      return
+    }
+    const found = await askService(res, async () =>
+      reach(connection).template(id),
+    )
+    if (!found) return
+    const reading = readConsentTemplate(found.done)
+    if ('problem' in reading) {
+      res.status(422).json({ error: reading.problem })
+      return
+    }
+    if (!sameSigners(reading.signers, signers)) {
+      consentChanged(res, 'The template’s signers changed.')
+      return
+    }
+    if (signing.connection()?.id !== connection.id) {
+      signingConflict(res)
+      return
+    }
+    const selection = reviewedConsentDrafts(request, res)
+    if (!selection) return
+    const { row, grants, label } = selection
+    const document = consentGrants(row.package, grants)
+    if ('problem' in document) {
+      res.status(422).json({ error: document.problem })
+      return
+    }
+    audit.write(record => {
+      const directors = reading.signers.map(({ name, email }) => ({
+        name,
+        email,
+      }))
+      consents.request(row.lineage, template, directors, grants)
+      record(user, { action: 'board_consent.sent', label })
+    })
+    res.sendStatus(204)
+  }
+
+  const recordBoardApproval = (
+    request: Extract<BoardApprovalRequest, { kind: 'record' }>,
+    res: Response,
+    user: User,
+  ) => {
+    const { approvedOn, document } = request
+    if (approvedOn > utcToday()) {
+      res
+        .status(422)
+        .json({ error: 'The approval date can’t be in the future' })
+      return
+    }
+    const selection = reviewedConsentDrafts(request, res)
+    if (!selection) return
+    const { row, grants, label } = selection
+    let attached: ReturnType<typeof prepareDocuments> | undefined
+    if (document !== undefined) {
+      if (
+        !document ||
+        typeof document !== 'object' ||
+        !('name' in document) ||
+        typeof document.name !== 'string' ||
+        !('md5' in document) ||
+        typeof document.md5 !== 'string' ||
+        !files?.find(document.md5)
+      ) {
+        res.status(400).json({ error: 'Expected an uploaded document' })
+        return
+      }
+      attached = prepareDocuments(row.package, [
+        consentDocument(row.package, approvedOn, document.name, document.md5),
+      ])
+      if (attached.problem !== undefined) {
+        res.status(422).json({ error: attached.problem })
+        return
+      }
+    }
+    const version = audit.write(record => {
+      consents.record(row.lineage, approvedOn, grants)
+      const version = attached?.pkg && {
+        seq: saveVersion(
+          attached.pkg,
+          'Board approval recorded',
+          user.id,
+          false,
+        ),
+        package: attached.pkg,
+      }
+      record(user, {
+        action: 'board_consent.recorded',
+        label,
+        note: `Approved on ${approvedOn}`,
+        packageSeq: version?.seq,
+      })
+      if (version && attached?.added)
+        recordDocumentAdds(record, user, version.seq, attached.added)
+      return version
+    })
+    if (version) res.json(version)
+    else res.sendStatus(204)
+  }
+
   const {
     run: syncSigning,
     openDocuments,
@@ -1213,8 +1415,8 @@ export function createApp(
       today: utcToday,
       transact: change => transact(db, change),
       approve: approveConsent,
-      notify: (consent, issuer, links) => {
-        if (mailer) void notifyDirectors(mailer, consent, issuer, links)
+      notify: (consentId, issuer, links) => {
+        if (mailer) void notifyDirectors(mailer, consentId, issuer, links)
       },
     }),
   })
@@ -2646,14 +2848,7 @@ export function createApp(
           user.id,
           false,
         )
-        for (const doc of added) {
-          record(user, {
-            action: 'document.added',
-            subject: String(doc.id),
-            label: documentName(doc),
-            packageSeq,
-          })
-        }
+        recordDocumentAdds(record, user, packageSeq, added)
         return packageSeq
       })
       res.json({ seq, documents: added })
@@ -2930,24 +3125,28 @@ export function createApp(
       res.set('Cache-Control', 'no-store').json(
         drafts.list().map(({ lineage, ...draft }) => {
           const current = row !== undefined && lineage === row.lineage
+          const approval = current
+            ? approvalOf(draft.id, grantTerms(row.package, draft.fields))
+            : undefined
+          const approvedOn = approvedDate(approval)
           const prepared = current
             ? prepareDraft(
                 row.package,
                 draft.id,
                 draft.fields,
                 today,
-                approvedDate(row.package, draft.id, draft.fields),
+                approvedOn,
               )
             : { problem: 'Draft belongs to a previous cap table' }
-          const approval = current
-            ? approvalOf(row.package, draft.id, draft.fields)
-            : undefined
           return {
             ...draft,
             current,
             problem: 'problem' in prepared ? prepared.problem : null,
             board:
-              approval && (approval.covered || approval.state === 'declined')
+              approval &&
+              (isOut(approval) ||
+                approval.state === 'declined' ||
+                approvedOn !== null)
                 ? {
                     consentId: approval.consentId,
                     state: approval.state,
@@ -2976,7 +3175,7 @@ export function createApp(
         return
       }
       const { user } = req as Authed
-      const approval = approvalOf(row.package, edit.id, edit.fields)
+      const approval = approvalOf(edit.id, grantTerms(row.package, edit.fields))
       if (endsConsent(approval, !!approval?.covered, req.body.endConsent)) {
         consentChanged(res, 'This draft’s board approval has changed.')
         return
@@ -3035,7 +3234,7 @@ export function createApp(
       if (!edit) return
       const row = observedVersion(req.body.basedOn, res)
       if (!row) return
-      const approval = consents.approval(edit.id)
+      const approval = approvalOf(edit.id, grantTerms(row.package, edit.fields))
       if (approval && isOut(approval)) {
         res.status(409).json({
           error:
@@ -3043,7 +3242,7 @@ export function createApp(
         })
         return
       }
-      const approvedOn = approvedDate(row.package, edit.id, edit.fields)
+      const approvedOn = approvedDate(approval)
       if (approvedOn !== (req.body.approvedOn ?? null)) {
         consentChanged(res, 'This draft’s board approval has changed.')
         return
@@ -3319,164 +3518,17 @@ export function createApp(
       )
     })
     .post('/_api/board-consents', authenticate, admin, async (req, res) => {
-      const {
-        basedOn,
-        drafts: chosen,
-        template,
-        signers,
-        approvedOn,
-        document,
-      } = req.body ?? {}
-      const sending = template !== undefined
-      if (
-        !Array.isArray(chosen) ||
-        !chosen.length ||
-        chosen.some(
-          d => typeof d?.id !== 'string' || !isDraftRevision(d.revision),
-        ) ||
-        new Set(chosen.map(d => d.id)).size !== chosen.length ||
-        (sending
-          ? typeof template !== 'string' ||
-            !Array.isArray(signers) ||
-            !signers.length ||
-            !signers.every(isDirector)
-          : !isIsoDate(approvedOn))
-      ) {
+      const request = boardApprovalRequest(req)
+      if (!request) {
         res.status(400).json({
           error:
             'Expected drafts and either a template and its signers, or the date the board approved them',
         })
         return
       }
-      if (!sending && approvedOn > utcToday()) {
-        res
-          .status(422)
-          .json({ error: 'The approval date can’t be in the future' })
-        return
-      }
-      if (sending) {
-        const connection = signing.connection()
-        const id = templateIdIn(connection, template)
-        if (!connection || id === undefined) {
-          res.status(422).json({
-            error: 'The template is no longer available. Choose another.',
-          })
-          return
-        }
-        const found = await askService(res, async () =>
-          reach(connection).template(id),
-        )
-        if (!found) return
-        const reading = readConsentTemplate(found.done)
-        if ('problem' in reading) {
-          res.status(422).json({ error: reading.problem })
-          return
-        }
-        if (!sameSigners(reading.signers, signers)) {
-          consentChanged(res, 'The template’s signers changed.')
-          return
-        }
-        if (signing.connection()?.id !== connection.id) {
-          signingConflict(res)
-          return
-        }
-      }
-      const row = observedVersion(basedOn, res)
-      if (!row) return
-      const saved = new Map(drafts.list().map(draft => [draft.id, draft]))
-      const listed: { id: string; terms: GrantTerms }[] = []
-      const today = utcToday()
-      for (const { id, revision } of chosen) {
-        const draft = saved.get(id)
-        const approval = consents.approval(id)
-        if (
-          !draft ||
-          draft.revision !== revision ||
-          draft.lineage !== row.lineage ||
-          (approval && isOut(approval))
-        ) {
-          draftConflict(res)
-          return
-        }
-        const prepared = prepareDraft(
-          row.package,
-          id,
-          draft.fields,
-          today,
-          null,
-        )
-        if ('problem' in prepared) {
-          const holder = row.package.stakeholders.find(
-            s => s.id === draft.fields.stakeholder_id,
-          )?.name.legal_name
-          res.status(422).json({
-            error: `${draft.fields.custom_id || holder || 'A draft'} isn’t ready: ${prepared.problem}`,
-          })
-          return
-        }
-        listed.push({ id, terms: grantTerms(row.package, draft.fields) })
-      }
-      if (
-        sending &&
-        !fitsPage(
-          describeGrants(
-            row.package,
-            listed.map(({ id }) => ({ id, fields: saved.get(id)!.fields })),
-          ),
-        )
-      ) {
-        res.status(422).json({
-          error:
-            'These grants are too long to list on one page. Send fewer at once.',
-        })
-        return
-      }
-      let attached: ReturnType<typeof prepareDocuments> | undefined
-      if (!sending && document !== undefined) {
-        const { name, md5 } = document ?? {}
-        if (
-          typeof name !== 'string' ||
-          typeof md5 !== 'string' ||
-          !files?.find(md5)
-        ) {
-          res.status(400).json({ error: 'Expected an uploaded document' })
-          return
-        }
-        attached = prepareDocuments(row.package, [
-          consentDocument(row.package, approvedOn, name, md5),
-        ])
-        if (attached.problem !== undefined) {
-          res.status(422).json({ error: attached.problem })
-          return
-        }
-      }
       const { user } = req as Authed
-      audit.write(record => {
-        const grants = `${listed.length} draft${listed.length === 1 ? '' : 's'}`
-        if (sending) {
-          consents.request(row.lineage, template, signers, listed)
-          record(user, { action: 'board_consent.sent', label: grants })
-          return
-        }
-        consents.record(row.lineage, approvedOn, listed)
-        const seq =
-          attached?.pkg &&
-          saveVersion(attached.pkg, 'Board approval recorded', user.id, false)
-        record(user, {
-          action: 'board_consent.recorded',
-          label: grants,
-          note: `Approved on ${approvedOn}`,
-          packageSeq: seq,
-        })
-        for (const doc of attached?.added ?? [])
-          record(user, {
-            action: 'document.added',
-            subject: String(doc.id),
-            label: documentName(doc),
-            packageSeq: seq,
-          })
-      })
-      res.sendStatus(204)
+      if (request.kind === 'send') await sendBoardConsent(request, res, user)
+      else recordBoardApproval(request, res, user)
     })
     .delete('/_api/board-consents/:id', authenticate, admin, (req, res) => {
       const consent = consents.find(Number(req.params['id']))

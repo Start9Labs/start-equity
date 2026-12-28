@@ -130,6 +130,8 @@ export interface Draft {
   updatedAt: string
 }
 
+type ReviewedDraft = Pick<Draft, 'id' | 'revision' | 'board'>
+
 export interface DraftEdit {
   id: string
   /** Sends the vesting start even when unset. */
@@ -457,11 +459,12 @@ export abstract class ApiService {
     approvedOn: IsoDate | null,
   ): Promise<IssuedDraft>
   abstract boardConsents(): Promise<BoardConsent[]>
+  /** The committed ledger version when an approval attaches a document. */
   abstract requestApproval(
-    drafts: readonly { id: string; revision: number }[],
+    drafts: readonly ReviewedDraft[],
     request: BoardRequest,
     basedOn: number,
-  ): Promise<void>
+  ): Promise<CapTableVersion | undefined>
   /** Stops an open consent, or clears a refused one from its drafts. */
   abstract stopConsent(id: number): Promise<void>
   abstract signing(): Promise<Signing>
@@ -766,13 +769,17 @@ export class LiveApiService implements ApiService {
   }
 
   requestApproval(
-    drafts: readonly { id: string; revision: number }[],
+    drafts: readonly ReviewedDraft[],
     request: BoardRequest,
     basedOn: number,
-  ): Promise<void> {
+  ): Promise<CapTableVersion | undefined> {
     return this.call('POST', '/_api/board-consents', {
       ...request,
-      drafts: drafts.map(({ id, revision }) => ({ id, revision })),
+      drafts: drafts.map(({ id, revision, board }) => ({
+        id,
+        revision,
+        approvedConsent: board?.state === 'approved' ? board.consentId : null,
+      })),
       basedOn,
     })
   }

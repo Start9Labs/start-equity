@@ -5,6 +5,7 @@ import {
   draftTransactions,
   type DraftValue,
 } from './draft.ts'
+import { optionStockClass } from './ledger.ts'
 import { isOptionType, type IsoDate } from './ocf/index.ts'
 import { withTransactions, type Package } from './package.ts'
 import { describeVestingTerms } from './terms.ts'
@@ -41,6 +42,11 @@ export function grantTerms(pkg: Package, v: DraftValue): GrantTerms {
       return {
         ...common,
         ...planned,
+        stock_class_id:
+          optionStockClass(pkg.stockPlans, {
+            stockClassId: v.stock_class_id,
+            stockPlanId: v.stock_plan_id,
+          }) ?? '',
         compensation_type: v.compensation_type,
         expiration_date: v.expiration_date,
         early_exercisable: String(
@@ -93,8 +99,11 @@ export function describeGrant(pkg: Package, id: string, v: DraftValue): string {
     return text && `${before}${text.replace(/\.$/, '')}${after}`
   }
   const kinds = {
-    stock:
-      v.issuance_type === 'RSA' ? 'Restricted stock award' : 'Stock issuance',
+    stock: {
+      RSA: 'Restricted stock award',
+      FOUNDERS_STOCK: 'Founders’ stock',
+      '': 'Stock issuance',
+    }[v.issuance_type],
     equity_compensation: value('award_type'),
     convertible: value('safe_type'),
     warrant: 'Warrant',

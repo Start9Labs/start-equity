@@ -15,8 +15,13 @@ export interface TemplateDetails extends TemplateSummary {
     /** The service would cut a long value off without saying so. */
     crops: boolean
   }[]
-  /** Everyone who signs, by the role the template gives them. */
-  signers: { id: string; name: string; email: string | null }[]
+  /** Everyone who acts on the document. A signature is required unless marked otherwise. */
+  signers: {
+    id: string
+    name: string
+    email: string | null
+    requiresSignature?: false
+  }[]
 }
 
 export interface SendRequest {
@@ -28,6 +33,8 @@ export interface SendRequest {
   signers: { id: string; name: string; email: string }[]
   /** Values by the template's field IDs; the signer can't change them. */
   values: Record<string, string>
+  /** Fields that must wrap at their width even for one line of input. */
+  wrapFields?: readonly string[]
 }
 
 export interface SentDocument {

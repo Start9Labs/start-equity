@@ -13,6 +13,7 @@ import {
   type DraftValue,
 } from './draft.ts'
 import { referenceCompany as pkg } from './fixture/reference-company.ts'
+import { saveObject } from './objects.ts'
 import { assertValidOcf } from './ocf/validate.testing.ts'
 import { withTransactions } from './package.ts'
 
@@ -106,6 +107,25 @@ test('R-BOARD-2: only a change to a listed term ends an approval', () => {
     ),
     ['price', 'quantity'],
   )
+})
+
+test('R-BOARD-1, R-BOARD-2: an approval covers the class an award gets from its plan', () => {
+  const plan = { ...pkg.stockPlans[0]!, id: 'unused-plan' }
+  const draft = { ...option, stock_plan_id: plan.id }
+  const before = { ...pkg, stockPlans: [...pkg.stockPlans, plan] }
+  const { package: after } = saveObject(before, 'stockPlan', plan.id, {
+    stock_class_ids: 'cls-seed',
+  })
+  assert.match(
+    describeGrants(before, [{ id: 'a', fields: draft }]),
+    /shares of Common/,
+  )
+  const terms = grantTerms(before, draft)
+  const changed = grantTerms(after, draft)
+  assert.equal(terms['stock_class_id'], 'cls-common')
+  assert.equal(changed['stock_class_id'], 'cls-seed')
+  assert.ok(!approvalCovers(terms, changed, '2026-01-15'))
+  assert.deepEqual(changedTerms(terms, changed), ['stock class'])
 })
 
 test('R-BOARD-2: a draft approved late may take the approval date', () => {

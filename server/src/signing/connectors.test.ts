@@ -72,6 +72,12 @@ describe('documenso', () => {
         },
         { id: 2, name: 'Company', email: 'boss@example.com', role: 'SIGNER' },
         { id: 3, name: 'Lawyer', email: 'law@example.com', role: 'CC' },
+        {
+          id: 4,
+          name: 'Reviewer',
+          email: 'review@example.com',
+          role: 'APPROVER',
+        },
       ],
     }
     assert.deepEqual(await signing().template('envelope_t'), {
@@ -84,6 +90,12 @@ describe('documenso', () => {
       signers: [
         { id: '1', name: 'Holder', email: null },
         { id: '2', name: 'Company', email: 'boss@example.com' },
+        {
+          id: '4',
+          name: 'Reviewer',
+          email: 'review@example.com',
+          requiresSignature: false,
+        },
       ],
     })
     assert.equal(asked[0]!.key, 'key')
@@ -130,6 +142,7 @@ describe('documenso', () => {
         { id: 9, role: 'CC' },
       ],
     }
+    answers['POST /api/v2/envelope/field/update-many'] = { data: [] }
     answers['POST /api/v2/envelope/field/create-many'] = { data: [] }
     answers['POST /api/v2/envelope/distribute'] = {
       recipients: [
@@ -151,8 +164,16 @@ describe('documenso', () => {
       asked[1]!.body,
       /"prefillFields":\[\{"id":1,"type":"text","value":"Dev Patel"\}\]/,
     )
-    // The company sees the holder's values before the holder has signed.
-    assert.deepEqual(JSON.parse(asked[3]!.body), {
+    const locked = {
+      ...fieldMeta,
+      type: 'text',
+      readOnly: true,
+      required: false,
+    }
+    assert.deepEqual(JSON.parse(asked[3]!.body).data, [
+      { id: 9, type: 'TEXT', fieldMeta: locked },
+    ])
+    assert.deepEqual(JSON.parse(asked[4]!.body), {
       envelopeId: 'envelope_d',
       data: [
         {
@@ -163,17 +184,21 @@ describe('documenso', () => {
           positionY: 20,
           width: 30,
           height: 5,
-          fieldMeta,
+          fieldMeta: locked,
         },
       ],
     })
-    assert.match(asked[4]!.body, /"distributionMethod":"NONE"/)
+    assert.match(asked[5]!.body, /"distributionMethod":"NONE"/)
   })
 
-  test('wraps a list instead of letting it run off the page', async () => {
+  test('wraps a designated field even with one grant', async () => {
     answers['GET /api/v2/envelope/envelope_t'] = sendTemplate
     answers['POST /api/v2/envelope/use'] = { id: 'envelope_d' }
-    const fieldMeta = { label: 'Holder name', overflow: 'auto', text: 'a\nb' }
+    const fieldMeta = {
+      label: 'Holder name',
+      overflow: 'crop',
+      text: 'One grant in a single line',
+    }
     answers['GET /api/v2/envelope/envelope_d'] = {
       fields: [{ id: 9, type: 'TEXT', recipientId: 7, fieldMeta }],
       recipients: [{ id: 7, role: 'SIGNER' }],
@@ -186,13 +211,20 @@ describe('documenso', () => {
       template: await signing().template('envelope_t'),
       reference: 'OPT-1',
       signers,
-      values: { 1: 'a\nb' },
+      values: { 1: fieldMeta.text },
+      wrapFields: ['1'],
     })
     assert.deepEqual(JSON.parse(asked[3]!.body).data, [
       {
         id: 9,
         type: 'TEXT',
-        fieldMeta: { ...fieldMeta, overflow: 'vertical' },
+        fieldMeta: {
+          ...fieldMeta,
+          type: 'text',
+          readOnly: true,
+          required: false,
+          overflow: 'vertical',
+        },
       },
     ])
   })
@@ -245,6 +277,31 @@ describe('docuseal', () => {
       { name: 'Signature', type: 'signature', submitter_uuid: 'a' },
     ],
   }
+
+  test('a template role requires a signature only with an unconditional required signature field', async () => {
+    answers['GET /api/templates/1'] = {
+      ...template,
+      schema: [{ attachment_uuid: 'document' }],
+      fields: [
+        ...template.fields,
+        {
+          type: 'signature',
+          submitter_uuid: 'a',
+          required: true,
+          areas: [{ attachment_uuid: 'document' }],
+        },
+        {
+          type: 'signature',
+          submitter_uuid: 'b',
+          required: false,
+          areas: [{ attachment_uuid: 'document' }],
+        },
+      ],
+    }
+    const { signers } = await signing().template('1:tpl')
+    assert.equal(signers[0]?.requiresSignature, undefined)
+    assert.equal(signers[1]?.requiresSignature, false)
+  })
 
   test('sends fields and returns links by template signer UUID', async () => {
     answers['GET /api/templates?limit=100&folder=StartEquity'] = {
