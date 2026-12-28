@@ -17,9 +17,11 @@ import type { Ledger, SigningContext, SigningJob } from './sync.ts'
 export interface Signer {
   name: string
   email: string
+  /** Present only when the reviewed template had no email for this signer. */
+  enteredEmail?: true
 }
 
-export type SignerLink = Signer & { url: string }
+export type SignerLink = Pick<Signer, 'name' | 'email'> & { url: string }
 
 interface ConsentTemplate {
   /** The template may leave a signer's email address to whoever sends it. */
@@ -41,7 +43,8 @@ export function readConsentTemplate({
   signers,
 }: TemplateDetails): ConsentTemplate | { problem: string } {
   const found: ConsentTemplate['signers'] = []
-  for (const { id, name, email, requiresSignature } of signers) {
+  for (const { id, name, email: address, requiresSignature } of signers) {
+    const email = address?.trim() || null
     if (requiresSignature === false)
       return { problem: `Require a signature from ${name} in the template` }
     if (
@@ -113,30 +116,29 @@ export function consentGrants(
       }
 }
 
-/** The template's signers with the confirmed email addresses, or undefined when they aren't the ones confirmed. */
+/** Resolves confirmed recipients only while the template's signer names and addresses match. */
 export function confirmedSigners(
   signers: ConsentTemplate['signers'],
   confirmed: readonly Signer[],
 ): ({ id: string } & Signer)[] | undefined {
-  const left = [...confirmed]
-  const emails = new Map<string, string>()
-  // A signer with an address in the template claims its own entry before one without can.
-  for (const { id, name, email } of [
-    ...signers.filter(s => s.email),
-    ...signers.filter(s => !s.email),
-  ]) {
-    const at = left.findIndex(
-      c =>
-        c.name === name &&
-        (!email || c.email.toLowerCase() === email.toLowerCase()),
-    )
-    if (at < 0) return undefined
-    emails.set(id, email ?? left[at]!.email)
-    left.splice(at, 1)
+  if (confirmed.length !== signers.length) return undefined
+  const key = (name: string, templateEmail: string | null) =>
+    JSON.stringify([name, templateEmail?.trim().toLowerCase() ?? null])
+  const bySigner = new Map(
+    confirmed.map(s => [key(s.name, s.enteredEmail ? null : s.email), s]),
+  )
+  const resolved: ({ id: string } & Signer)[] = []
+  for (const { id, name, email } of signers) {
+    const reviewed = bySigner.get(key(name, email))
+    if (!reviewed) return undefined
+    resolved.push({
+      id,
+      name,
+      email: email ?? reviewed.email.trim(),
+      ...(reviewed.enteredEmail && { enteredEmail: true as const }),
+    })
   }
-  return left.length
-    ? undefined
-    : signers.map(({ id, name }) => ({ id, name, email: emails.get(id)! }))
+  return resolved
 }
 
 export interface Consent {
@@ -405,7 +407,7 @@ export function consentJobs({
       {
         template,
         reference: `Board consent ${consent.id}`,
-        signers,
+        signers: signers.map(({ id, name, email }) => ({ id, name, email })),
         values: Object.fromEntries(
           fields.map(([id, name]) => [id, values[name]]),
         ),

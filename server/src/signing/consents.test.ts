@@ -337,22 +337,24 @@ test('R-BOARD-4: whoever sends a consent gives the email addresses its template 
     ],
   }
   await f.save('a', option)
-  const send = (emails: string[], status = 0) =>
+  const send = (entered: string, fixed: string, status = 0) =>
     f.consent(
       ['a'],
       {
         template: f.template,
-        signers: emails.map(email => ({ name: one.name, email })),
+        signers: [
+          { name: one.name, email: fixed },
+          { name: one.name, email: entered, enteredEmail: true },
+        ],
       },
       status,
     )
-  await send(['', two.email], 422)
-  await send(['nobody', two.email], 422)
-  await send(['TWO@example.com', two.email], 422)
-  await send(['three@example.com', 'four@example.com'], 409)
-  await send([two.email], 409)
+  await send('', two.email, 422)
+  await send('nobody', two.email, 422)
+  await send('TWO@example.com', two.email, 422)
+  await send('three@example.com', 'four@example.com', 409)
   assert.deepEqual(await f.open(), [])
-  await send([two.email, ' three@example.com '])
+  await send(' three@example.com ', two.email)
   await eventually(async () =>
     assert.equal((await f.open())[0]?.state, 'pending'),
   )
@@ -527,6 +529,28 @@ test('an unfinished draft can’t go to the board, and signers changed since sto
       ++reads > 1
         ? { ...boardTemplate, signers: directors.slice(0, 1) }
         : boardTemplate,
+  })
+  await f.consent(['a'], f.byTemplate)
+  await eventually(async () =>
+    assert.match((await f.open())[0]?.problem ?? '', /signers changed/),
+  )
+  assert.equal(f.sent.size, 0)
+})
+
+test('R-BOARD-4: removing a template address invalidates confirmation before queueing and dispatch', async t => {
+  const f = await fixture(t)
+  await f.save('a', option)
+  const withoutAddress = {
+    ...boardTemplate,
+    signers: [{ ...directors[0]!, email: null }, directors[1]!],
+  }
+  f.state.template = withoutAddress
+  await f.consent(['a'], f.byTemplate, 409)
+  assert.deepEqual(await f.open(), [])
+
+  let reads = 0
+  Object.defineProperty(f.state, 'template', {
+    get: () => (++reads === 1 ? boardTemplate : withoutAddress),
   })
   await f.consent(['a'], f.byTemplate)
   await eventually(async () =>

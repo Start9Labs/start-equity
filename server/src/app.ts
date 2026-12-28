@@ -349,7 +349,8 @@ const isSigner = (value: unknown): value is Signer =>
   'name' in value &&
   typeof value.name === 'string' &&
   'email' in value &&
-  typeof value.email === 'string'
+  typeof value.email === 'string' &&
+  (!('enteredEmail' in value) || value.enteredEmail === true)
 
 interface ObservedDraft {
   id: string
@@ -1307,9 +1308,7 @@ export function createApp(
       res.status(422).json({ error: reading.problem })
       return
     }
-    const approvers = confirmedSigners(reading.signers, signers)?.map(
-      ({ name, email }) => ({ name, email: email.trim() }),
-    )
+    const approvers = confirmedSigners(reading.signers, signers)
     if (!approvers) {
       consentChanged(res, 'The template’s signers changed.')
       return
@@ -1343,7 +1342,16 @@ export function createApp(
       return
     }
     audit.write(record => {
-      consents.request(row.lineage, template, approvers, grants)
+      consents.request(
+        row.lineage,
+        template,
+        approvers.map(({ name, email, enteredEmail }) => ({
+          name,
+          email,
+          enteredEmail,
+        })),
+        grants,
+      )
       record(user, {
         action: 'board_consent.sent',
         label,
@@ -3524,7 +3532,7 @@ export function createApp(
                 }) => ({
                   id,
                   state,
-                  signers,
+                  signers: signers.map(({ name, email }) => ({ name, email })),
                   links,
                   signed,
                   problem,

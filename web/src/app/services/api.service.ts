@@ -115,7 +115,10 @@ export interface BoardConsent {
 
 /** How the board approves drafts: by signing a template, or already, elsewhere. */
 export type BoardRequest =
-  | { template: string; signers: { name: string; email: string }[] }
+  | {
+      template: string
+      signers: { name: string; email: string; enteredEmail?: true }[]
+    }
   | { approvedOn: IsoDate; document?: { name: string; md5: string } }
 
 /** A saved draft and whether it can be issued on the current cap table. */

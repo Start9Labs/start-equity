@@ -75,15 +75,17 @@ import { SigningService } from '../../services/signing.service'
           />
           @for (name of unaddressed(); track name) {
             @let control = emails().controls[$index]!;
-            <tui-textfield>
-              <label tuiLabel>{{ name }}’s email</label>
-              <input
-                tuiInput
-                type="email"
-                autocomplete="email"
-                [formControl]="control"
-              />
-            </tui-textfield>
+            <label tuiLabel>
+              {{ name }}’s email
+              <tui-textfield>
+                <input
+                  tuiInput
+                  type="email"
+                  autocomplete="email"
+                  [formControl]="control"
+                />
+              </tui-textfield>
+            </label>
             <tui-error [formControl]="control" />
           }
           @if (picker.signers(); as signers) {
@@ -218,10 +220,9 @@ class BoardApproval {
     source: () => this.picker()?.signers(),
     computation: () => false,
   })
-  /** Signers the template has no email address for. */
   protected readonly unaddressed = computed(() =>
     (this.picker()?.signers() ?? [])
-      .filter(({ email }) => !email)
+      .filter(({ email }) => email === null)
       .map(({ name }) => name),
   )
   protected readonly emails = computed(
@@ -250,10 +251,15 @@ class BoardApproval {
     const entered = this.entered()
     return this.picker()
       ?.signers()
-      ?.map(({ name, email }) => ({
-        name,
-        email: email ?? entered[names.indexOf(name)] ?? '',
-      }))
+      ?.map(({ name, email }) =>
+        email === null
+          ? {
+              name,
+              email: entered[names.indexOf(name)] ?? '',
+              enteredEmail: true as const,
+            }
+          : { name, email },
+      )
   })
   /** Signers who receive one of these grants. */
   protected readonly own = computed(() => {
