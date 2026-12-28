@@ -165,6 +165,7 @@ describe('documents', () => {
       reader,
     )
     assert.equal(download.status, 200)
+    assert.equal(download.headers.get('cache-control'), 'no-store')
     assert.match(
       download.headers.get('content-disposition')!,
       /attachment; filename="grant.pdf"/,

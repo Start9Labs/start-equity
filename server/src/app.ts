@@ -102,6 +102,7 @@ import {
   setEmail,
   setEmailPreferences,
   signIn,
+  signInName,
   signOut,
   signOutOthers,
   SSO_SESSION_MS,
@@ -543,7 +544,7 @@ export function createApp(
   } = {},
 ) {
   const files = documentsDir === undefined ? undefined : fileStore(documentsDir)
-  const attempts = new Map<string, { count: number; reset: number }>()
+  const attempts = new Map<string, { names: string[]; reset: number }>()
   const drafts = draftStore(db)
   const signing = signingStore(db)
   const consents = consentStore(db)
@@ -554,21 +555,26 @@ export function createApp(
   const audit = auditLog(db)
   const canonicalOrigin = configuredOrigin(publicOrigin)
 
-  const nextAttempt = (key: string) => {
+  const nextAttempt = (key: string, name = '') => {
     const now = Date.now()
-    const entry = attempts.get(key)
-    if (!entry || entry.reset <= now)
-      return { count: 1, reset: now + WINDOW_MS }
-    if (entry.count < ATTEMPTS) return { ...entry, count: entry.count + 1 }
+    for (const [expired, { reset }] of attempts)
+      if (reset <= now) attempts.delete(expired)
+    const { names, reset } = attempts.get(key) ?? {
+      names: [],
+      reset: now + WINDOW_MS,
+    }
+    if (names.length < ATTEMPTS) return { names: [...names, name], reset }
   }
 
+  /** Success forgives the key's failures against `name` alone. */
   const attemptPassword = <T>(
     key: string,
     res: Response,
     rejected: { status: 401 | 403; error: string },
     verify: () => T | undefined,
+    name = '',
   ): T | undefined => {
-    const attempt = nextAttempt(key)
+    const attempt = nextAttempt(key, name)
     if (!attempt) {
       res.status(429).json({ error: 'Too many attempts; try again later' })
       return
@@ -579,7 +585,9 @@ export function createApp(
       res.status(rejected.status).json({ error: rejected.error })
       return
     }
-    attempts.delete(key)
+    const names = attempt.names.filter(failed => failed !== name)
+    if (names.length) attempts.set(key, { ...attempt, names })
+    else attempts.delete(key)
     return result
   }
 
@@ -1650,6 +1658,9 @@ export function createApp(
     next()
   }
 
+  const publicJson = express.json()
+  const adminJson = express.json({ limit: '10mb' })
+
   const app = express()
     .set('trust proxy', 'loopback, linklocal, uniquelocal')
     // StartOS and LAN installs serve over plain HTTP, where an upgrade would break every asset.
@@ -1665,6 +1676,10 @@ export function createApp(
           res.statusCode !== 206 && compression.filter(req, res),
       }),
     )
+    .use('/_api', (_req, res, next) => {
+      res.set('Cache-Control', 'no-store')
+      next()
+    })
     // A browser names the page that sent a write; one from another site is refused.
     .use('/_api', (req, res, next) => {
       const origin = req.headers.origin
@@ -1697,7 +1712,14 @@ export function createApp(
         res.json(files.put(req.body))
       },
     )
-    .use(express.json({ limit: '10mb' }))
+    .use('/_api', (req, res, next) => {
+      const token = cookieToken(req)
+      const parse =
+        token && userForToken(db, token)?.role === 'admin'
+          ? adminJson
+          : publicJson
+      parse(req, res, next)
+    })
     .use('/_api', (req, res, next) => {
       // Any change may outdate a document, or end the need for one.
       if (req.method !== 'GET')
@@ -1719,6 +1741,8 @@ export function createApp(
           typeof username === 'string' && typeof password === 'string'
             ? signIn(db, username, password)
             : undefined,
+        // A hash bounds what a name of any length costs to keep.
+        typeof username === 'string' ? tokenHash(signInName(username)) : '',
       )
       if (!result) return
       setSession(req, res, result.token)
@@ -1809,7 +1833,7 @@ export function createApp(
           return
         }
         accounts.loggedOut(logout)
-        res.set('Cache-Control', 'no-store').sendStatus(200)
+        res.sendStatus(200)
       },
     )
     .post('/_api/sign-in-links', async (req, res) => {
@@ -1846,7 +1870,7 @@ export function createApp(
           .json({ error: 'This link has expired or was already used' })
         return
       }
-      res.set('Cache-Control', 'no-store').json({ username: user.username })
+      res.json({ username: user.username })
     })
     .post('/_api/sign-in-links/:token', (req, res) => {
       const result = takeSignInLink(db, req.params['token'] ?? '')
@@ -1893,7 +1917,7 @@ export function createApp(
       if (!emailed) discardInvitation(db, link.token)
     })
     .get('/_api/session', authenticate, (req, res) => {
-      res.set('Cache-Control', 'no-store').json({
+      res.json({
         ...sessionUser((req as Authed).user),
         ...((req as Authed).viewing && { viewing: true }),
       })
@@ -1909,7 +1933,7 @@ export function createApp(
         res.status(403).json({ error: 'Stop viewing to see your account' })
         return
       }
-      res.set('Cache-Control', 'no-store').json({
+      res.json({
         ...sessionUser(user),
         pendingEmail: pendingEmail(db, user.id),
         emailPreferences: emailPreferences(db, user.id),
@@ -2107,7 +2131,7 @@ export function createApp(
         return
       }
       const row = latest()
-      res.set('Cache-Control', 'no-store').json({
+      res.json({
         seq: row?.seq ?? null,
         lineage: row?.lineage ?? null,
         savedAt: row?.created_at ?? null,
@@ -2136,9 +2160,7 @@ export function createApp(
         const own = row && ownStakeholder(user, row.lineage)
         const view =
           row && own != null ? holderEquity(row.package, own, asOf) : null
-        res
-          .set('Cache-Control', 'no-store')
-          .json(row && view ? { ...view, seq: row.seq } : null)
+        res.json(row && view ? { ...view, seq: row.seq } : null)
       } catch {
         res
           .status(422)
@@ -2244,7 +2266,6 @@ export function createApp(
       const { user } = req as Authed
       const row = latest()
       const own = row && ownStakeholder(user, row.lineage)
-      res.set('Cache-Control', 'no-store')
       if (!row || own == null) {
         res.json([])
         return
@@ -2268,9 +2289,7 @@ export function createApp(
       const { user } = req as Authed
       const row = latest()
       const own = row && ownStakeholder(user, row.lineage)
-      res
-        .set('Cache-Control', 'no-store')
-        .json(row && own != null ? exercises.list(row.lineage, own) : [])
+      res.json(row && own != null ? exercises.list(row.lineage, own) : [])
     })
     .post('/_api/my-equity/exercises', authenticate, (req, res) => {
       const { user } = req as Authed
@@ -2375,9 +2394,7 @@ export function createApp(
         res.status(403).json({ error: 'Only an admin or viewer can see these' })
         return
       }
-      res
-        .set('Cache-Control', 'no-store')
-        .json(row ? exercises.list(row.lineage) : [])
+      res.json(row ? exercises.list(row.lineage) : [])
     })
     .post('/_api/exercises/:id/approve', authenticate, admin, (req, res) => {
       const { basedOn, date, customId, consideration = '' } = req.body ?? {}
@@ -2867,7 +2884,7 @@ export function createApp(
           shortenedExpirations: shortenedExpirations(db, row.lineage, id),
           amendedGrantTerms: amendedIsoGrantTerms(db, row.lineage),
         })
-        res.set('Cache-Control', 'no-store').json(isoView(report))
+        res.json(isoView(report))
       } catch (error) {
         if (!(error instanceof EngineError)) throw error
         res
@@ -2905,14 +2922,10 @@ export function createApp(
         res.status(404).json({ error: 'No such security of yours' })
         return
       }
-      res
-        .set('Cache-Control', 'no-store')
-        .json(audit.securityChanges(id, row?.lineage ?? 0, holder))
+      res.json(audit.securityChanges(id, row?.lineage ?? 0, holder))
     })
     .get('/_api/activity', authenticate, admin, (_req, res) => {
-      res
-        .set('Cache-Control', 'no-store')
-        .json({ lineage: lineageStart(), entries: audit.activity() })
+      res.json({ lineage: lineageStart(), entries: audit.activity() })
     })
     .post('/_api/documents', authenticate, admin, (req, res) => {
       const { basedOn, documents } = req.body ?? {}
@@ -3054,10 +3067,7 @@ export function createApp(
         res.status(404).json({ error: 'No such document' })
         return
       }
-      res
-        .set('Cache-Control', 'private, no-store')
-        .attachment(documentName(doc) || id)
-        .sendFile(path)
+      res.attachment(documentName(doc) || id).sendFile(path)
     })
     .put(
       '/_api/repurchase-terms/:subject/:id',
@@ -3221,7 +3231,7 @@ export function createApp(
     .get('/_api/drafts', authenticate, admin, (_req, res) => {
       const row = latest()
       const today = utcToday()
-      res.set('Cache-Control', 'no-store').json(
+      res.json(
         drafts.list().map(({ lineage, ...draft }) => {
           const current = row !== undefined && lineage === row.lineage
           const approval = current
@@ -3392,7 +3402,7 @@ export function createApp(
       const viewFor = signingView(row, utcToday(), amendmentOf)
       const open = openDocuments()
       const target = hostedConnection(hostedSigning, connection)
-      res.set('Cache-Control', 'no-store').json({
+      res.json({
         service: connection && {
           id: connection.id,
           kind: connection.kind,
@@ -3587,7 +3597,7 @@ export function createApp(
     )
     .get('/_api/board-consents', authenticate, admin, (_req, res) => {
       const row = latest()
-      res.set('Cache-Control', 'no-store').json(
+      res.json(
         row
           ? consents
               .open(row.lineage)
@@ -3690,7 +3700,7 @@ export function createApp(
       const amendment = amendmentOf(row, issuance)
       const security =
         amendment && snapshot(row.package, utcToday()).securities.get(id)
-      res.set('Cache-Control', 'no-store').json(
+      res.json(
         amendment
           ? {
               agreed: amendment.agreed,
@@ -3719,7 +3729,7 @@ export function createApp(
         document && signingView(row, utcToday(), amendmentOf)(document)
       const url = holderSigningUrl(view?.links ?? null)
       const mismatch = !!compareSignedTerms(row, issuance)?.changes.length
-      res.set('Cache-Control', 'no-store').json(
+      res.json(
         document && view
           ? {
               state: view.state,
@@ -3784,7 +3794,7 @@ export function createApp(
         capTableConflict(res)
         return
       }
-      res.set('Cache-Control', 'no-store').json(
+      res.json(
         rounds.list().map(({ lineage, ...round }) => ({
           ...round,
           current: lineage === row.lineage,

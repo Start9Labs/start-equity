@@ -41,6 +41,9 @@ export const hashPassword = (password: string): string => {
   return `scrypt$${N}$${R}$${P}$${salt.toString('base64')}$${hash.toString('base64')}`
 }
 
+/** Checked when an account has no password, so that sign-in takes as long as when it has one. */
+const NO_PASSWORD_HASH = `scrypt$${N}$${R}$${P}$${Buffer.alloc(16).toString('base64')}$${Buffer.alloc(64).toString('base64')}`
+
 export const verifyPassword = (
   password: string,
   stored: string | null,
@@ -147,20 +150,29 @@ export const startSession = (
   return token
 }
 
+/** The stored form of a typed username. */
+export const signInName = (username: string): string => {
+  const name = username.trim()
+  return name.startsWith(SSO_USERNAME_PREFIX) ? name : name.toLowerCase()
+}
+
 /** A new session token for the user the credentials name, or undefined. An invited user's username is their email. */
 export function signIn(
   db: DatabaseSync,
   username: string,
   password: string,
 ): { token: string; user: User } | undefined {
-  const name = username.trim()
   const row = db
     .prepare(
       `SELECT ${USER_COLUMNS}, password_hash FROM user WHERE username = ?`,
     )
-    .get(name.startsWith(SSO_USERNAME_PREFIX) ? name : name.toLowerCase()) as
+    .get(signInName(username)) as
     (User & { password_hash: string | null }) | undefined
-  if (!row || !verifyPassword(password, row.password_hash)) return undefined
+  const verified = verifyPassword(
+    password,
+    row?.password_hash ?? NO_PASSWORD_HASH,
+  )
+  if (!row?.password_hash || !verified) return undefined
   const { password_hash: _, ...user } = row
   return { token: startSession(db, user.id), user }
 }
