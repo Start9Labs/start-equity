@@ -72,6 +72,27 @@ export function grantTerms(pkg: Package, v: DraftValue): GrantTerms {
   }
 }
 
+/** The holders of these drafts who also sign their consent, as far as email addresses tell. */
+export function approvesOwnGrant(
+  pkg: Package,
+  drafts: readonly Pick<DraftValue, 'stakeholder_id'>[],
+  signers: readonly { email: string }[],
+): string[] {
+  const key = (email: string) => email.trim().toLowerCase()
+  const signing = new Set(signers.map(({ email }) => key(email)))
+  const holders = new Set(drafts.map(d => d.stakeholder_id))
+  return pkg.stakeholders
+    .filter(
+      ({ id, contact_info, primary_contact }) =>
+        holders.has(id) &&
+        [
+          ...(contact_info?.emails ?? []),
+          ...(primary_contact?.emails ?? []),
+        ].some(({ email_address }) => signing.has(key(email_address))),
+    )
+    .map(({ name }) => name.legal_name)
+}
+
 /** Whether the board's approval still covers the draft (R-BOARD-2). Without a date it hasn't approved yet. */
 export function approvalCovers(
   approved: Readonly<GrantTerms>,

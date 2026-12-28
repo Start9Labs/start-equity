@@ -15,7 +15,7 @@ import type { BoardConsent } from '../../services/api.service'
 import { DraftsService } from '../../services/drafts.service'
 import { draftName } from './labels'
 
-/** Each consent the board hasn't finished signing, with its links and what to do next. */
+/** Each consent not everyone has signed, with its links and what to do next. */
 @Component({
   selector: 'app-board-consents',
   template: `

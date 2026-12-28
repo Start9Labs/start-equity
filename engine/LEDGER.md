@@ -825,7 +825,7 @@ its issue date, and only that change of date keeps the approval.
 approval date, never earlier than it. Without one it issues with none.
 (`draftIssuance`, draft.ts)
 
-**R-BOARD-4.** A consent requires a signature from every director, on terms
+**R-BOARD-4.** A consent requires a signature from everyone its template names, on terms
 none can edit. The approval is dated the day the last of them signed. A draft
 can't be issued while its consent is out. Saving a change to its listed terms,
 deleting it, or stopping the consent ends it for every draft in it; so does one

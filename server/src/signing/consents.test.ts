@@ -250,7 +250,7 @@ test('a consent template names its directors and a Grants field', () => {
     },
     /Two signers/,
   )
-  problem({ signers: [] }, /signer for each director/)
+  problem({ signers: [] }, /signer for everyone/)
   problem(
     {
       signers: [directors[0]!, { ...directors[1]!, requiresSignature: false }],
@@ -279,6 +279,12 @@ test('R-BOARD-4, R-BOARD-5: everyone signs, then an admin issues with the approv
   await f.consent(['a', 'b'], f.byTemplate)
   await eventually(async () =>
     assert.equal((await f.open())[0]?.state, 'pending'),
+  )
+  const { entries }: { entries: { action: string; note: string | null }[] } =
+    await f.call('GET', '/activity')
+  assert.equal(
+    entries.find(({ action }) => action === 'board_consent.sent')?.note,
+    '“Board consent”, to Director 1 (one@example.com), Director 2 (two@example.com)',
   )
   const { request } = f.sent.get('doc1')!
   assert.equal(request.values['f1'], referenceCompany.issuer.legal_name)
@@ -375,7 +381,7 @@ test('R-BOARD-2: a draft approved after its issue date takes the approval date',
   const earlier = { ...option, date: addDays(today, -5) }
   await f.save('a', earlier)
   await f.consent(['a'], { approvedOn: today })
-  assert.match((await f.row('a')).problem!, /The board approved it on/)
+  assert.match((await f.row('a')).problem!, /It was approved on/)
   await f.issue('a', earlier, today, 422)
   await f.save('a', option)
   assert.equal((await f.row('a')).problem, null)

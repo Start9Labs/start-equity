@@ -346,7 +346,7 @@ export function draftIssuance(
   if (problem !== undefined) throw new EngineError(problem)
   if (approvedOn && v.date < approvedOn)
     throw new EngineError(
-      `The board approved it on ${approvedOn}. Set the issue date to that day.`,
+      `It was approved on ${approvedOn}. Set the issue date to that day.`,
     )
   const custom_id =
     v.custom_id || suggestedCustomId(pkg, v.kind, v.stock_class_id)
