@@ -7,6 +7,7 @@ import {
   SSO_USERNAME_PREFIX,
   startSession,
   USER_COLUMNS,
+  userForSessionHash,
   type User,
 } from './auth.ts'
 import { transact } from './db.ts'
@@ -20,9 +21,20 @@ import {
 export const SSO_PENDING_MS = 10 * 60_000
 
 export type SsoRefusal =
-  'no-access' | 'conflict' | 'unverified' | 'expired' | 'signed-out'
+  | 'no-access'
+  | 'conflict'
+  | 'unverified'
+  | 'other-account'
+  | 'lower-role'
+  | 'expired'
+  | 'signed-out'
 
-export type PendingSignIn = { logoutCursor: number; expiresAt: string }
+export type PendingSignIn = {
+  logoutCursor: number
+  expiresAt: string
+  /** Null for sign-in. Linking requires this session to be live in the write transaction. */
+  sessionHash: string | null
+}
 
 const logoutTargets = (sub: string, sid: string) =>
   `(sso_logout.sub IS NULL OR sso_logout.sub = ${sub}) AND
@@ -69,21 +81,27 @@ export function ssoAccounts(
       )
       .get(...values) as (User & { ssoIssuer: string | null }) | undefined
 
+  const firstSignInAccount = (issuer: string, email: SsoSignIn['email']) => {
+    if (!email) return undefined
+    const existing = account('username = ?', email.address)
+    if (existing && !email.verified) return 'unverified' as const
+    if (existing?.ssoIssuer === issuer) return 'conflict' as const
+    return existing
+  }
+
   /** A refused first sign-in preserves existing credentials and sessions. */
   const admit = (
     settings: SsoSettings,
     issuer: string,
     identity: SsoSignIn,
+    connecting: User | null,
     record: AuditRecord,
   ): { user: User; role: User['role'] } | SsoRefusal => {
     const { sub, email } = identity
-    const verifiedEmail = email?.verified ? email.address : undefined
     const linked = account('sso_issuer = ? AND sso_sub = ?', issuer, sub)
-    const byEmail =
-      !linked && email ? account('username = ?', email.address) : undefined
-    if (byEmail && !verifiedEmail) return 'unverified'
-    if (byEmail?.ssoIssuer === issuer) return 'conflict'
-    const existing = linked ?? byEmail
+    if (connecting && linked) return 'other-account'
+    const existing = connecting ?? linked ?? firstSignInAccount(issuer, email)
+    if (typeof existing === 'string') return existing
     const role =
       roleForGroups(identity.groups, settings) ??
       (existing &&
@@ -95,6 +113,7 @@ export function ssoAccounts(
       if (linked) endSessions(db, linked.id)
       return 'no-access'
     }
+    if (connecting?.role === 'admin' && role !== 'admin') return 'lower-role'
     if (linked) return { user: linked, role }
     if (existing) {
       db.prepare(
@@ -110,6 +129,7 @@ export function ssoAccounts(
       })
       return { user: existing, role }
     }
+    const verifiedEmail = email?.verified ? email.address : undefined
     const username =
       verifiedEmail ??
       `${SSO_USERNAME_PREFIX}${encodeURIComponent(identity.username ?? sub)}`
@@ -133,16 +153,22 @@ export function ssoAccounts(
     return { user: account('id = ?', String(id))!, role }
   }
 
-  /** Signs someone in, writing the role their groups grant and their verified email to the account. */
+  /** Signs someone in with the role their groups grant and their verified email. */
   const signIn = (
     identity: SsoSignIn,
     pending: PendingSignIn,
   ): { token: string; user: User } | SsoRefusal => {
     if (!settings || !issuer) return 'no-access'
-    const now = new Date().toISOString()
-    if (pending.expiresAt <= now) return 'expired'
     return audit.write(record => {
-      db.prepare('DELETE FROM sso_logout WHERE expires_at <= ?').run(now)
+      db.prepare('DELETE FROM sso_logout WHERE expires_at <= ?').run(
+        new Date().toISOString(),
+      )
+      if (pending.expiresAt <= new Date().toISOString()) return 'expired'
+      const connecting =
+        pending.sessionHash === null
+          ? null
+          : userForSessionHash(db, pending.sessionHash)
+      if (connecting === undefined) return 'expired'
       const ended = db
         .prepare(
           `SELECT 1 FROM sso_logout WHERE ${logoutTargets('?', '?')}
@@ -150,7 +176,7 @@ export function ssoAccounts(
         )
         .get(identity.sub, identity.sid, pending.logoutCursor)
       if (ended) return 'signed-out'
-      const admitted = admit(settings, issuer, identity, record)
+      const admitted = admit(settings, issuer, identity, connecting, record)
       if (typeof admitted === 'string') return admitted
       const { user, role } = admitted
       if (role !== user.role) {

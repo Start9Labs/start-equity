@@ -89,7 +89,7 @@ function server(
       .find(c => c.startsWith(`${name}=`))
       ?.split(';')[0]
   async function startSignIn(who: Partial<SsoSignIn> & { sub: string }) {
-    provider.next = { ...defaults, ...who }
+    provide(who)
     const started = await fetch(`${origin()}/_api/auth/sso/start?next=/plans`, {
       redirect: 'manual',
     })
@@ -98,6 +98,9 @@ function server(
       .prepare('SELECT state FROM sso_pending ORDER BY rowid DESC LIMIT 1')
       .get() as { state: string }
     return { browser, state }
+  }
+  const provide = (who: Partial<SsoSignIn> & { sub: string }) => {
+    provider.next = { ...defaults, ...who }
   }
   const callback = (state: string, browser: string) =>
     fetch(`${origin()}/_api/auth/sso/callback?code=x&state=${state}`, {
@@ -164,6 +167,7 @@ function server(
     db,
     origin,
     call,
+    provide,
     startSignIn,
     callback,
     signInAs,
@@ -700,6 +704,183 @@ describe('turning off single sign-on and changing providers', () => {
       .get(tokenHash(session!.split('=')[1]!)) as { expiresAt: string }
     const hours = (Date.parse(expiresAt) - Date.now()) / 3_600_000
     assert.ok(hours > 23 && hours <= 24)
+  })
+})
+
+describe('connecting a signed-in account', () => {
+  const groups = ['startequity-admin']
+  type Server = ReturnType<typeof server>
+  const connect = async (
+    s: Server,
+    session: string,
+    who: Partial<SsoSignIn>,
+  ) => {
+    s.provide({ sub: 'u-ada', groups, ...who })
+    const res = await s.call(
+      'POST',
+      '/account/sso',
+      { password: PASSWORD },
+      session,
+    )
+    assert.equal(res.status, 200)
+    const { url } = (await res.json()) as { url: string }
+    assert.ok(url)
+    const { state } = s.db
+      .prepare('SELECT state FROM sso_pending ORDER BY rowid DESC LIMIT 1')
+      .get() as { state: string }
+    return {
+      state,
+      browser: res.headers
+        .getSetCookie()
+        .find(c => c.startsWith('start_equity_sso='))!
+        .split(';')[0]!,
+    }
+  }
+  const finish = async (
+    s: Server,
+    { state, browser }: { state: string; browser: string },
+  ) => {
+    const back = await s.callback(state, browser)
+    return {
+      location: back.headers.get('location'),
+      session: back.headers
+        .getSetCookie()
+        .find(c => c.startsWith('start_equity_session='))
+        ?.split(';')[0],
+    }
+  }
+
+  test('links it without a verified email, and retires its password', async t => {
+    const s = server(base)
+    t.after(() => s.app.close())
+    const old = (await s.signInPassword('admin'))!
+    assert.equal(
+      (await s.call('POST', '/account/sso', { password: 'wrong' }, old)).status,
+      403,
+    )
+    assert.equal(
+      (await s.call('POST', '/account/sso', { password: PASSWORD })).status,
+      401,
+    )
+    const { location, session } = await finish(
+      s,
+      await connect(s, old, {
+        email: { address: 'ada@example.com', verified: false },
+      }),
+    )
+    assert.equal(location, '/account')
+    assert.deepEqual(await s.me(session), {
+      username: 'admin',
+      role: 'admin',
+      stakeholderId: null,
+      sso: true,
+    })
+    assert.equal(await s.me(old), 401)
+    assert.equal(await s.signInPassword('admin'), undefined)
+    assert.equal(
+      (await s.call('POST', '/account/sso', { password: PASSWORD }, session))
+        .status,
+      409,
+    )
+  })
+
+  test('is refused, changing nothing, when it would cost access or cross accounts', async t => {
+    const s = server(base)
+    t.after(() => s.app.close())
+    const session = (await s.signInPassword('admin'))!
+    await s.signInAs({ sub: 'u-other', username: 'other', groups })
+    const users = () => s.db.prepare('SELECT * FROM user ORDER BY id').all()
+    const before = users()
+    const refusals: [Partial<SsoSignIn>, string][] = [
+      [{ sub: 'u-other' }, 'other-account'],
+      [{ groups: ['startequity-viewer'] }, 'lower-role'],
+      [{ groups: [] }, 'no-access'],
+    ]
+    for (const [who, reason] of refusals) {
+      assert.deepEqual(await finish(s, await connect(s, session, who)), {
+        location: `/sign-in?sso=${reason}`,
+        session: undefined,
+      })
+    }
+    assert.deepEqual(users(), before)
+    assert.ok(await s.signInPassword('admin'))
+  })
+
+  test('ends with the session that started it', async t => {
+    const s = server(base)
+    t.after(() => s.app.close())
+    const session = (await s.signInPassword('admin'))!
+    const started = await connect(s, session, {})
+    await s.call('DELETE', '/session', undefined, session)
+    assert.deepEqual(await finish(s, started), {
+      location: '/sign-in?sso=expired',
+      session: undefined,
+    })
+    assert.ok(await s.signInPassword('admin'))
+  })
+
+  test('refuses to start if the session ends during provider discovery', async t => {
+    const s = server(base)
+    t.after(() => s.app.close())
+    const session = (await s.signInPassword('admin'))!
+    const prepare = s.client.start
+    const preparing = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    s.client.start = async (...args) => {
+      preparing.resolve()
+      await release.promise
+      return prepare(...args)
+    }
+    const pending = s.call(
+      'POST',
+      '/account/sso',
+      { password: PASSWORD },
+      session,
+    )
+    try {
+      await Promise.race([preparing.promise, pending])
+      assert.equal(
+        (await s.call('DELETE', '/session', undefined, session)).status,
+        204,
+      )
+      release.resolve()
+      const result = await pending
+      assert.equal(result.status, 401)
+      assert.deepEqual(result.headers.getSetCookie(), [])
+    } finally {
+      release.resolve()
+    }
+  })
+
+  test('cannot link an account if its session ends while the provider is completing the connection', async t => {
+    const s = server(base)
+    t.after(() => s.app.close())
+    const session = (await s.signInPassword('admin'))!
+    const started = await connect(s, session, {})
+    const complete = s.client.complete
+    const completing = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    s.client.complete = async (...args) => {
+      completing.resolve()
+      await release.promise
+      return complete(...args)
+    }
+    const pending = finish(s, started)
+    try {
+      await Promise.race([completing.promise, pending])
+      assert.equal(
+        (await s.call('DELETE', '/session', undefined, session)).status,
+        204,
+      )
+      release.resolve()
+      assert.deepEqual(await pending, {
+        location: '/sign-in?sso=expired',
+        session: undefined,
+      })
+      assert.ok(await s.signInPassword('admin'))
+    } finally {
+      release.resolve()
+    }
   })
 })
 

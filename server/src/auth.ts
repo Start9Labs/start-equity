@@ -168,16 +168,20 @@ export function signIn(
 /** SQL predicate for a session live at the bound time. */
 export const UNEXPIRED_SESSION = 'session.expires_at > ?'
 
-export const userForToken = (
+/** The owner of an unexpired session by its stored token hash. */
+export const userForSessionHash = (
   db: DatabaseSync,
-  token: string,
+  hash: string,
 ): User | undefined =>
   db
     .prepare(
       `SELECT ${USER_COLUMNS} FROM session JOIN user ON user.id = session.user_id
        WHERE session.token_hash = ? AND ${UNEXPIRED_SESSION}`,
     )
-    .get(tokenHash(token), new Date().toISOString()) as User | undefined
+    .get(hash, new Date().toISOString()) as User | undefined
+
+export const userForToken = (db: DatabaseSync, token: string) =>
+  userForSessionHash(db, tokenHash(token))
 
 /** A normalized email address, or undefined when `value` is not one. */
 export const emailAddress = (value: unknown): string | undefined => {

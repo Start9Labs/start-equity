@@ -32,7 +32,19 @@ export const routes: Routes = [
   },
   {
     path: 'sign-in',
-    canMatch: [async () => !(await inject(SessionService).signedIn())],
+    canMatch: [
+      async () => {
+        const session = inject(SessionService)
+        const router = inject(Router)
+        const sso = router
+          .currentNavigation()
+          ?.initialUrl.queryParamMap.get('sso')
+        if (!(await session.signedIn())) return true
+        return sso && !session.user()?.viewing
+          ? router.createUrlTree(['/account'], { queryParams: { sso } })
+          : false
+      },
+    ],
     loadComponent: () => import('./routes/sign-in'),
   },
   {
