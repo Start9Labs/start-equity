@@ -515,17 +515,15 @@ const label =
       }
       @if (waiting) {
         <div tuiNotification appearance="info">
-          Waiting for the board to sign: {{ consent()?.signed ?? 0 }} of
+          Waiting for approval: {{ consent()?.signed ?? 0 }} of
           {{ consent()?.signers?.length ?? 0 }} so far. You can issue it once
           everyone has.
         </div>
       } @else if (approvedOn(); as date) {
-        <div tuiNotification appearance="positive">
-          The board approved it on {{ date }}.
-        </div>
+        <div tuiNotification appearance="positive">Approved on {{ date }}.</div>
       } @else if (option() && kind === 'equity_compensation') {
         <div tuiNotification appearance="warning">
-          The board hasn’t approved it. An option granted without the board’s
+          It hasn’t been approved. An option granted without board or committee
           approval may not be valid. Save the draft, then select it under Drafts
           to get approval.
         </div>
@@ -879,12 +877,10 @@ export class DraftForm {
       if (
         ends &&
         !(await this.confirm(
-          this.waiting
-            ? 'Stop the board consent?'
-            : 'Clear the board’s approval?',
+          this.waiting ? 'Stop the consent?' : 'Clear the approval?',
           this.waiting
             ? `You changed the ${this.outgrown().join(', ')}, which the consent lists. Saving stops it. ${this.consentCost()}`
-            : `You changed the ${this.outgrown().join(', ')}, which the board approved as it was. Saving clears its approval of this draft.`,
+            : `You changed the ${this.outgrown().join(', ')}, approved as it was. Saving clears the approval of this draft.`,
           'Save anyway',
         ))
       )
@@ -905,7 +901,7 @@ export class DraftForm {
       if (
         waiting &&
         !(await this.confirm(
-          'Stop the board consent?',
+          'Stop the consent?',
           `The consent lists this draft, so deleting it stops the consent. ${this.consentCost()}`,
           'Delete anyway',
         ))
@@ -933,7 +929,7 @@ export class DraftForm {
         this.outgrown().length &&
         !(await this.confirm(
           'Issue without board approval?',
-          `You changed the ${this.outgrown().join(', ')}, which the board approved as it was. Its approval doesn’t cover this.`,
+          `You changed the ${this.outgrown().join(', ')}, approved as it was. The approval doesn’t cover this.`,
           'Issue anyway',
         ))
       )
@@ -959,7 +955,7 @@ export class DraftForm {
       .map(({ fields }) => this.name(fields))
     return [
       signed &&
-        `${signed} of ${consent?.signers.length} directors ${signed === 1 ? 'has' : 'have'} signed, and would have to sign again.`,
+        `${signed} of ${consent?.signers.length} signers ${signed === 1 ? 'has' : 'have'} signed, and would have to sign again.`,
       others.length &&
         `It also covers ${others.join(', ')}, which would need approval again.`,
     ]

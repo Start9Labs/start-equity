@@ -144,8 +144,8 @@ import {
   readConsentTemplate,
   sameSigners,
   type Consent,
-  type Director,
-  type DirectorLink,
+  type Signer,
+  type SignerLink,
   type DraftApproval,
 } from './signing/consents.ts'
 import { SigningError } from './signing/service.ts'
@@ -343,7 +343,7 @@ const draftEdit = (req: Request, res: Response) => {
 const consentChanged = (res: Response, error: string) =>
   res.status(409).json({ error: `${error} Reload and try again.` })
 
-const isDirector = (value: unknown): value is Director =>
+const isSigner = (value: unknown): value is Signer =>
   !!value &&
   typeof value === 'object' &&
   'name' in value &&
@@ -358,7 +358,7 @@ interface ObservedDraft {
 }
 
 type BoardApprovalRequest = { basedOn: unknown; drafts: ObservedDraft[] } & (
-  | { kind: 'send'; template: string; signers: Director[] }
+  | { kind: 'send'; template: string; signers: Signer[] }
   | { kind: 'record'; approvedOn: string; document: unknown }
 )
 
@@ -393,7 +393,7 @@ function boardApprovalRequest(req: Request): BoardApprovalRequest | undefined {
     typeof template === 'string' &&
     Array.isArray(signers) &&
     signers.length &&
-    signers.every(isDirector)
+    signers.every(isSigner)
   )
     return { kind: 'send', basedOn, drafts, template, signers }
   return undefined
@@ -1108,19 +1108,19 @@ export function createApp(
   }
 
   /** A failed email leaves the links for an admin to pass on. */
-  const notifyDirectors = async (
+  const notifySigners = async (
     send: Mailer,
     consentId: number,
     issuer: string,
-    links: readonly DirectorLink[],
+    links: readonly SignerLink[],
   ) => {
     const failed: string[] = []
     for (const { name, email, url } of links) {
       try {
         await send(
           email,
-          `A board consent from ${issuer} to sign`,
-          `${issuer} asks its board of directors to approve grants by written consent. Review and sign it here:\n\n${url}\n\nThis link is yours alone. Don’t forward it.\n`,
+          `A consent from ${issuer} to sign`,
+          `${issuer} asks you to approve grants by written consent. Review and sign it here:\n\n${url}\n\nThis link is yours alone. Don’t forward it.\n`,
         )
       } catch {
         failed.push(name)
@@ -1324,12 +1324,16 @@ export function createApp(
       return
     }
     audit.write(record => {
-      const directors = reading.signers.map(({ name, email }) => ({
+      const approvers = reading.signers.map(({ name, email }) => ({
         name,
         email,
       }))
-      consents.request(row.lineage, template, directors, grants)
-      record(user, { action: 'board_consent.sent', label })
+      consents.request(row.lineage, template, approvers, grants)
+      record(user, {
+        action: 'board_consent.sent',
+        label,
+        note: `“${found.done.name}”, to ${reading.signers.map(({ name, email }) => `${name} (${email})`).join(', ')}`,
+      })
     })
     res.sendStatus(204)
   }
@@ -1416,7 +1420,7 @@ export function createApp(
       transact: change => transact(db, change),
       approve: approveConsent,
       notify: (consentId, issuer, links) => {
-        if (mailer) void notifyDirectors(mailer, consentId, issuer, links)
+        if (mailer) void notifySigners(mailer, consentId, issuer, links)
       },
     }),
   })
@@ -3238,7 +3242,7 @@ export function createApp(
       if (approval && isOut(approval)) {
         res.status(409).json({
           error:
-            'The board hasn’t approved it yet. Stop its consent first to issue it without.',
+            'It hasn’t been approved yet. Stop its consent first to issue it without.',
         })
         return
       }
@@ -3522,7 +3526,7 @@ export function createApp(
       if (!request) {
         res.status(400).json({
           error:
-            'Expected drafts and either a template and its signers, or the date the board approved them',
+            'Expected drafts and either a template and its signers, or the date they were approved',
         })
         return
       }

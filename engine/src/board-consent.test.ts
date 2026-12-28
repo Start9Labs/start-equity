@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   approvalCovers,
+  approvesOwnGrant,
   changedTerms,
   describeGrants,
   grantTerms,
@@ -147,6 +148,28 @@ test('R-BOARD-3: a draft issues with its approval date, never before it', () => 
   assert.ok(!('board_approval_date' in draftIssuance(pkg, 'sec-new', option)))
   assert.throws(
     () => draftIssuance(pkg, 'sec-new', option, '2026-01-16'),
-    /The board approved it on 2026-01-16/,
+    /It was approved on 2026-01-16/,
   )
+})
+
+test('a holder who signs for their own grant is named, whichever address matches', () => {
+  const at = (id: string, ...addresses: string[]) => ({
+    ...pkg.stakeholders.find(s => s.id === id)!,
+    contact_info: {
+      emails: addresses.map(email_address => ({
+        email_type: 'OTHER' as const,
+        email_address,
+      })),
+    },
+  })
+  const company = {
+    ...pkg,
+    stakeholders: [
+      at('sh-dev', 'dev@home.example', 'Dev@example.com'),
+      at('sh-eve', 'eve@example.com'),
+    ],
+  }
+  const signers = [{ email: 'dev@example.com ' }, { email: 'eve@example.com' }]
+  assert.deepEqual(approvesOwnGrant(company, [option], signers), ['Dev Patel'])
+  assert.deepEqual(approvesOwnGrant(company, [option], signers.slice(1)), [])
 })

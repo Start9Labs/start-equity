@@ -14,15 +14,15 @@ import {
 import { templateIdIn, type SigningLink } from './store.ts'
 import type { Ledger, SigningContext, SigningJob } from './sync.ts'
 
-export interface Director {
+export interface Signer {
   name: string
   email: string
 }
 
-export type DirectorLink = Director & { url: string }
+export type SignerLink = Signer & { url: string }
 
 interface ConsentTemplate {
-  signers: ({ id: string } & Director)[]
+  signers: ({ id: string } & Signer)[]
   /** StartEquity's value for each template field it fills, by the template field's ID. */
   fields: Record<string, 'company_name' | 'grants'>
   /** The text fields left to a signer. */
@@ -39,21 +39,23 @@ export function readConsentTemplate({
   fields,
   signers,
 }: TemplateDetails): ConsentTemplate | { problem: string } {
-  const directors: ConsentTemplate['signers'] = []
+  const found: ConsentTemplate['signers'] = []
   for (const { id, name, email, requiresSignature } of signers) {
     if (requiresSignature === false)
       return { problem: `Require a signature from ${name} in the template` }
     if (!email)
       return { problem: `Give ${name} an email address in the template` }
-    if (directors.some(d => d.email.toLowerCase() === email.toLowerCase()))
+    if (found.some(d => d.email.toLowerCase() === email.toLowerCase()))
       return { problem: `Two signers in the template use ${email}` }
-    directors.push({ id, name, email })
+    found.push({ id, name, email })
   }
-  if (!directors.length)
-    return { problem: 'Add a signer for each director to the template' }
+  if (!found.length)
+    return {
+      problem: 'Add a signer for everyone who must approve to the template',
+    }
   const used: ConsentTemplate['fields'] = Object.create(null)
   const left = new Map(
-    directors.map(({ id, name }) => [
+    found.map(({ id, name }) => [
       id,
       { id, signer: name, fields: [] as string[] },
     ]),
@@ -79,7 +81,7 @@ export function readConsentTemplate({
   if (!Object.values(used).includes('grants'))
     return { problem: 'Add a text field named “Grants” to the template' }
   return {
-    signers: directors,
+    signers: found,
     fields: used,
     left: [...left.values()].filter(({ fields }) => fields.length),
   }
@@ -105,15 +107,15 @@ export function consentGrants(
       }
 }
 
-const signerKey = (signers: readonly Director[]) =>
+const signerKey = (signers: readonly Signer[]) =>
   signers
     .map(({ name, email }) => JSON.stringify([email.toLowerCase(), name]))
     .sort()
     .join('\n')
 
 export const sameSigners = (
-  first: readonly Director[],
-  second: readonly Director[],
+  first: readonly Signer[],
+  second: readonly Signer[],
 ) => signerKey(first) === signerKey(second)
 
 export interface Consent {
@@ -122,14 +124,14 @@ export interface Consent {
   state:
     'sending' | 'pending' | 'cancelling' | 'approved' | 'declined' | 'cancelled'
   template: string | null
-  signers: Director[]
+  signers: Signer[]
   documentId: string | null
   links: SigningLink[] | null
-  /** How many directors have signed so far. */
+  /** How many signers have signed so far. */
   signed: number
   approvedOn: string | null
   problem: string | null
-  /** How emailing the directors went; null when nobody was emailed. */
+  /** How emailing the signers went; null when nobody was emailed. */
   notice: string | null
   createdAt: string
 }
@@ -174,7 +176,7 @@ export function consentStore(db: DatabaseSync) {
     lineage: number,
     state: 'sending' | 'approved',
     template: string | null,
-    signers: readonly Director[],
+    signers: readonly Signer[],
     approvedOn: string | null,
     drafts: readonly { id: string; terms: GrantTerms }[],
   ) => {
@@ -234,7 +236,7 @@ export function consentStore(db: DatabaseSync) {
     request: (
       lineage: number,
       template: string,
-      signers: readonly Director[],
+      signers: readonly Signer[],
       drafts: readonly { id: string; terms: GrantTerms }[],
     ) => add(lineage, 'sending', template, signers, null, drafts),
     record: (
@@ -323,8 +325,8 @@ export interface ConsentOptions {
     files: { name: string; bytes: Buffer }[],
     signedOn: string,
   ) => string | undefined
-  /** Emails each director only the link issued for their signer ID. */
-  notify: (consentId: number, issuer: string, links: DirectorLink[]) => void
+  /** Emails each signer only the link issued for their signer ID. */
+  notify: (consentId: number, issuer: string, links: SignerLink[]) => void
 }
 
 /** What the signing service still has to be asked about each board consent (R-BOARD-4). */

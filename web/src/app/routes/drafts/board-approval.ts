@@ -9,6 +9,7 @@ import {
 import { toSignal } from '@angular/core/rxjs-interop'
 import { FormControl, FormsModule, ReactiveFormsModule } from '@angular/forms'
 import { MAX_DOCUMENT_BYTES } from '@start-equity/engine'
+import { approvesOwnGrant } from '@start-equity/engine/board-consent'
 import { TuiDay } from '@taiga-ui/cdk'
 import {
   TuiButton,
@@ -34,10 +35,11 @@ import {
   type BoardRequest,
   type Draft,
 } from '../../services/api.service'
+import { CapTableService } from '../../services/cap-table.service'
 import { DraftsService } from '../../services/drafts.service'
 import { SigningService } from '../../services/signing.service'
 
-/** Sends drafts to the board for signature, or records that it approved them elsewhere. */
+/** Sends drafts to whoever must approve them, or records an approval given elsewhere. */
 @Component({
   template: `
     <header tuiHeader>
@@ -72,13 +74,21 @@ import { SigningService } from '../../services/signing.service'
               />
               {{
                 signers.length === 1
-                  ? 'This signer is the whole board'
-                  : 'These ' + signers.length + ' signers are the whole board'
+                  ? 'Nobody else’s approval is needed'
+                  : 'These ' +
+                    signers.length +
+                    ' signers are everyone whose approval is needed'
               }}
             </label>
           }
+          @if (own(); as names) {
+            <div tuiNotification appearance="warning">
+              {{ names }} would approve a grant of their own. Check that they
+              may.
+            </div>
+          }
           <div tuiNotification appearance="info">
-            A written consent counts only once every director has signed it.
+            The drafts are approved once every signer has signed.
           </div>
         } @else if (signing.service() === undefined) {
           <tui-loader />
@@ -159,6 +169,7 @@ import { SigningService } from '../../services/signing.service'
 class BoardApproval {
   private readonly api = inject(ApiService)
   private readonly drafts = inject(DraftsService)
+  private readonly capTable = inject(CapTableService)
   private readonly picker = viewChild(TemplatePicker)
 
   protected readonly signing = inject(SigningService)
@@ -178,10 +189,22 @@ class BoardApproval {
   protected readonly approvedOn = new FormControl<TuiDay | null>(null)
   private readonly date = toSignal(this.approvedOn.valueChanges)
   protected readonly file = signal<File | null>(null)
-  /** The signers confirmed as the whole board, unconfirmed when the template changes. */
+  /** The signers confirmed as everyone needed, unconfirmed when the template changes. */
   protected readonly whole = linkedSignal({
     source: () => this.picker()?.signers(),
     computation: () => false,
+  })
+  /** Signers who receive one of these grants. */
+  protected readonly own = computed(() => {
+    const pkg = this.capTable.package()
+    const signers = this.picker()?.signers()
+    return pkg && signers
+      ? approvesOwnGrant(
+          pkg,
+          this.context.data.map(({ fields }) => fields),
+          signers,
+        ).join(', ')
+      : ''
   })
   protected readonly saving = signal(false)
   protected readonly error = signal('')

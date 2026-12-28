@@ -225,7 +225,7 @@ export default class Drafts {
         savedOn: draft.updatedAt.slice(0, 10),
         status:
           draft.problem ||
-          (isOut(draft) ? 'Waiting for the board' : 'Ready to issue'),
+          (isOut(draft) ? 'Waiting for approval' : 'Ready to issue'),
         holder: draft.current
           ? this.capTable.stakeholders().get(fields.stakeholder_id)?.name
               .legal_name
