@@ -77,9 +77,7 @@ export type SsoPending = { state: string; verifier: string; nonce: string }
 export type SsoSignIn = {
   sub: string
   sid: string | null
-  verifiedEmail: string | null
-  /** The address the provider gave without verifying it, when it verified none. */
-  unverifiedEmail: string | null
+  email: { address: string; verified: boolean } | null
   username: string | null
   groups: string[]
 }
@@ -98,9 +96,18 @@ export interface Sso {
 const text = (value: unknown) =>
   typeof value === 'string' && value ? value : null
 
-/** Verification applies only to the address in the same claim set. */
-const verifiedAddress = (claims: Record<string, unknown>) =>
-  claims['email_verified'] === true ? emailAddress(claims['email']) : undefined
+/** Prefers verified addresses, then the ID token. Verification stays with its claim set. */
+export function emailFromClaims(
+  idToken: Record<string, unknown>,
+  userInfo: Record<string, unknown>,
+): SsoSignIn['email'] {
+  const emails = [idToken, userInfo].flatMap(claims => {
+    const address = emailAddress(claims['email'])
+    if (!address) return []
+    return [{ address, verified: claims['email_verified'] === true }]
+  })
+  return emails.find(email => email.verified) ?? emails[0] ?? null
+}
 
 const groupsFrom = (value: unknown): string[] =>
   Array.isArray(value)
@@ -174,14 +181,10 @@ export function ssoClient(settings: SsoSettings): Sso {
         .userinfo_endpoint
         ? await oidc.fetchUserInfo(config, tokens.access_token, id.sub)
         : {}
-      const verifiedEmail = verifiedAddress(id) ?? verifiedAddress(info) ?? null
       return {
         sub: id.sub,
         sid: text(id['sid']),
-        verifiedEmail,
-        unverifiedEmail: verifiedEmail
-          ? null
-          : (emailAddress(id['email'] ?? info['email']) ?? null),
+        email: emailFromClaims(id, info),
         username: text(id['preferred_username'] ?? info['preferred_username']),
         groups: groupsFrom(
           id[settings.groupsClaim] ?? info[settings.groupsClaim],

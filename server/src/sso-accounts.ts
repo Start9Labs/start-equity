@@ -75,7 +75,7 @@ export function ssoAccounts(
       )
       .get(...values) as (User & { ssoIssuer: string | null }) | undefined
 
-  /** A refused first sign-in leaves the account's credentials unchanged. */
+  /** A refused first sign-in preserves existing credentials and sessions. */
   const admit = (
     settings: SsoSettings,
     issuer: string,
@@ -83,24 +83,22 @@ export function ssoAccounts(
     record: AuditRecord,
     connecting?: number,
   ): { user: User; role: User['role'] } | SsoRefusal => {
-    const { sub, verifiedEmail, unverifiedEmail } = identity
+    const { sub, email } = identity
+    const verifiedEmail = email?.verified ? email.address : undefined
     const linked = account('sso_issuer = ? AND sso_sub = ?', issuer, sub)
     if (linked && connecting !== undefined && linked.id !== connecting)
       return 'other-account'
-    const existing =
-      linked ??
-      (connecting !== undefined
+    const unlinked = linked
+      ? undefined
+      : connecting !== undefined
         ? account('id = ?', String(connecting))
-        : verifiedEmail
-          ? account('username = ?', verifiedEmail)
-          : undefined)
-    if (!linked && existing?.ssoIssuer === issuer) return 'conflict'
-    if (
-      !existing &&
-      unverifiedEmail &&
-      account('username = ?', unverifiedEmail)
-    )
+        : email
+          ? account('username = ?', email.address)
+          : undefined
+    if (unlinked && connecting === undefined && !verifiedEmail)
       return 'unverified'
+    if (unlinked?.ssoIssuer === issuer) return 'conflict'
+    const existing = linked ?? unlinked
     const role =
       roleForGroups(identity.groups, settings) ??
       (existing &&
@@ -137,7 +135,7 @@ export function ssoAccounts(
     const username =
       verifiedEmail ??
       `${SSO_USERNAME_PREFIX}${encodeURIComponent(identity.username ?? sub)}`
-    if (account('username = ?', username)) return 'conflict'
+    if (!verifiedEmail && account('username = ?', username)) return 'conflict'
     const id = Number(
       db
         .prepare(
@@ -193,9 +191,13 @@ export function ssoAccounts(
           ],
         })
       }
-      const email = identity.verifiedEmail
-      if (email && email !== user.username && !emailTaken(db, email, user.id)) {
-        setEmail(db, user, email, record)
+      const email = identity.email
+      if (
+        email?.verified &&
+        email.address !== user.username &&
+        !emailTaken(db, email.address, user.id)
+      ) {
+        setEmail(db, user, email.address, record)
       }
       return {
         token: startSession(db, user.id, { sid: identity.sid }),

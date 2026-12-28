@@ -10,6 +10,7 @@ import { setUser, tokenHash, userForToken } from './auth.ts'
 import { openDatabase } from './db.ts'
 import type { Mailer } from './mail.ts'
 import {
+  emailFromClaims,
   ssoSettings,
   type Sso,
   type SsoSettings,
@@ -42,8 +43,7 @@ function server(
   const defaults: SsoSignIn = {
     sub: '',
     sid: 'sid-1',
-    verifiedEmail: null,
-    unverifiedEmail: null,
+    email: null,
     username: null,
     groups: [],
   }
@@ -200,12 +200,32 @@ test('the client authentication method follows its OIDC registration', () => {
   )
 })
 
+test('a usable UserInfo address survives an unusable ID token address', () => {
+  assert.deepEqual(
+    emailFromClaims(
+      { email: 'person@internal', email_verified: true },
+      { email: ' Person@Example.com ', email_verified: false },
+    ),
+    { address: 'person@example.com', verified: false },
+  )
+})
+
+test('a verified address takes precedence over an unverified ID token address', () => {
+  assert.deepEqual(
+    emailFromClaims(
+      { email: 'old@example.com', email_verified: false },
+      { email: 'new@example.com', email_verified: true },
+    ),
+    { address: 'new@example.com', verified: true },
+  )
+})
+
 describe('single sign-on from the groups claim', () => {
   const s = server(base)
   after(() => s.app.close())
   const ann = {
     sub: 'u-ann',
-    verifiedEmail: 'ann@example.com',
+    email: { address: 'ann@example.com', verified: true },
     groups: ['Finance'],
   }
 
@@ -243,7 +263,7 @@ describe('single sign-on from the groups claim', () => {
       (
         await s.signInAs({
           sub: 'u-bob',
-          verifiedEmail: 'bob@example.com',
+          email: { address: 'bob@example.com', verified: true },
         })
       ).location,
       '/sign-in?sso=no-access',
@@ -266,42 +286,57 @@ describe('single sign-on from the groups claim', () => {
         "UPDATE user SET username = 'admin@example.com' WHERE username = 'admin'",
       )
       .run()
+    const localSession = await s.signInPassword('admin@example.com')
+    assert.ok(localSession)
     const users = () => s.db.prepare('SELECT * FROM user ORDER BY id').all()
     const before = users()
     for (const groups of [['startequity-viewer'], []]) {
       const refused = await s.signInAs({
         sub: 'u-mallory',
         username: 'mallory',
-        unverifiedEmail: 'admin@example.com',
+        email: { address: 'admin@example.com', verified: false },
         groups,
       })
       assert.equal(refused.session, undefined)
       assert.equal(refused.location, '/sign-in?sso=unverified')
     }
     assert.deepEqual(users(), before)
+    assert.deepEqual(await s.me(localSession), {
+      username: 'admin@example.com',
+      role: 'admin',
+      stakeholderId: null,
+      sso: false,
+    })
     assert.ok(await s.signInPassword('admin@example.com'))
   })
 
-  test('an unverified email nobody uses names no account', async () => {
-    const { session } = await s.signInAs({
+  test('an unverified email cannot name a new or already linked account', async () => {
+    const identity = {
       sub: 'u-new',
       username: 'admin@example.com',
-      unverifiedEmail: 'new@example.com',
+      email: { address: 'new@example.com', verified: false },
       groups: ['startequity-viewer'],
-    })
-    assert.deepEqual(await s.me(session), {
+    }
+    const account = {
       username: 'sso:admin%40example.com',
       role: 'viewer',
       stakeholderId: null,
       sso: true,
+    }
+    const first = await s.signInAs(identity)
+    assert.deepEqual(await s.me(first.session), account)
+    const again = await s.signInAs({
+      ...identity,
+      email: { address: 'admin@example.com', verified: false },
     })
+    assert.deepEqual(await s.me(again.session), account)
   })
 
   test('verified email links an account and retires its password sessions', async () => {
     const oldSession = (await s.signInPassword('admin@example.com'))!
     const linked = await s.signInAs({
       sub: 'u-admin',
-      verifiedEmail: 'admin@example.com',
+      email: { address: 'admin@example.com', verified: true },
       groups: ['startequity-admin'],
     })
     assert.equal(
@@ -315,7 +350,7 @@ describe('single sign-on from the groups claim', () => {
     await s.inviteHolder(linked.session!, 'ada@example.com', 'sh-ada', seq)
     const holder = await s.signInAs({
       sub: 'u-ada',
-      verifiedEmail: 'ada@example.com',
+      email: { address: 'ada@example.com', verified: true },
     })
     assert.deepEqual(await s.me(holder.session), {
       username: 'ada@example.com',
@@ -399,7 +434,7 @@ describe('single sign-on from the groups claim', () => {
     assert.equal((await s.logout('logout:u-ann:')).status, 200)
     assert.equal(
       ((await s.me(after.session)) as { username: string }).username,
-      ann.verifiedEmail,
+      ann.email.address,
     )
   })
 
@@ -437,10 +472,11 @@ test('refusing a previous holder’s first SSO sign-in keeps their password and 
   const session = (await s.signInPassword(email))!
   await s.replaceCapTable(admin)
 
-  assert.equal(
-    (await s.signInAs({ sub: 'u-dev', verifiedEmail: email })).location,
-    '/sign-in?sso=no-access',
-  )
+  const refused = await s.signInAs({
+    sub: 'u-dev',
+    email: { address: email, verified: true },
+  })
+  assert.equal(refused.location, '/sign-in?sso=no-access')
   assert.deepEqual(await s.me(session), {
     username: email,
     role: 'holder',
@@ -464,12 +500,15 @@ test('exercise notices require a live SSO admin session', async t => {
   const seq = await s.replaceCapTable(admin)
   const email = 'dev@example.com'
   await s.inviteHolder(admin, email, 'sh-dev', seq)
-  const holder = await s.signInAs({ sub: 'u-dev', verifiedEmail: email })
+  const holder = await s.signInAs({
+    sub: 'u-dev',
+    email: { address: email, verified: true },
+  })
   assert.ok(holder.session)
 
   const staff = (sub: string) => ({
     sub,
-    verifiedEmail: `${sub}@example.com`,
+    email: { address: `${sub}@example.com`, verified: true },
     groups: ['startequity-admin'],
   })
   assert.ok((await s.signInAs(staff('current'))).session)
@@ -507,7 +546,10 @@ test('exercise notices require a live SSO admin session', async t => {
 describe('turning off single sign-on and changing providers', () => {
   const s = server(base)
   after(() => s.app.close())
-  const bo = { sub: 'u-bo', verifiedEmail: 'bo@example.com' }
+  const bo = {
+    sub: 'u-bo',
+    email: { address: 'bo@example.com', verified: true },
+  }
   const idOf = (username: string) =>
     (
       s.db.prepare('SELECT id FROM user WHERE username = ?').get(username) as {
@@ -613,7 +655,7 @@ describe('turning off single sign-on and changing providers', () => {
   test('a new provider links an account by verified email; a new client signs everyone out', async () => {
     const { session } = await s.signInAs({
       sub: 'u-dee',
-      verifiedEmail: 'dee@example.com',
+      email: { address: 'dee@example.com', verified: true },
       groups: ['startequity-admin'],
     })
     const token = session!.split('=')[1]!
@@ -628,7 +670,7 @@ describe('turning off single sign-on and changing providers', () => {
     after(() => moved.app.close())
     const again = await moved.signInAs({
       sub: 'other-subject',
-      verifiedEmail: 'dee@example.com',
+      email: { address: 'dee@example.com', verified: true },
       groups: ['startequity-admin'],
     })
     assert.deepEqual(await moved.me(again.session), {
@@ -641,7 +683,7 @@ describe('turning off single sign-on and changing providers', () => {
       (
         await moved.signInAs({
           sub: 'third-subject',
-          verifiedEmail: 'dee@example.com',
+          email: { address: 'dee@example.com', verified: true },
           groups: ['startequity-admin'],
         })
       ).location,
@@ -652,7 +694,7 @@ describe('turning off single sign-on and changing providers', () => {
   test('a single-sign-on session lasts a day', async () => {
     const { session } = await s.signInAs({
       sub: 'u-eli',
-      verifiedEmail: 'eli@example.com',
+      email: { address: 'eli@example.com', verified: true },
       groups: ['startequity-viewer'],
     })
     const { expiresAt } = s.db
@@ -722,7 +764,9 @@ describe('connecting a signed-in account', () => {
     )
     const { location, session } = await finish(
       s,
-      await connect(s, old, { unverifiedEmail: 'ada@example.com' }),
+      await connect(s, old, {
+        email: { address: 'ada@example.com', verified: false },
+      }),
     )
     assert.equal(location, '/account')
     assert.deepEqual(await s.me(session), {
