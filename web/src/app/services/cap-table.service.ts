@@ -287,7 +287,7 @@ export class CapTableService {
   }
 
   setAsOf(asOf: IsoDate): void {
-    void this.router.navigate([], { queryParams: { asOf } })
+    void this.router.navigate([], { queryParams: { asOf }, scroll: 'manual' })
   }
 
   /** Appends transactions only to the version that supplied them. */

@@ -44,6 +44,9 @@ From the repo root: `npm run check`, `npm test`.
   the button that opened the menu or confirmation shows it instead: `ActionService.run(key, …)`, the
   action wrapper, shows any failure, and that button binds `[loading]="actions.pending(key)"`.
   A key names the action first and the target ID, if any, second.
+- A page opens at its top, and Back returns to where it was (`withInMemoryScrolling` in
+  `app.config.ts`). A navigation that only changes the current page's query passes
+  `scroll: 'manual'` to `router.navigate`; `routerLink` has no such input.
 - A page a holder can open carries `data: { holder: true }` in `app.routes.ts`, which preloads its
   script for them (`services/preloading.ts`). Staff preload every page.
 - Heavy libraries load on demand: `await import('exceljs')`, `await import('fflate')`.

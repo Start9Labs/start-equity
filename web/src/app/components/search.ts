@@ -58,6 +58,7 @@ export class Search {
       queryParams: { q: q || null },
       queryParamsHandling: 'merge',
       replaceUrl: true,
+      scroll: 'manual',
     })
   }
 }
