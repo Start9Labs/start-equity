@@ -225,6 +225,11 @@ const group = (
       --tui-theme-color: var(--tui-background-elevation-1);
     }
 
+    // Taiga's page scrollbar takes the clicks in the window's last 15px, over the header too.
+    header > :last-child {
+      margin-inline-end: 0.5rem;
+    }
+
     h1 {
       font: var(--tui-typography-body-l);
       font-weight: bold;
