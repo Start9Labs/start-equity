@@ -225,6 +225,11 @@ const group = (
       --tui-theme-color: var(--tui-background-elevation-1);
     }
 
+    :host > header[tuiNavigationHeader] {
+      inset-block-start: env(safe-area-inset-top);
+      inline-size: 100%;
+    }
+
     // Taiga's page scrollbar takes the clicks in the window's last 15px, over the header too.
     header > :last-child {
       margin-inline-end: 0.5rem;
@@ -268,8 +273,10 @@ const group = (
       background: var(--tui-background-base-alt);
     }
 
-    aside {
-      block-size: calc(100dvh - 3rem - env(safe-area-inset-bottom));
+    section > aside {
+      inset-block-start: calc(3rem + env(safe-area-inset-top));
+      block-size: calc(100dvh - 3rem - env(safe-area-inset-top));
+      padding-block-end: calc(0.25rem + env(safe-area-inset-bottom));
       --tui-background-neutral-1-hover: var(--tui-background-elevation-2);
       --tui-background-neutral-1-pressed: var(--tui-background-elevation-3);
     }
@@ -280,6 +287,10 @@ const group = (
       color: var(--tui-text-tertiary);
       font: var(--tui-typography-body-xs);
       white-space: nowrap;
+    }
+
+    main {
+      padding-block-end: env(safe-area-inset-bottom);
     }
 
     .viewing {
