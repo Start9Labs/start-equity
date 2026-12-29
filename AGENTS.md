@@ -33,12 +33,13 @@ cd server && echo 'a long password' | node src/admin.ts admin   # the dev admin,
 
 ## Branch, commit, PR
 
-- Default branch `master`. While the repo is private, commit straight to it; signed commits are required. Once public, changes land by pull request, and external contributors fork.
+- Default branch `master`. Changes land by pull request with signed commits; external contributors fork.
 - Commits: lowercase imperative one-liners.
-- A push to `master` builds and pushes `ghcr.io/start9labs/start-equity:latest`; pushing a `v<version>` tag pushes `:<version>`, the image a package pins. Tag the version in the root `package.json`.
+- A push to `master` builds and pushes `ghcr.io/start9labs/start-equity:latest`; pushing a `v<version>` tag pushes `:<version>`, the image a package pins. To release, set the version in all four `package.json` files and their lockfiles in a pull request, then push a signed tag on its merge commit.
 
 ## Operating rules
 
+- **StartEquity serves any small company.** No behaviour is specific to one company's cap table. The scope is what Carta offers small companies (its Launch and Build tiers); where Carta documents how something works, do the same and cite it in the pull request. Raise anything it doesn't settle with the maintainers before building.
 - **Work in the order engine → frontend → server.** A capability exists in `engine/` first, with a test against the reference company; the frontend consumes it through `ApiService`; the server persists it last. Never model equity in a component or a route handler.
 - **The engine is framework-free.** No Angular, no Node APIs, no I/O, no floats: `engine/tsconfig.json` sets `lib` to ES2023 alone and `types` to none, and that is the rule, not an oversight.
 - **A change to what the ledger computes, refuses or allows starts in `engine/LEDGER.md`.** Check the change against every rule it touches before writing code, rewrite or add the rule in the same change, and name the rule in the test that covers it.
