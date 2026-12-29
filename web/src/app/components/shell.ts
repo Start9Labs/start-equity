@@ -225,12 +225,13 @@ const group = (
       --tui-theme-color: var(--tui-background-elevation-1);
     }
 
+    // Workaround: taiga-ui#15709. The header and aside ignore safe areas.
     :host > header[tuiNavigationHeader] {
       inset-block-start: env(safe-area-inset-top);
       inline-size: 100%;
     }
 
-    // Taiga's page scrollbar takes the clicks in the window's last 15px, over the header too.
+    // Workaround: taiga-ui#15707. The page scrollbar covers the header's end.
     header > :last-child {
       margin-inline-end: 0.5rem;
     }
@@ -273,6 +274,7 @@ const group = (
       background: var(--tui-background-base-alt);
     }
 
+    // Workaround: taiga-ui#15709. The header and aside ignore safe areas.
     section > aside {
       inset-block-start: calc(3rem + env(safe-area-inset-top));
       block-size: calc(100dvh - 3rem - env(safe-area-inset-top));
