@@ -80,8 +80,8 @@ export const endSessions = (db: DatabaseSync, userId: number): void => {
 }
 
 /**
- * Sets a password and role, revoking all sessions. An email or single-sign-on name must
- * name an active admin or viewer, whose single sign-on it turns off.
+ * Sets a password and role, revoking all sessions and invitations and turning off single
+ * sign-on. An email or single-sign-on name must name an active admin or viewer.
  */
 export function setUser(
   db: DatabaseSync,
@@ -108,11 +108,13 @@ export function setUser(
              WHERE username = ? AND ${ACTIVE} AND role IN ('admin', 'viewer')
              RETURNING id`
           : `INSERT INTO user (password_hash, role, username) VALUES (?, ?, ?)
-             ON CONFLICT (username) DO UPDATE SET password_hash = excluded.password_hash, role = excluded.role
+             ON CONFLICT (username) DO UPDATE SET password_hash = excluded.password_hash, role = excluded.role,
+               sso_issuer = NULL, sso_sub = NULL
              RETURNING id`,
       )
       .get(hash, role, existing ?? username) as { id: number } | undefined
     if (!user) throw new Error('No active admin or viewer uses that sign-in')
+    db.prepare('DELETE FROM invitation WHERE user_id = ?').run(user.id)
     endSessions(db, user.id)
   })
 }
