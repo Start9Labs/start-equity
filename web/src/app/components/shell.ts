@@ -287,7 +287,8 @@ const group = (
       padding-block-start: 1.5rem;
       border-radius: var(--tui-radius-s);
 
-      > ::ng-deep tui-scroll-controls {
+      // Where Taiga can't anchor the controls they stay in the flow, and shifting them would widen the page.
+      &._scrollbar-anchored > ::ng-deep tui-scroll-controls {
         transform: translateX(1.5rem);
       }
     }
@@ -335,7 +336,7 @@ const group = (
         padding: 0;
 
         // The thumb's painted 0.25rem, inside a 0.25rem transparent border, lands in main's 0.375rem border.
-        > ::ng-deep tui-scroll-controls {
+        &._scrollbar-anchored > ::ng-deep tui-scroll-controls {
           transform: translateX(0.625rem);
         }
       }
