@@ -82,7 +82,7 @@ Vesting evaluates OCF `VestingTerms` — the condition graph of start, absolute,
 
 Light and dark, from one token sheet: `web/src/theme.scss` overrides the `--tui-*` tokens under `:root, [tuiTheme='light']` and `[tuiTheme='dark']`. Taiga's `TUI_DARK_MODE` signal picks the theme — it follows the OS preference until `set()` pins a choice in localStorage, and `reset()` follows the OS again.
 
-The tokens, the shell (`components/shell.ts`) and the `.g-table` design in `web/src/styles.scss` follow StartTunnel's. The header and aside stay dark in both themes. The Hanken Grotesk font is bundled in `web/src/assets/fonts/` under its OFL licence.
+The tokens, the shell's look (`components/shell.ts`) and the `.g-table` design in `web/src/styles.scss` follow StartTunnel's; the shell is Taiga's navigation layout, where the page itself scrolls. The header and aside stay dark in both themes. The Hanken Grotesk font is bundled in `web/src/assets/fonts/` under its OFL licence.
 
 ## Request flow
 
