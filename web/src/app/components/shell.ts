@@ -14,7 +14,6 @@ import {
   TuiButton,
   TuiIcon,
   TuiNotification,
-  TuiScrollbar,
   TuiTextfield,
 } from '@taiga-ui/core'
 import {
@@ -167,76 +166,73 @@ const group = (
         </footer>
       </aside>
       <main tuiNavigationMain>
-        <tui-scrollbar>
-          @if (session.user()?.viewing) {
-            <div tuiNotification appearance="warning" class="viewing">
-              <span>
-                Viewing StartEquity as
-                {{ service.viewedHolder() ?? 'a holder' }}. Nothing can be
-                changed here.
-              </span>
-              <button
-                tuiButton
-                appearance="secondary"
-                size="s"
-                type="button"
-                (click)="session.stopViewing()"
-              >
-                Stop viewing
-              </button>
-            </div>
-          }
-          @if (
-            service.noEquity() &&
-            !onImport() &&
-            !onAccount() &&
-            !onAdministration()
-          ) {
-            <tui-block-status>
-              <tui-icon tuiSlot="top" icon="@tui.chart-pie" />
-              <h2>
-                {{
-                  session.user()?.role === 'holder'
-                    ? 'No access to the current cap table'
-                    : 'No cap table yet'
-                }}
-              </h2>
-              @if (session.user()?.role === 'holder') {
-                Ask an admin to invite you to the current cap table.
-              }
-              @if (session.user()?.role === 'viewer') {
-                An admin has not imported one yet.
-              }
-              @if (session.user()?.role === 'admin') {
-                Import an OCF package to begin.
-              }
-              @if (session.user()?.role === 'admin') {
-                <a tuiButton routerLink="import-ocf">Import OCF</a>
-              }
-            </tui-block-status>
-          } @else {
-            <router-outlet />
-          }
-        </tui-scrollbar>
+        @if (session.user()?.viewing) {
+          <div tuiNotification appearance="warning" class="viewing">
+            <span>
+              Viewing StartEquity as
+              {{ service.viewedHolder() ?? 'a holder' }}. Nothing can be changed
+              here.
+            </span>
+            <button
+              tuiButton
+              appearance="secondary"
+              size="s"
+              type="button"
+              (click)="session.stopViewing()"
+            >
+              Stop viewing
+            </button>
+          </div>
+        }
+        @if (
+          service.noEquity() &&
+          !onImport() &&
+          !onAccount() &&
+          !onAdministration()
+        ) {
+          <tui-block-status>
+            <tui-icon tuiSlot="top" icon="@tui.chart-pie" />
+            <h2>
+              {{
+                session.user()?.role === 'holder'
+                  ? 'No access to the current cap table'
+                  : 'No cap table yet'
+              }}
+            </h2>
+            @if (session.user()?.role === 'holder') {
+              Ask an admin to invite you to the current cap table.
+            }
+            @if (session.user()?.role === 'viewer') {
+              An admin has not imported one yet.
+            }
+            @if (session.user()?.role === 'admin') {
+              Import an OCF package to begin.
+            }
+            @if (session.user()?.role === 'admin') {
+              <a tuiButton routerLink="import-ocf">Import OCF</a>
+            }
+          </tui-block-status>
+        } @else {
+          <router-outlet />
+        }
       </main>
     </section>
   `,
   styles: `
-    :host {
-      display: flex;
-      flex-direction: column;
-      block-size: 100%;
-      overflow: hidden;
-    }
-
     // On the header and aside, which Taiga keeps dark, so they resolve the dark elevation in either theme.
     header,
     aside {
       --tui-theme-color: var(--tui-background-elevation-1);
     }
 
-    header {
-      clip-path: inset(0);
+    :host > header[tuiNavigationHeader] {
+      inset-block-start: env(safe-area-inset-top);
+      inline-size: 100%;
+    }
+
+    // Taiga's page scrollbar takes the clicks in the window's last 15px, over the header too.
+    header > :last-child {
+      margin-inline-end: 0.5rem;
     }
 
     h1 {
@@ -274,26 +270,13 @@ const group = (
 
     section {
       display: flex;
-      flex: 1;
-      overflow: hidden;
       background: var(--tui-background-base-alt);
     }
 
-    // Sized with its padding so it ends at main's 1.5rem bottom border, matching the gap above the content.
-    tui-scrollbar {
-      box-sizing: border-box;
-      block-size: 100%;
-      min-inline-size: 100%;
-      padding-block-start: 1.5rem;
-      border-radius: var(--tui-radius-s);
-
-      // Where Taiga can't anchor the controls they stay in the flow, and shifting them would widen the page.
-      &._scrollbar-anchored > ::ng-deep tui-scroll-controls {
-        transform: translateX(1.5rem);
-      }
-    }
-
-    aside {
+    section > aside {
+      inset-block-start: calc(3rem + env(safe-area-inset-top));
+      block-size: calc(100dvh - 3rem - env(safe-area-inset-top));
+      padding-block-end: calc(0.25rem + env(safe-area-inset-bottom));
       --tui-background-neutral-1-hover: var(--tui-background-elevation-2);
       --tui-background-neutral-1-pressed: var(--tui-background-elevation-3);
     }
@@ -306,13 +289,17 @@ const group = (
       white-space: nowrap;
     }
 
+    main {
+      padding-block-end: env(safe-area-inset-bottom);
+    }
+
     .viewing {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       gap: 0.5rem 1rem;
-      margin-block-end: 1rem;
+      margin-block-start: 1rem;
     }
 
     :host-context(tui-root._mobile) {
@@ -331,15 +318,6 @@ const group = (
       router-outlet + ::ng-deep * > header[tuiHeader]:first-child {
         padding-inline: 1.25rem;
       }
-
-      tui-scrollbar {
-        padding: 0;
-
-        // The thumb's painted 0.25rem, inside a 0.25rem transparent border, lands in main's 0.375rem border.
-        &._scrollbar-anchored > ::ng-deep tui-scroll-controls {
-          transform: translateX(0.625rem);
-        }
-      }
     }
   `,
   imports: [
@@ -355,7 +333,6 @@ const group = (
     TuiInputDate,
     TuiNavigation,
     TuiNotification,
-    TuiScrollbar,
     TuiTextfield,
     TuiBlockStatus,
   ],

@@ -12,7 +12,7 @@ body {
   block-size: 100%;
   margin: 0;
   isolation: isolate;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 body {
@@ -22,6 +22,11 @@ body {
 
 ng-component {
   display: block;
+}
+
+// Keeps focus out from under the sticky header; as the root's scroll-padding, focusing the header itself would scroll the page.
+[tuiNavigationMain] * {
+  scroll-margin-block-start: calc(3rem + env(safe-area-inset-top));
 }
 
 // Shown until the app's own scripts arrive.

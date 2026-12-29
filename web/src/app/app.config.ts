@@ -9,6 +9,7 @@ import {
 import {
   provideRouter,
   withComponentInputBinding,
+  withInMemoryScrolling,
   withNavigationErrorHandler,
   withPreloading,
   withRouterConfig,
@@ -33,6 +34,7 @@ export const appConfig: ApplicationConfig = {
     provideRouter(
       routes,
       withComponentInputBinding(),
+      withInMemoryScrolling({ scrollPositionRestoration: 'enabled' }),
       withPreloading(RolePreloading),
       // An open tab's page scripts are gone once an update replaces them.
       withNavigationErrorHandler(() => {

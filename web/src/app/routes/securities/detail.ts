@@ -274,14 +274,14 @@ const typeLabel = ({ kind, instrumentType }: SecurityView): string =>
                 </button>
               }
             } @else if (ownAction && !admin) {
-              <a
+              <button
                 tuiButton
                 size="s"
-                [routerLink]="[]"
-                [queryParams]="{ asOf: today }"
+                type="button"
+                (click)="service.setAsOf(today)"
               >
                 View today
-              </a>
+              </button>
             }
           </aside>
         }
