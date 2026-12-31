@@ -9,6 +9,7 @@ import {
   type Security,
   type Snapshot,
 } from './ledger.ts'
+import { noteView } from './note.ts'
 import {
   effectiveVestingTermsId,
   exercisePriceKey,
@@ -115,6 +116,7 @@ function securityView(
     awaitingAcceptance,
     currency,
     instrumentType: instrumentType(issuance),
+    noteTerms: noteView(issuance),
     isIso: isIsoOption(issuance),
     stockClassId: security.stockClassId,
     stockPlanId: security.stockPlanId,

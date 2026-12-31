@@ -810,9 +810,11 @@ as recorded in the report, not as a valid participation term on the class page.
 
 **R-BOARD-1.** A draft's board approval covers its listed terms: the holder, the
 kind and type of security, the plan and stock class, the quantity or amount, the
-price, a SAFE's cap, discount and most favored nation, a warrant's purchase
-price, what vests and from when, an option's early exercise, the issue date and
-the expiration. Holders, plans and classes count by identity, not name, and
+price, a SAFE's or note's cap, discount and most favored nation, a note's
+interest and maturity date, a warrant's purchase price, what vests and from
+when, an option's early exercise, the issue date and the expiration. A note
+without interest has no approved day-count convention. Holders, plans and
+classes count by identity, not name, and
 numbers by value. An award covers the stock class the ledger derives from its
 plan when none is set on the draft. (`grantTerms`, board-consent.ts)
 
@@ -835,3 +837,24 @@ approval alone. A new request can replace only the approval the admin reviewed. 
 **R-BOARD-5.** A signed consent is a company document. It isn't attached to the
 securities it approves, whose holders would see one another's grants.
 (`approveConsent`, server/src/app.ts)
+
+## 18. Convertible notes (NOTE)
+
+**R-NOTE-1.** Only a note interprets the issuance comment `Maturity date:
+YYYY-MM-DD` as maturity. It travels with OCF and does not trigger a conversion.
+An entered maturity must be after the issue date. An imported date that
+already conflicts does not block corrections to other terms.
+(`maturityDate`, `maturityDateProblem`, note.ts)
+
+**R-NOTE-2.** Drafts issue with no interest or one deferred simple daily rate
+starting on the issue date. Only an unambiguous deferred simple daily rate
+without an end date, or no interest of that shape, is editable. An issue date
+correction moves an editable rate's start when it matched the old issue date.
+Recorded note schedules remain visible even when they cannot be edited.
+(`noteConversionTriggers`, `hasPlainInterest`, `noteView`, note.ts;
+`modifyIssuance`, modify.ts)
+
+**R-NOTE-3.** An older saved convertible draft without a type reopens as a
+SAFE. A request to save or issue a convertible draft must name its type
+explicitly, and a note request must include interest and maturity fields,
+even when unset. (`isNoteDraft`, draft.ts; `draftEdit`, server/src/app.ts)

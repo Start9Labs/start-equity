@@ -23,6 +23,7 @@ import {
   issuanceKind,
   isIssuance,
   isModificationReason,
+  isNoteDraft,
   isObjectKind,
   isoLimit,
   isoView,
@@ -329,7 +330,14 @@ const draftEdit = (req: Request, res: Response) => {
     res.status(400).json({ error: 'Expected draft fields and their revision' })
     return undefined
   }
-  if (fields.vesting_start === undefined) {
+  if (
+    fields.vesting_start === undefined ||
+    (fields.kind === 'convertible' && fields.convertible_type === undefined) ||
+    (isNoteDraft(fields) &&
+      [fields.interest_rate, fields.day_count, fields.maturity_date].includes(
+        undefined,
+      ))
+  ) {
     res
       .status(409)
       .json({ error: 'Reload this draft before saving or issuing it.' })

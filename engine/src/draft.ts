@@ -1,5 +1,5 @@
 import { isIsoDate, isPeriodType } from './dates.ts'
-import { dec, isUnsignedDecimal } from './decimal.ts'
+import { dec, isUnsignedDecimal, percentageProblem } from './decimal.ts'
 import {
   customIdTaken,
   draftDayWindows,
@@ -19,12 +19,21 @@ import {
   isOptionType,
   isSar,
   type CompensationType,
+  type ConvertibleIssuance,
   type IsoDate,
   type SecurityIssuance,
   type StockIssuanceType,
   type TerminationWindow,
   type VestingStart,
 } from './ocf/index.ts'
+import {
+  DEFAULT_DAY_COUNT,
+  isDayCount,
+  maturityDateProblem,
+  noteConversionTriggers,
+  setMaturityDate,
+  type DayCount,
+} from './note.ts'
 import { EngineError, type Package } from './package.ts'
 import { vestingStartConditions } from './vesting.ts'
 import {
@@ -71,6 +80,12 @@ export interface DraftValue {
   timing: 'POST_MONEY' | 'PRE_MONEY'
   mfn: boolean
   seniority: string
+  /** Convertibles only. Absent on older drafts, which are SAFEs. */
+  convertible_type?: 'SAFE' | 'NOTE'
+  /** Notes only: the yearly rate in percent, or empty for no interest. */
+  interest_rate?: string
+  day_count?: DayCount
+  maturity_date?: string
   /** The signing service's template to send once issued, or empty for none. Absent on older drafts. */
   agreement_template?: string
   /** When vesting starts, or empty for the issue date. Absent on older drafts. */
@@ -79,6 +94,10 @@ export interface DraftValue {
 
 const ADDED_FIELDS: ReadonlySet<string> = new Set([
   'early_exercisable',
+  'convertible_type',
+  'interest_rate',
+  'day_count',
+  'maturity_date',
   'agreement_template',
   'vesting_start',
 ] satisfies (keyof DraftValue)[])
@@ -108,6 +127,10 @@ export const emptyDraft = (
   timing: 'POST_MONEY',
   mfn: false,
   seniority: '1',
+  convertible_type: 'SAFE',
+  interest_rate: '',
+  day_count: DEFAULT_DAY_COUNT,
+  maturity_date: '',
   agreement_template: '',
   vesting_start: '',
 })
@@ -119,7 +142,14 @@ export const isDraftKind = (kind: unknown): kind is SecurityKind =>
 export function isDraftValue(value: unknown): value is DraftValue {
   if (!value || typeof value !== 'object') return false
   const fields = value as Record<string, unknown>
-  const { kind, issuance_type, compensation_type, timing } = fields
+  const {
+    kind,
+    issuance_type,
+    compensation_type,
+    timing,
+    convertible_type,
+    day_count,
+  } = fields
   return (
     isDraftKind(kind) &&
     (issuance_type === '' ||
@@ -129,6 +159,10 @@ export function isDraftValue(value: unknown): value is DraftValue {
       compensation_type === 'RSU' ||
       isSar(compensation_type)) &&
     (timing === 'PRE_MONEY' || timing === 'POST_MONEY') &&
+    (convertible_type === undefined ||
+      convertible_type === 'SAFE' ||
+      convertible_type === 'NOTE') &&
+    (day_count === undefined || isDayCount(day_count)) &&
     Array.isArray(fields['windows']) &&
     fields['windows'].every(
       w =>
@@ -147,6 +181,13 @@ export function isDraftValue(value: unknown): value is DraftValue {
 
 const whole = (value: string) =>
   /^\d+$/.test(value) && Number.isSafeInteger(Number(value))
+
+/** Whether the draft is a convertible note rather than a SAFE. */
+export const isNoteDraft = ({
+  kind,
+  convertible_type,
+}: Pick<DraftValue, 'kind' | 'convertible_type'>) =>
+  kind === 'convertible' && convertible_type === 'NOTE'
 
 /** NaN for incomplete or non-whole input. */
 export const draftPeriod = (value: string): number =>
@@ -296,10 +337,19 @@ export function draftFieldProblems(
     )
     check(
       'discount',
-      !!v.discount &&
-        !isUnsignedDecimal(v.discount) &&
-        'Discount (%) must be a number',
+      !!v.discount && (percentageProblem('Discount (%)', v.discount) ?? false),
     )
+    if (isNoteDraft(v)) {
+      check(
+        'interest_rate',
+        !!v.interest_rate &&
+          (percentageProblem('Interest rate (%)', v.interest_rate) ?? false),
+      )
+      check(
+        'maturity_date',
+        maturityDateProblem(v.date, v.maturity_date ?? '') ?? false,
+      )
+    }
   }
   if (v.kind === 'warrant') {
     check(
@@ -316,16 +366,27 @@ export function suggestedCustomId(
   pkg: Package,
   kind: SecurityKind,
   stockClassId: string,
+  convertibleType: 'SAFE' | 'NOTE' = 'SAFE',
 ): string {
   const stockClass =
     kind === 'stock' && pkg.stockClasses.find(c => c.id === stockClassId)
   if (stockClass) return nextCustomId(pkg, stockClass.default_id_prefix)
   const latest = pkg.transactions.findLast(
-    tx => isIssuance(tx) && issuanceKind(tx) === kind,
+    tx =>
+      isIssuance(tx) &&
+      issuanceKind(tx) === kind &&
+      (tx.object_type !== 'TX_CONVERTIBLE_ISSUANCE' ||
+        (tx.convertible_type === 'NOTE') === (convertibleType === 'NOTE')),
   )
   const prefix =
     latest && 'custom_id' in latest ? latest.custom_id.replace(/\d+$/, '') : ''
-  return nextCustomId(pkg, prefix || PREFIXES[kind])
+  return nextCustomId(
+    pkg,
+    prefix ||
+      (kind === 'convertible' && convertibleType === 'NOTE'
+        ? 'NOTE-'
+        : PREFIXES[kind]),
+  )
 }
 
 /** The candidate issuance for editable fields, with its board approval (R-BOARD-3). The caller validates OCF and folds the appended ledger. */
@@ -349,7 +410,8 @@ export function draftIssuance(
       `It was approved on ${approvedOn}. Set the issue date to that day.`,
     )
   const custom_id =
-    v.custom_id || suggestedCustomId(pkg, v.kind, v.stock_class_id)
+    v.custom_id ||
+    suggestedCustomId(pkg, v.kind, v.stock_class_id, v.convertible_type)
   const money = (amount: string) => ({ amount, currency: v.currency })
   const base = {
     id: `tx-${securityId}`,
@@ -394,20 +456,38 @@ export function draftIssuance(
         ...(v.early_exercisable &&
           isOptionType(v.compensation_type) && { early_exercisable: true }),
       }
-    case 'convertible':
-      return {
+    case 'convertible': {
+      const terms = {
+        mfn: v.mfn,
+        ...(v.cap && { cap: money(v.cap) }),
+        ...(v.discount && { discount: dec(v.discount).div(100).toFixed() }),
+      }
+      const note = isNoteDraft(v)
+      const issuance: ConvertibleIssuance = {
         ...base,
         object_type: 'TX_CONVERTIBLE_ISSUANCE',
-        convertible_type: 'SAFE',
+        convertible_type: note ? 'NOTE' : 'SAFE',
         investment_amount: money(v.price),
         seniority: Number(v.seniority),
-        conversion_triggers: safeConversionTriggers(securityId, {
-          timing: v.timing,
-          mfn: v.mfn,
-          ...(v.cap && { cap: money(v.cap) }),
-          ...(v.discount && { discount: dec(v.discount).div(100).toFixed() }),
-        }),
+        conversion_triggers: note
+          ? noteConversionTriggers(securityId, {
+              ...terms,
+              from: v.date,
+              dayCount: v.day_count ?? DEFAULT_DAY_COUNT,
+              ...(v.interest_rate && {
+                rate: dec(v.interest_rate).div(100).toFixed(),
+              }),
+            })
+          : safeConversionTriggers(securityId, { ...terms, timing: v.timing }),
       }
+      if (note && v.maturity_date) {
+        setMaturityDate(
+          issuance as unknown as Record<string, unknown>,
+          v.maturity_date,
+        )
+      }
+      return issuance
+    }
     case 'warrant':
       if (!pkg.stockClasses.some(c => c.id === v.stock_class_id)) {
         throw new EngineError('Choose a stock class for the warrant')
