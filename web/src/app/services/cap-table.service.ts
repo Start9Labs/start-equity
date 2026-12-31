@@ -357,19 +357,22 @@ export class CapTableService {
 
   /** Attaches files under their original names to one existing object. */
   async attachTo(target: DocumentTarget, files: File[]): Promise<void> {
-    const ref = targetReference(this.loadedLedger().package, target)
+    const { package: pkg, seq } = this.loadedLedger()
+    const ref = targetReference(pkg, target)
     if (!ref) throw new Error('The object to attach files to no longer exists')
     await this.attach(
       files.map(file => ({ file, path: file.name, related: [ref] })),
+      seq,
     )
   }
 
-  /** Uploads each file and attaches it as an OCF document; one version for them all. */
+  /** Uploads and attaches files in one append to the observed package. */
   async attach(
     files: { file: File; path: string; related: ObjectReference[] }[],
+    basedOn: number,
     progress?: (uploaded: number) => void,
   ): Promise<void> {
-    const ledger = this.loadedLedger()
+    const ledger = this.loadedLedger(basedOn)
     const oversized = files.find(({ file }) => file.size > MAX_DOCUMENT_BYTES)
     if (oversized) {
       throw new Error(
@@ -378,7 +381,7 @@ export class CapTableService {
     }
     const documents: Document[] = []
     for (const { file, path, related } of files) {
-      const { md5 } = await this.api.uploadFile(file)
+      const { md5 } = await this.api.uploadFile(file, ledger.seq)
       documents.push({
         id: newEntityId(),
         object_type: 'DOCUMENT',
@@ -583,7 +586,7 @@ export class CapTableService {
     }
   }
 
-  /** Downloads the files named by OCF paths in the observed package; answers those not stored. */
+  /** Downloads available companion files and returns the omitted archive paths. */
   async exportDocuments(): Promise<string[]> {
     const { package: pkg, seq } = this.loadedLedger()
     const archive = documentArchive(pkg.documents)
@@ -599,13 +602,12 @@ export class CapTableService {
         missing.push(path)
       }
     }
-    if (missing.length === archive.size) {
-      throw new Error('None of these files are on this server')
+    if (missing.length < archive.size) {
+      this.save(
+        await zipFiles(files),
+        `${pkg.issuer.legal_name} documents ${ledgerToday()}.zip`,
+      )
     }
-    this.save(
-      await zipFiles(files),
-      `${pkg.issuer.legal_name} documents ${ledgerToday()}.zip`,
-    )
     return missing
   }
 

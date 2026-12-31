@@ -155,6 +155,11 @@ type Row = ReturnType<Files['rows']>[number]
           }
         </aside>
       </header>
+      @if (unstored.error(); as error) {
+        <div tuiNotification appearance="negative">
+          Could not check which files are on this server. {{ error.message }}
+        </div>
+      }
       @if (missing().size; as count) {
         <div tuiNotification appearance="warning">
           {{ count === 1 ? '1 file isn’t' : count + ' files aren’t' }} on this
@@ -183,7 +188,16 @@ type Row = ReturnType<Files['rows']>[number]
                   <span tuiFade>{{ row.name }}</span>
                   <div class="missing">Not on this server</div>
                 } @else {
-                  <a tuiFade tuiLink [href]="api.documentUrl(row.id)">
+                  <a
+                    tuiFade
+                    tuiLink
+                    [href]="
+                      api.documentUrl(
+                        row.id,
+                        capTable.packageSeq() ?? undefined
+                      )
+                    "
+                  >
                     {{ row.name }}
                   </a>
                 }
@@ -265,7 +279,7 @@ type Row = ReturnType<Files['rows']>[number]
       }
       @if (left().length) {
         <div tuiNotification appearance="warning">
-          The download leaves out files that aren’t on this server:
+          These files aren’t on this server and couldn’t be downloaded:
           {{ left().join(', ') }}
         </div>
       }
@@ -305,7 +319,9 @@ export default class Files {
     () => this.session.user()?.role === 'admin',
   )
   protected readonly loading = computed(
-    () => this.capTable.package() === undefined && !this.capTable.error(),
+    () =>
+      this.unstored.isLoading() ||
+      (this.capTable.package() === undefined && !this.capTable.error()),
   )
   protected readonly exporting = signal(false)
   protected readonly error = signal('')
@@ -313,9 +329,10 @@ export default class Files {
   protected readonly left = signal<readonly string[]>([])
 
   protected readonly api = inject(ApiService)
-  private readonly unstored = resource({
+  protected readonly unstored = resource({
     params: () => this.capTable.packageSeq() ?? undefined,
-    loader: ({ abortSignal }) => this.api.missingDocuments(abortSignal),
+    loader: ({ params, abortSignal }) =>
+      this.api.missingDocuments(params, abortSignal),
   })
   protected readonly missing = computed(
     () => new Set(this.unstored.hasValue() ? this.unstored.value() : []),

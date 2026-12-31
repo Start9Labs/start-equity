@@ -497,28 +497,48 @@ test('a document imported without its file is missing until the file is uploaded
     'ISSUER',
     'issuer',
   )
-  const imported = await call(
-    'PUT',
-    '/package',
-    {
-      package: {
-        ...referenceCompany,
-        documents: [
-          moved,
-          { ...moved, id: 'doc-link', path: undefined, uri: 'https://a.test' },
-        ],
+  const replace = async () => {
+    const res = await call(
+      'PUT',
+      '/package',
+      {
+        package: {
+          ...referenceCompany,
+          documents: [
+            moved,
+            {
+              ...moved,
+              id: 'doc-link',
+              path: undefined,
+              uri: 'https://a.test',
+            },
+          ],
+        },
+        note: 'Imported',
       },
-      note: 'Imported',
-    },
-    admin,
-  )
-  assert.equal(imported.status, 200)
-  const missing = async () =>
-    (await call('GET', '/documents/missing', undefined, admin)).json()
-  assert.deepEqual(await missing(), ['doc-moved'])
-  const { seq } = await latest(admin)
-  await upload(admin, text)
-  assert.deepEqual(await missing(), [])
+      admin,
+    )
+    assert.equal(res.status, 200)
+    return ((await res.json()) as { seq: number }).seq
+  }
+  const missing = (seq: number) =>
+    call('GET', `/documents/missing?basedOn=${seq}`, undefined, admin)
+  const restore = (seq: number) =>
+    fetch(`${base}/files?basedOn=${seq}`, {
+      method: 'PUT',
+      headers: { ...admin, 'content-type': 'application/pdf' },
+      body: text,
+    })
+
+  const stale = await replace()
+  assert.deepEqual(await (await missing(stale)).json(), ['doc-moved'])
+  const seq = await replace()
+  assert.equal((await missing(stale)).status, 409)
+  assert.equal((await restore(stale)).status, 409)
+  assert.deepEqual(await (await missing(seq)).json(), ['doc-moved'])
+
+  assert.equal((await restore(seq)).status, 200)
+  assert.deepEqual(await (await missing(seq)).json(), [])
   assert.equal((await latest(admin)).seq, seq)
   const file = await call('GET', '/documents/doc-moved/file', undefined, admin)
   assert.equal(await file.text(), text)
