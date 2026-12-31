@@ -1,5 +1,5 @@
 import { text } from 'node:stream/consumers'
-import { activeAdmins, resetAdmin, setUser } from './auth.ts'
+import { activeAdmins, emailAddress, resetAdmin, setUser } from './auth.ts'
 import { openDatabase } from './db.ts'
 
 const [, , target, role = 'admin'] = process.argv
@@ -7,8 +7,10 @@ const database = () => openDatabase(process.env['DATA_DIR'] ?? 'data')
 const password = async () => (await text(process.stdin)).split('\n')[0] ?? ''
 
 try {
-  // A flag's `=` keeps it from also being a valid sign-in name.
-  const [, flag, value = ''] = /^--(\w+)=(.*)$/.exec(target ?? '') ?? []
+  // Only an email sign-in name can also hold a flag's `=`.
+  const [, flag, value = ''] = emailAddress(target)
+    ? []
+    : (/^--(\w+)=(.*)$/.exec(target ?? '') ?? [])
   if (flag === 'list' && value === 'admins') {
     console.log(JSON.stringify(activeAdmins(database())))
   } else if (flag === 'reset' && /^\d+$/.test(value)) {

@@ -87,7 +87,7 @@ const endAccess = (db: DatabaseSync, userId: number): void => {
 /**
  * Sets a password and role, revoking all sessions and invitations and turning off single
  * sign-on. An email or single-sign-on name must name an active admin or viewer. With `first`,
- * refused once there is an active admin.
+ * refused once there is an active admin; until then it also restores an account that lost the role.
  */
 export function setUser(
   db: DatabaseSync,

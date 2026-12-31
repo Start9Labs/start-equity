@@ -82,3 +82,26 @@ test('creates only the first admin, and resets one by ID without creating or pro
   refused(['--reset=me'], /usage/, old)
   refused(['--unknown=1'], /usage/, old)
 })
+
+test('recovers a server whose only admin lost the role, and reads a flag-like email as a name', t => {
+  const { dir, run, refused } = cli(t)
+  const old = 'an initial password'
+  const next = 'a different password'
+  run(['--create=admin'], old)
+  const db = openDatabase(dir)
+  t.after(() => db.close())
+  db.exec("UPDATE user SET role = 'viewer'")
+  assert.deepEqual(JSON.parse(run(['--list=admins'])), [])
+  assert.equal(run(['--create=admin'], next), 'admin\n')
+  assert.deepEqual(JSON.parse(run(['--list=admins'])), [
+    { id: 1, username: 'admin' },
+  ])
+  assert.equal(signIn(db, 'admin', old), undefined)
+  assert.ok(signIn(db, 'admin', next))
+
+  const email = '--list=ops@example.com'
+  refused([email], /No active admin or viewer/, old)
+  db.prepare('UPDATE user SET username = ?').run(email)
+  run([email], old)
+  assert.ok(signIn(db, email, old))
+})
