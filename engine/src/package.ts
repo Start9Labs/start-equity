@@ -40,6 +40,12 @@ export const emptyPackage = (issuer: Issuer): Package => ({
   transactions: [],
 })
 
+/** The package before a company exists; saving an issuer to it makes the first one. */
+export const NO_COMPANY = emptyPackage({
+  id: '',
+  object_type: 'ISSUER',
+} as Issuer)
+
 /** The package with additional transactions in append order. */
 export const withTransactions = (
   pkg: Package,

@@ -251,7 +251,11 @@ describe('change log', () => {
     const replacement = await call(
       'PUT',
       '/package',
-      { package: referenceCompany, note: 'Reimported' },
+      {
+        package: referenceCompany,
+        note: 'Reimported',
+        basedOn: (await latest(admin)).seq,
+      },
       admin,
     )
     assert.equal(replacement.status, 200)

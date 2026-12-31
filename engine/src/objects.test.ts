@@ -20,7 +20,13 @@ import {
   describeVestingTerms,
   type SchedulePart,
 } from './terms.ts'
-import { EngineError, withTransactions, type Package } from './package.ts'
+import {
+  emptyPackage,
+  EngineError,
+  NO_COMPANY,
+  withTransactions,
+  type Package,
+} from './package.ts'
 import { vestingSchedule } from './vesting.ts'
 
 const refuses = (run: () => unknown, message: RegExp) =>
@@ -896,5 +902,36 @@ test('the company is edited in place', () => {
         dba: 'Not this issuer',
       }),
     /No issuer wrong-id/,
+  )
+})
+
+test('a company starts from its issuer alone', () => {
+  const values = {
+    legal_name: 'New Co',
+    formation_date: '2026-12-01',
+    country_of_formation: 'us',
+  }
+  const { package: pkg, before } = saveObject(
+    NO_COMPANY,
+    'issuer',
+    'issuer-new',
+    values,
+  )
+  assert.equal(before, undefined)
+  assert.deepEqual(
+    pkg,
+    emptyPackage({
+      id: 'issuer-new',
+      object_type: 'ISSUER',
+      legal_name: 'New Co',
+      formation_date: '2026-12-01',
+      country_of_formation: 'US',
+    }),
+  )
+  valid(pkg)
+  assert.equal(snapshot(pkg, '2026-12-31').totals.outstanding.toFixed(), '0')
+  refuses(
+    () => saveObject(NO_COMPANY, 'issuer', 'issuer-new', { legal_name: 'New' }),
+    /Formed is required/,
   )
 })

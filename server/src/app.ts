@@ -34,6 +34,7 @@ import {
   MAX_DOCUMENT_BYTES,
   MODIFICATION_REASONS,
   modifyIssuance,
+  NO_COMPANY,
   OCF_COLLECTIONS,
   objectName,
   reverseRemoval,
@@ -762,11 +763,18 @@ export function createApp(
   }
 
   /** Callers must authorize access to the ledger before checking its version. */
-  const observedVersion = (basedOn: unknown, res: Response, row = latest()) => {
-    if (row && row.seq === basedOn) return row
+  const requireVersion = (
+    basedOn: unknown,
+    current: number | null | undefined,
+    res: Response,
+  ) => {
+    if (current !== undefined && basedOn === current) return true
     capTableConflict(res)
-    return undefined
+    return false
   }
+
+  const observedVersion = (basedOn: unknown, res: Response, row = latest()) =>
+    requireVersion(basedOn, row?.seq, res) ? row : undefined
 
   const observedQueryVersion = (
     req: Request,
@@ -1716,6 +1724,11 @@ export function createApp(
           res.status(400).json({ error: 'Expected the file’s bytes' })
           return
         }
+        if (
+          req.query['basedOn'] !== undefined &&
+          !observedQueryVersion(req, res)
+        )
+          return
         res.json(files.put(req.body))
       },
     )
@@ -2175,15 +2188,21 @@ export function createApp(
       }
     })
     .put('/_api/package', authenticate, admin, (req, res) => {
-      const { package: pkg, note: rawNote, ...extra } = req.body ?? {}
+      const {
+        package: pkg,
+        note: rawNote,
+        basedOn = null,
+        ...extra
+      } = req.body ?? {}
       const note = typeof rawNote === 'string' ? rawNote.trim() : ''
       // Ignoring unknown preconditions can replace the wrong cap table.
       if (Object.keys(extra).length || !isPackage(pkg) || !note) {
-        res
-          .status(400)
-          .json({ error: 'Expected only an OCF package and a note' })
+        res.status(400).json({
+          error: 'Expected an OCF package, a note and optional basedOn version',
+        })
         return
       }
+      if (!requireVersion(basedOn, latest()?.seq ?? null, res)) return
       const problem =
         packageProblem(pkg, utcToday()) ??
         documentCollectionProblem(pkg.documents)
@@ -2750,12 +2769,13 @@ export function createApp(
           .json({ error: 'Expected an object kind and its values' })
         return
       }
-      const row = observedVersion(basedOn, res)
-      if (!row) return
+      const row = latest()
+      const version = row?.seq ?? (kind === 'issuer' ? null : undefined)
+      if (!requireVersion(basedOn, version, res)) return
       const id = String(req.params['id'])
       let saved: ReturnType<typeof saveObject>
       try {
-        saved = saveObject(row.package, kind, id, values)
+        saved = saveObject(row?.package ?? NO_COMPANY, kind, id, values)
       } catch (error) {
         if (!(error instanceof EngineError)) throw error
         res.status(422).json({ error: error.message })
@@ -2771,7 +2791,7 @@ export function createApp(
       const action = saved.before ? 'object.edited' : 'object.added'
       const note = `${saved.before ? 'Edited' : 'Added'} ${KIND_NAMES[kind]}${kind === 'issuer' ? '' : ` ${label}`}`
       const seq = audit.write(record => {
-        const seq = saveVersion(saved.package, note, user.id, false)
+        const seq = saveVersion(saved.package, note, user.id, !row)
         record(user, {
           action,
           subject: `${kind}:${id}`,
@@ -3130,19 +3150,31 @@ export function createApp(
         }),
       })
     })
+    .get('/_api/documents/missing', authenticate, (req, res) => {
+      if ((req as Authed).user.role === 'holder') {
+        res
+          .status(403)
+          .json({ error: 'Holders can only read their own equity' })
+        return
+      }
+      const row = observedQueryVersion(req, res)
+      if (!row) return
+      res.json(
+        row.package.documents
+          .filter(doc => doc.path !== undefined && !files?.find(doc.md5))
+          .map(doc => doc.id),
+      )
+    })
     .get('/_api/documents/:id/file', authenticate, (req, res) => {
       const { user } = req as Authed
       const id = String(req.params['id'])
       const row = latest()
-      const basedOn = req.query['basedOn']
       if (
         user.role !== 'holder' &&
-        basedOn !== undefined &&
-        (!row || typeof basedOn !== 'string' || row.seq !== Number(basedOn))
-      ) {
-        capTableConflict(res)
+        req.query['basedOn'] !== undefined &&
+        !observedQueryVersion(req, res, row)
+      )
         return
-      }
       const doc =
         user.role === 'holder'
           ? row && ownStakeholder(user, row.lineage) !== null

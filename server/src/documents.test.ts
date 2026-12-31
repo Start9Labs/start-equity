@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -223,11 +224,11 @@ describe('documents', () => {
     assert.equal(await grant.text(), 'the grant agreement')
     assert.equal((await previewFile('doc-consent')).status, 404)
 
-    const { package: pkg } = await latest(admin)
+    const { package: pkg, seq: basedOn } = await latest(admin)
     const replacement = await call(
       'PUT',
       '/package',
-      { package: pkg, note: 'Re-imported' },
+      { package: pkg, note: 'Re-imported', basedOn },
       admin,
     )
     assert.equal(replacement.status, 200)
@@ -273,7 +274,11 @@ describe('documents', () => {
     const imported = await call(
       'PUT',
       '/package',
-      { package: referenceCompany, note: 'Imported' },
+      {
+        package: referenceCompany,
+        note: 'Imported',
+        basedOn: (await latest(admin)).seq,
+      },
       admin,
     )
     assert.equal(imported.status, 200)
@@ -484,3 +489,62 @@ async function holder(
   })
   return signIn(email, 'a long holder password')
 }
+
+test('a document imported without its file is missing until the file is uploaded', async () => {
+  const admin = await signIn('admin')
+  const text = 'a grant kept on another server'
+  const md5 = createHash('md5').update(text).digest('hex')
+  const moved = document(
+    'doc-moved',
+    'ES-1/grant.pdf',
+    md5.toUpperCase(),
+    'ISSUER',
+    'issuer',
+  )
+  const replace = async () => {
+    const res = await call(
+      'PUT',
+      '/package',
+      {
+        package: {
+          ...referenceCompany,
+          documents: [
+            moved,
+            {
+              ...moved,
+              id: 'doc-link',
+              path: undefined,
+              uri: 'https://a.test',
+            },
+          ],
+        },
+        note: 'Imported',
+        basedOn: (await latest(admin)).seq,
+      },
+      admin,
+    )
+    assert.equal(res.status, 200)
+    return ((await res.json()) as { seq: number }).seq
+  }
+  const missing = (seq: number) =>
+    call('GET', `/documents/missing?basedOn=${seq}`, undefined, admin)
+  const restore = (seq: number) =>
+    fetch(`${base}/files?basedOn=${seq}`, {
+      method: 'PUT',
+      headers: { ...admin, 'content-type': 'application/pdf' },
+      body: text,
+    })
+
+  const stale = await replace()
+  assert.deepEqual(await (await missing(stale)).json(), ['doc-moved'])
+  const seq = await replace()
+  assert.equal((await missing(stale)).status, 409)
+  assert.equal((await restore(stale)).status, 409)
+  assert.deepEqual(await (await missing(seq)).json(), ['doc-moved'])
+
+  assert.equal((await restore(seq)).status, 200)
+  assert.deepEqual(await (await missing(seq)).json(), [])
+  assert.equal((await latest(admin)).seq, seq)
+  const file = await call('GET', '/documents/doc-moved/file', undefined, admin)
+  assert.equal(await file.text(), text)
+})

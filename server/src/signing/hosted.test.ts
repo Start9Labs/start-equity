@@ -235,7 +235,12 @@ test('the service before a change is asked nothing while it is gone, and followe
       SIGNING_OTHERS: JSON.stringify(others),
     })
     // Any change makes StartEquity ask the service what is still open there.
-    await app.call('PUT', '/package', { package: referenceCompany, note: 'x' })
+    const { seq: basedOn } = (await app.call('GET', '/package')).body
+    await app.call('PUT', '/package', {
+      package: referenceCompany,
+      note: 'x',
+      basedOn,
+    })
     const { service, host: configured, open } = await app.signing()
     const templates = await app.call('GET', '/signing/templates')
     await app.close()

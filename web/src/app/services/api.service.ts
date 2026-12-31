@@ -337,19 +337,26 @@ export abstract class ApiService {
     asOf: IsoDate,
     signal: AbortSignal,
   ): Promise<MyEquity | null>
-  /** Saves the package as the cap table's next version. */
-  abstract savePackage(pkg: Package, note: string): Promise<{ seq: number }>
+  /** Imports at the observed version; null requires no saved cap table. */
+  abstract savePackage(
+    pkg: Package,
+    note: string,
+    basedOn: number | null,
+  ): Promise<{ seq: number }>
   /** Saves transactions after the latest version; refuses a stale version. */
   abstract append(
     basedOn: number,
     transactions: Transaction[],
     note: string,
   ): Promise<{ seq: number }>
-  /** Adds or edits one object at version `basedOn`; refused when another save came first. */
+  /**
+   * Adds or edits one object at version `basedOn`, or creates the company at none; refused when
+   * another save came first.
+   */
   abstract saveObject(
     kind: ObjectKind,
     id: string,
-    basedOn: number,
+    basedOn: number | null,
     values: Record<string, string>,
   ): Promise<{ seq: number }>
   /** Takes a cancellation or repurchase off the ledger at version `basedOn`. */
@@ -375,8 +382,16 @@ export abstract class ApiService {
   ): Promise<ChangeEntry[]>
   /** The newest 500 recorded changes; admins only. */
   abstract activity(): Promise<ActivityLog>
-  /** Stores a file on the server once, by its MD5. */
-  abstract uploadFile(file: Blob): Promise<{ md5: string; size: number }>
+  /** Stores a file by checksum, at the observed version when given. */
+  abstract uploadFile(
+    file: Blob,
+    basedOn?: number,
+  ): Promise<{ md5: string; size: number }>
+  /** Missing companion-file document IDs in the observed package. */
+  abstract missingDocuments(
+    basedOn: number,
+    signal?: AbortSignal,
+  ): Promise<string[]>
   /** Attaches uploaded documents at `basedOn` and returns their saved paths. */
   abstract addDocuments(
     basedOn: number,
@@ -388,7 +403,7 @@ export abstract class ApiService {
     basedOn: number,
   ): Promise<{ seq: number }>
   /** Where the browser downloads a document's file. */
-  abstract documentUrl(id: string): string
+  abstract documentUrl(id: string, basedOn?: number): string
   /** File bytes from the package version being exported. */
   abstract documentFile(id: string, basedOn: number): Promise<ArrayBuffer>
   /** Records the stakeholder's acceptance at the version they reviewed. */
@@ -595,8 +610,11 @@ export abstract class ApiService {
   ): Promise<SessionUser>
 }
 
-const documentPath = (id: string) =>
-  `/_api/documents/${encodeURIComponent(id)}/file`
+const versionQuery = (basedOn?: number) =>
+  basedOn === undefined ? '' : `?basedOn=${basedOn}`
+
+const documentPath = (id: string, basedOn?: number) =>
+  `/_api/documents/${encodeURIComponent(id)}/file${versionQuery(basedOn)}`
 
 @Service()
 export class LiveApiService implements ApiService {
@@ -641,8 +659,12 @@ export class LiveApiService implements ApiService {
     )
   }
 
-  savePackage(pkg: Package, note: string): Promise<{ seq: number }> {
-    return this.call('PUT', '/_api/package', { package: pkg, note })
+  savePackage(
+    pkg: Package,
+    note: string,
+    basedOn: number | null,
+  ): Promise<{ seq: number }> {
+    return this.call('PUT', '/_api/package', { package: pkg, note, basedOn })
   }
 
   append(
@@ -660,7 +682,7 @@ export class LiveApiService implements ApiService {
   saveObject(
     kind: ObjectKind,
     id: string,
-    basedOn: number,
+    basedOn: number | null,
     values: Record<string, string>,
   ): Promise<{ seq: number }> {
     return this.call('PUT', `/_api/objects/${kind}/${encodeURIComponent(id)}`, {
@@ -1171,13 +1193,25 @@ export class LiveApiService implements ApiService {
     })
   }
 
-  async uploadFile(file: Blob): Promise<{ md5: string; size: number }> {
-    const res = await this.request('/_api/files', {
+  async uploadFile(
+    file: Blob,
+    basedOn?: number,
+  ): Promise<{ md5: string; size: number }> {
+    const res = await this.request(`/_api/files${versionQuery(basedOn)}`, {
       method: 'PUT',
       headers: { 'content-type': 'application/octet-stream' },
       body: file,
     })
     return res.json()
+  }
+
+  missingDocuments(basedOn: number, signal?: AbortSignal): Promise<string[]> {
+    return this.call(
+      'GET',
+      `/_api/documents/missing${versionQuery(basedOn)}`,
+      undefined,
+      signal,
+    )
   }
 
   addDocuments(
@@ -1201,12 +1235,12 @@ export class LiveApiService implements ApiService {
     )
   }
 
-  documentUrl(id: string): string {
-    return this.viewUrl(documentPath(id))
+  documentUrl(id: string, basedOn?: number): string {
+    return this.viewUrl(documentPath(id, basedOn))
   }
 
   async documentFile(id: string, basedOn: number): Promise<ArrayBuffer> {
-    const res = await this.request(`${documentPath(id)}?basedOn=${basedOn}`)
+    const res = await this.request(documentPath(id, basedOn))
     return res.arrayBuffer()
   }
 

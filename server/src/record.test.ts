@@ -58,6 +58,16 @@ const latest = async (auth: { cookie: string }) =>
     package: Package
   }
 
+const replace = async (auth: { cookie: string }, pkg: Package) => {
+  const { seq: basedOn } = await latest(auth)
+  return call(
+    'PUT',
+    '/package',
+    { package: pkg, note: 'Imported', basedOn },
+    auth,
+  )
+}
+
 describe('recording against a security', () => {
   test('a cancellation is logged, and reversing it restores the security', async () => {
     const admin = await signIn('admin')
@@ -173,11 +183,7 @@ describe('recording against a security', () => {
           : tx,
       ),
     }
-    assert.equal(
-      (await call('PUT', '/package', { package: pkg, note: 'Imported' }, admin))
-        .status,
-      200,
-    )
+    assert.equal((await replace(admin, pkg)).status, 200)
     const { seq: basedOn } = await latest(admin)
     let n = 0
     const { transactions } = exercise(
@@ -218,13 +224,7 @@ describe('recording against a security', () => {
         tx => tx.id !== 'tx-sec-cs-2-vesting-start',
       ),
     }
-    const imported = await call(
-      'PUT',
-      '/package',
-      { package: pkg, note: 'Imported' },
-      admin,
-    )
-    assert.equal(imported.status, 200)
+    assert.equal((await replace(admin, pkg)).status, 200)
     let n = 0
     const transactions = transferStock(
       pkg,
@@ -276,13 +276,7 @@ describe('recording against a security', () => {
         ...referenceCompany.transactions.filter(tx => tx.id !== balanceId),
       ],
     }
-    const imported = await call(
-      'PUT',
-      '/package',
-      { package: pkg, note: 'Imported' },
-      admin,
-    )
-    assert.equal(imported.status, 200)
+    assert.equal((await replace(admin, pkg)).status, 200)
     const { seq: basedOn } = await latest(admin)
     const reversed = await call(
       'POST',
@@ -325,13 +319,7 @@ describe('recording against a security', () => {
         },
       ],
     }
-    const imported = await call(
-      'PUT',
-      '/package',
-      { package: pkg, note: 'Imported' },
-      admin,
-    )
-    assert.equal(imported.status, 200)
+    assert.equal((await replace(admin, pkg)).status, 200)
     const { seq: basedOn } = await latest(admin)
     const split = classSplit(
       pkg,
@@ -390,10 +378,11 @@ describe('recording against a security', () => {
       (await remove('vt-spare', addedSeq, await signIn('viewer'))).status,
       403,
     )
+    const { package: pkg, seq: basedOn } = await latest(admin)
     const replaced = await call(
       'PUT',
       '/package',
-      { package: (await latest(admin)).package, note: 'Reimported' },
+      { package: pkg, note: 'Reimported', basedOn },
       admin,
     )
     assert.equal(replaced.status, 200)
@@ -488,13 +477,7 @@ describe('recording against a security', () => {
         },
       ],
     }
-    const imported = await call(
-      'PUT',
-      '/package',
-      { package: pkg, note: 'Imported' },
-      admin,
-    )
-    assert.equal(imported.status, 200)
+    assert.equal((await replace(admin, pkg)).status, 200)
     const { seq: basedOn } = await latest(admin)
     const date = '2025-07-01'
     const result = await call(
@@ -545,7 +528,7 @@ describe('recording against a security', () => {
           : tx,
       ),
     }
-    await call('PUT', '/package', { package: granted, note: 'Imported' }, admin)
+    assert.equal((await replace(admin, granted)).status, 200)
     const report = async () => {
       const res = await call(
         'GET',
@@ -577,13 +560,14 @@ describe('recording against a security', () => {
       /original terms changed by amendment/,
     )
 
-    const { package: exported } = await latest(admin)
-    await call(
+    const { package: exported, seq: basedOn } = await latest(admin)
+    const imported = await call(
       'PUT',
       '/package',
-      { package: exported, note: 'Re-imported' },
+      { package: exported, note: 'Re-imported', basedOn },
       admin,
     )
+    assert.equal(imported.status, 200)
     assert.match(
       (await report()).ineligible[0].reason,
       /exercisable after 2028-07-01, five years from 2023-07-01/,
@@ -601,11 +585,7 @@ describe('recording against a security', () => {
           : tx,
       ),
     }
-    assert.equal(
-      (await call('PUT', '/package', { package: pkg, note: 'Imported' }, admin))
-        .status,
-      200,
-    )
+    assert.equal((await replace(admin, pkg)).status, 200)
     const report = async () => {
       const res = await call(
         'GET',
@@ -635,12 +615,7 @@ describe('recording against a security', () => {
 
   test('a termination cancels unvested awards and starts the window in one version', async () => {
     const admin = await signIn('admin')
-    await call(
-      'PUT',
-      '/package',
-      { package: referenceCompany, note: 'Imported' },
-      admin,
-    )
+    assert.equal((await replace(admin, referenceCompany)).status, 200)
     const { seq: basedOn } = await latest(admin)
     const terminate = (body: object) =>
       call('POST', '/stakeholders/sh-dev/termination', body, admin)
@@ -779,12 +754,7 @@ describe('recording against a security', () => {
   })
   test('R-TERM-8: a reversal keeps a superseding relationship with the same value', async () => {
     const admin = await signIn('admin')
-    const imported = await call(
-      'PUT',
-      '/package',
-      { package: referenceCompany, note: 'Imported' },
-      admin,
-    )
+    const imported = await replace(admin, referenceCompany)
     assert.equal(imported.status, 200)
     const terminated = await call(
       'POST',
@@ -831,12 +801,7 @@ describe('recording against a security', () => {
   })
   test('R-APPEND-17: an amended extension after termination disqualifies the ISO from its effective date', async () => {
     const admin = await signIn('admin')
-    await call(
-      'PUT',
-      '/package',
-      { package: referenceCompany, note: 'Imported' },
-      admin,
-    )
+    assert.equal((await replace(admin, referenceCompany)).status, 200)
     const terminated = await call(
       'POST',
       '/stakeholders/sh-dev/termination',

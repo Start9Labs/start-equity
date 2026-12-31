@@ -33,6 +33,7 @@ const message = (error: unknown) =>
 
 @Component({
   template: `
+    @let basedOn = capTable.packageSeq();
     <header tuiHeader>
       <hgroup tuiTitle>
         <h1>Import an OCF package</h1>
@@ -83,7 +84,15 @@ const message = (error: unknown) =>
           {{ o.totals.outstanding | quantity }} shares outstanding,
           {{ o.totals.fullyDiluted | quantity }} fully diluted.
         </div>
-        @if (capTable.package()) {
+        @if (basedOn === undefined) {
+          @if (capTable.error()) {
+            <div tuiNotification appearance="negative">
+              Couldn't check the current cap table. Reload and try again.
+            </div>
+          } @else {
+            <div tuiNotification>Checking the current cap table…</div>
+          }
+        } @else if (basedOn !== null) {
           <div tuiNotification appearance="warning">
             This replaces the cap table. The current one stays saved as an
             earlier version.
@@ -102,9 +111,9 @@ const message = (error: unknown) =>
         <button
           tuiButton
           type="button"
-          [disabled]="!opened()"
+          [disabled]="!opened() || basedOn === undefined"
           [loading]="saving()"
-          (click)="save()"
+          (click)="save(basedOn)"
         >
           Import
         </button>
@@ -172,9 +181,9 @@ export default class ImportOcf {
     }
   }
 
-  protected async save(): Promise<void> {
+  protected async save(basedOn: number | null | undefined): Promise<void> {
     const opened = this.opened()
-    if (!opened || this.saving()) return
+    if (basedOn === undefined || !opened || this.saving()) return
     this.error.set('')
     this.saving.set(true)
     const pkg = this.acceptAll()
@@ -184,6 +193,7 @@ export default class ImportOcf {
       const { seq } = await this.api.savePackage(
         pkg,
         `Imported from an OCF package as of ${opened.asOf}`,
+        basedOn,
       )
       this.capTable.acceptReplacement(pkg, seq)
       await this.router.navigate(['/cap-table'], {

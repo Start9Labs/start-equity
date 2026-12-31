@@ -30,36 +30,61 @@ const K = Array.from(
 )
 
 /** The MD5 of a string's UTF-8 bytes, as lowercase hex. */
-export function md5(text: string): string {
-  const bytes = utf8(text)
-  const bits = bytes.length * 8
-  bytes.push(0x80)
-  while (bytes.length % 64 !== 56) bytes.push(0)
-  for (let i = 0; i < 8; i++) bytes.push(Math.floor(bits / 2 ** (8 * i)) & 255)
+export const md5 = (text: string): string =>
+  fileMd5(Uint8Array.from(utf8(text)))
+
+/** The MD5 of a file's bytes, as lowercase hex. */
+export function fileMd5(file: Uint8Array): string {
+  const length = file.length
+  // Whole chunks are read in place; the padded end is copied.
+  const whole = length - (length % 64)
+  const end = new Uint8Array(length % 64 < 56 ? 64 : 128)
+  end.set(file.subarray(whole))
+  end[length - whole] = 0x80
+  for (let i = 0; i < 8; i++) {
+    end[end.length - 8 + i] = Math.floor((length * 8) / 2 ** (8 * i)) & 255
+  }
 
   let a0 = 0x67452301
   let b0 = 0xefcdab89
   let c0 = 0x98badcfe
   let d0 = 0x10325476
-  for (let chunk = 0; chunk < bytes.length; chunk += 64) {
-    const m = Array.from(
-      { length: 16 },
-      (_, i) =>
-        bytes[chunk + i * 4]! |
-        (bytes[chunk + i * 4 + 1]! << 8) |
-        (bytes[chunk + i * 4 + 2]! << 16) |
-        (bytes[chunk + i * 4 + 3]! << 24),
-    )
-    let [a, b, c, d] = [a0, b0, c0, d0]
+  const m = new Int32Array(16)
+  for (let chunk = 0; chunk < whole + end.length; chunk += 64) {
+    const bytes = chunk < whole ? file : end
+    const start = chunk < whole ? chunk : chunk - whole
+    for (let i = 0; i < 16; i++) {
+      const at = start + i * 4
+      m[i] =
+        bytes[at]! |
+        (bytes[at + 1]! << 8) |
+        (bytes[at + 2]! << 16) |
+        (bytes[at + 3]! << 24)
+    }
+    let a = a0
+    let b = b0
+    let c = c0
+    let d = d0
     for (let i = 0; i < 64; i++) {
       let f: number
       let g: number
-      if (i < 16) [f, g] = [(b & c) | (~b & d), i]
-      else if (i < 32) [f, g] = [(d & b) | (~d & c), (5 * i + 1) % 16]
-      else if (i < 48) [f, g] = [b ^ c ^ d, (3 * i + 5) % 16]
-      else [f, g] = [c ^ (b | ~d), (7 * i) % 16]
+      if (i < 16) {
+        f = (b & c) | (~b & d)
+        g = i
+      } else if (i < 32) {
+        f = (d & b) | (~d & c)
+        g = (5 * i + 1) % 16
+      } else if (i < 48) {
+        f = b ^ c ^ d
+        g = (3 * i + 5) % 16
+      } else {
+        f = c ^ (b | ~d)
+        g = (7 * i) % 16
+      }
       const sum = (a + f + K[i]! + m[g]!) | 0
-      ;[a, d, c] = [d, c, b]
+      a = d
+      d = c
+      c = b
       b = (b + ((sum << S[i]!) | (sum >>> (32 - S[i]!)))) | 0
     }
     a0 = (a0 + a) | 0
