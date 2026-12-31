@@ -38,12 +38,25 @@ import {
   isOption,
   isOptionType,
   terminationReason,
+  type ConvertibleIssuance,
   type EquityCompensationIssuance,
   type IsoDate,
   type Monetary,
   type SecurityIssuance,
   type TerminationWindow,
 } from './ocf/index.ts'
+import {
+  DAY_COUNTS,
+  hasPlainInterest,
+  isDayCount,
+  isNoteIssuance,
+  maturityDate,
+  maturityDateProblem,
+  noteMechanism,
+  setMaturityDate,
+  singleConversionMechanism,
+  type DayCount,
+} from './note.ts'
 import {
   EngineError,
   engineProblem,
@@ -106,6 +119,7 @@ export type FieldType =
   | 'text'
   | 'date'
   | 'decimal'
+  | 'whole'
   | 'percent'
   | 'stakeholder'
   | 'stockClass'
@@ -114,6 +128,7 @@ export type FieldType =
   | 'issuanceType'
   | 'compensationType'
   | 'yesNo'
+  | 'dayCount'
   | 'windows'
 
 /** One editable field of an issued security. Values are text; empty means none. */
@@ -193,17 +208,17 @@ const money = (
   set: (tx, value) => setAmount(tx, key, value),
 })
 
-const safeMechanism = (tx: Loose) => {
-  const mechanisms = (
-    tx['conversion_triggers'] as
-      { conversion_right?: { conversion_mechanism?: Loose } }[] | undefined
-  )
-    ?.map(t => t.conversion_right?.conversion_mechanism)
-    .filter(m => m?.['type'] === 'SAFE_CONVERSION')
-  return mechanisms?.length === 1 ? mechanisms[0] : undefined
-}
+const termsMechanism = (tx: Loose) =>
+  tx['object_type'] === 'TX_CONVERTIBLE_ISSUANCE'
+    ? singleConversionMechanism(tx as unknown as ConvertibleIssuance)
+    : undefined
 
-const hasSafeTerms = (tx: Loose) => !!safeMechanism(tx)
+const hasConversionTerms = (tx: Loose) => !!termsMechanism(tx)
+
+const plainNote = (tx: Loose) => {
+  const mechanism = isNoteIssuance(tx) ? noteMechanism(tx) : undefined
+  return mechanism && hasPlainInterest(mechanism) ? mechanism : undefined
+}
 
 const WINDOWS = 'termination_exercise_windows'
 
@@ -249,7 +264,16 @@ const LENSES: Lens[] = [
         ? `ID must be unique. ${value} is already in use.`
         : undefined,
   },
-  field('date', 'Issue date', 'date', ALL),
+  {
+    ...field('date', 'Issue date', 'date', ALL),
+    set: (tx, value) => {
+      const [rate] = plainNote(tx)?.interest_rates ?? []
+      if (rate && rate.accrual_start_date === tx['date']) {
+        rate.accrual_start_date = value
+      }
+      tx['date'] = value
+    },
+  },
   field('stakeholder_id', 'Holder', 'stakeholder', ALL),
   field('stock_class_id', 'Stock class', 'stockClass', ['stock']),
   field('issuance_type', 'Type', 'issuanceType', ['stock'], true),
@@ -318,12 +342,32 @@ const LENSES: Lens[] = [
   money('investment_amount', 'Investment', ['convertible']),
   money('purchase_price', 'Purchase price', ['warrant']),
   {
-    ...money('cap', 'Valuation cap', ['convertible'], true, tx =>
-      monetary(safeMechanism(tx)!, 'conversion_valuation_cap'),
+    ...field('seniority', 'Seniority', 'whole', ['convertible']),
+    get: tx => String(tx['seniority']),
+    problem: value =>
+      !Number.isSafeInteger(Number(value))
+        ? `Seniority must be at most ${Number.MAX_SAFE_INTEGER}`
+        : undefined,
+    set: (tx, value) => {
+      tx['seniority'] = Number(value)
+    },
+  },
+  {
+    ...money(
+      'cap',
+      'Valuation cap',
+      ['convertible'],
+      true,
+      tx => termsMechanism(tx)?.conversion_valuation_cap,
     ),
-    supports: hasSafeTerms,
+    supports: hasConversionTerms,
     set: (tx, value) =>
-      setAmount(safeMechanism(tx)!, 'conversion_valuation_cap', value, tx),
+      setAmount(
+        termsMechanism(tx) as unknown as Loose,
+        'conversion_valuation_cap',
+        value,
+        tx,
+      ),
   },
   {
     key: 'discount',
@@ -331,17 +375,76 @@ const LENSES: Lens[] = [
     type: 'percent',
     kinds: ['convertible'],
     optional: true,
-    supports: hasSafeTerms,
+    supports: hasConversionTerms,
     get: tx => {
-      const discount = text(safeMechanism(tx)!['conversion_discount'])
+      const discount = termsMechanism(tx)!.conversion_discount
       return discount ? dec(discount).mul(100).toFixed() : ''
     },
     set: (tx, value) => {
-      const mechanism = safeMechanism(tx)!
-      if (value)
-        mechanism['conversion_discount'] = dec(value).div(100).toFixed()
-      else delete mechanism['conversion_discount']
+      const mechanism = termsMechanism(tx)!
+      if (value) mechanism.conversion_discount = dec(value).div(100).toFixed()
+      else delete mechanism.conversion_discount
     },
+  },
+  {
+    ...field('mfn', 'Most favored nation', 'yesNo', ['convertible']),
+    supports: hasConversionTerms,
+    get: tx => (termsMechanism(tx)!.conversion_mfn ? 'yes' : 'no'),
+    set: (tx, value) => {
+      termsMechanism(tx)!.conversion_mfn = value === 'yes'
+    },
+  },
+  {
+    key: 'interest_rate',
+    label: 'Interest rate (%)',
+    type: 'percent',
+    kinds: ['convertible'],
+    optional: true,
+    supports: tx => !!plainNote(tx),
+    get: tx => {
+      const rate = plainNote(tx)!.interest_rates[0]?.rate
+      return rate ? dec(rate).mul(100).toFixed() : ''
+    },
+    set: (tx, value) => {
+      const mechanism = plainNote(tx)!
+      const [current] = mechanism.interest_rates
+      mechanism.interest_rates = value
+        ? [
+            {
+              rate: dec(value).div(100).toFixed(),
+              accrual_start_date:
+                current?.accrual_start_date ?? text(tx['date']),
+            },
+          ]
+        : []
+    },
+  },
+  {
+    key: 'day_count',
+    label: 'Interest accrues on',
+    type: 'dayCount',
+    kinds: ['convertible'],
+    optional: false,
+    supports: tx => !!plainNote(tx),
+    get: tx => plainNote(tx)!.day_count_convention,
+    describe: tx => DAY_COUNTS[plainNote(tx)!.day_count_convention],
+    problem: value =>
+      isDayCount(value)
+        ? undefined
+        : 'Interest accrues on must be one of its options',
+    set: (tx, value) => {
+      plainNote(tx)!.day_count_convention = value as DayCount
+    },
+  },
+  {
+    key: 'maturity_date',
+    label: 'Maturity date',
+    type: 'date',
+    kinds: ['convertible'],
+    optional: true,
+    supports: isNoteIssuance,
+    get: tx => maturityDate(tx) ?? '',
+    set: setMaturityDate,
   },
   field(
     'vesting_terms_id',
@@ -535,6 +638,11 @@ export function modifyIssuance(
     transactions: pkg.transactions.map((tx, i) =>
       i === index ? modified : tx,
     ),
+  }
+  const matures = maturityDate(modified)
+  if (matures !== maturityDate(before) || modified.date !== before.date) {
+    const problem = maturityDateProblem(modified.date, matures ?? '')
+    if (problem) throw new ModificationFieldError('maturity_date', problem)
   }
   const review =
     isOption(before) && isOption(modified)

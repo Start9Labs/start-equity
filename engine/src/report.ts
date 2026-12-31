@@ -27,8 +27,9 @@ import {
   type Stakeholder,
   type Transaction,
 } from './ocf/index.ts'
+import { maturityDate, noteInterestDescription } from './note.ts'
 import type { Package } from './package.ts'
-import { roundTerms } from './round.ts'
+import { disclosedConversionTerms } from './round.ts'
 
 /** A cell: text, an exact number, or a fraction shown as a percentage. */
 export type ReportCell = string | Decimal | { percent: Decimal } | null
@@ -292,9 +293,7 @@ function outstandingConvertibles(sheet: Sheet, state: Snapshot) {
 }
 
 function convertibleTerms(issuance: ConvertibleIssuance) {
-  const recorded = roundTerms(issuance)
-  const terms = recorded?.terms
-  const mechanism = recorded?.mechanism
+  const { mechanism, terms } = disclosedConversionTerms(issuance)
   const type = terms
     ? CONVERTIBLE_TERM_LABELS[terms]
     : issuance.convertible_type === 'SAFE'
@@ -306,6 +305,7 @@ function convertibleTerms(issuance: ConvertibleIssuance) {
       ? dec(mechanism.conversion_discount)
       : undefined,
     cap: mechanism?.conversion_valuation_cap,
+    mfn: mechanism?.conversion_mfn,
   }
 }
 
@@ -813,6 +813,10 @@ function ledgers(pkg: Package, state: Snapshot) {
       'Valuation Cap',
       'Valuation Cap Currency',
       'Discount',
+      'Most Favored Nation',
+      'Seniority',
+      'Interest',
+      'Maturity Date',
       'Status',
       'Origin',
       'Destination',
@@ -830,6 +834,10 @@ function ledgers(pkg: Package, state: Snapshot) {
         amount(terms.cap),
         terms.cap?.currency ?? '',
         terms.discount ? { percent: terms.discount } : null,
+        terms.mfn === undefined ? '' : terms.mfn ? 'Yes' : 'No',
+        dec(issuance.seniority),
+        noteInterestDescription(issuance) ?? '',
+        maturityDate(issuance) ?? '',
         statusLabel(s),
         origin(s),
         destination(s),

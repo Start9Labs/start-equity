@@ -8,6 +8,7 @@ import {
   ZERO,
 } from './decimal.ts'
 import { type Security, snapshot, type Snapshot } from './ledger.ts'
+import { isNoteIssuance, noteMechanism } from './note.ts'
 import type {
   CapitalizationDefinitionRules,
   ConvertibleIssuance,
@@ -272,6 +273,15 @@ export function roundTerms(issuance: ConvertibleIssuance) {
     return { trigger, mechanism, terms }
   }
   return undefined
+}
+
+/** Terms for disclosures; a lone note mechanism need not qualify for a pro forma. */
+export function disclosedConversionTerms(issuance: ConvertibleIssuance) {
+  const round = roundTerms(issuance)
+  return {
+    terms: isNoteIssuance(issuance) ? ('NOTE' as const) : round?.terms,
+    mechanism: round?.mechanism ?? noteMechanism(issuance),
+  }
 }
 
 function recordedDiscount(value: string | undefined, label: string) {

@@ -1,5 +1,5 @@
 import { isIsoDate } from './dates.ts'
-import { isUnsignedDecimal } from './decimal.ts'
+import { isUnsignedDecimal, percentageProblem } from './decimal.ts'
 import type { Monetary } from './ocf/index.ts'
 import { EngineError } from './package.ts'
 
@@ -49,10 +49,14 @@ export function checkField(
       if (!isIsoDate(value)) throw new EngineError(`${label} must be a date`)
       break
     case 'decimal':
-    case 'percent':
       if (!isUnsignedDecimal(value))
         throw new EngineError(`${label} must be a number`)
       break
+    case 'percent': {
+      const problem = percentageProblem(label, value)
+      if (problem) throw new EngineError(problem)
+      break
+    }
     case 'whole':
       if (!/^\d+$/.test(value))
         throw new EngineError(`${label} must be a whole number`)
