@@ -31,6 +31,7 @@ export {
   withTransactions,
   type Package,
 } from './package.ts'
+export { fileMd5 } from './md5.ts'
 export {
   assignDocumentPaths,
   attachedTo,
