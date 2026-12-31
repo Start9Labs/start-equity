@@ -23,7 +23,7 @@ import { DraftsService } from '../../services/drafts.service'
 import { filter } from 'rxjs'
 import { BOARD_APPROVAL } from './board-approval'
 import { BoardConsents } from './consents'
-import { DRAFT_KINDS } from './labels'
+import { DRAFT_KINDS, draftKind } from './labels'
 
 /** Whether the board was asked and hasn't finished answering. */
 const isOut = ({ board }: Pick<Draft, 'board'>) =>
@@ -221,7 +221,7 @@ export default class Drafts {
         ...draft,
         ...this.boardView(draft),
         customId: fields.custom_id || 'Untitled',
-        kind: DRAFT_KINDS[fields.kind],
+        kind: draftKind(fields),
         savedOn: draft.updatedAt.slice(0, 10),
         status:
           draft.problem ||

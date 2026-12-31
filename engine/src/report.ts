@@ -27,6 +27,7 @@ import {
   type Stakeholder,
   type Transaction,
 } from './ocf/index.ts'
+import { describeInterest, maturityDate } from './note.ts'
 import type { Package } from './package.ts'
 import { roundTerms } from './round.ts'
 
@@ -306,6 +307,11 @@ function convertibleTerms(issuance: ConvertibleIssuance) {
       ? dec(mechanism.conversion_discount)
       : undefined,
     cap: mechanism?.conversion_valuation_cap,
+    interest:
+      mechanism?.type === 'CONVERTIBLE_NOTE_CONVERSION'
+        ? describeInterest(mechanism)
+        : '',
+    maturity: maturityDate(issuance) ?? '',
   }
 }
 
@@ -813,6 +819,8 @@ function ledgers(pkg: Package, state: Snapshot) {
       'Valuation Cap',
       'Valuation Cap Currency',
       'Discount',
+      'Interest',
+      'Maturity Date',
       'Status',
       'Origin',
       'Destination',
@@ -830,6 +838,8 @@ function ledgers(pkg: Package, state: Snapshot) {
         amount(terms.cap),
         terms.cap?.currency ?? '',
         terms.discount ? { percent: terms.discount } : null,
+        terms.interest,
+        terms.maturity,
         statusLabel(s),
         origin(s),
         destination(s),

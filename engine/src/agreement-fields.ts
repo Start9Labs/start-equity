@@ -20,6 +20,7 @@ import {
   type SecurityIssuance,
   type Stakeholder,
 } from './ocf/index.ts'
+import { describeInterest, maturityDate } from './note.ts'
 import type { Package } from './package.ts'
 import { roundTerms } from './round.ts'
 import { describeVestingTerms } from './terms.ts'
@@ -42,7 +43,7 @@ const PLANNED = ['stock', 'equity_compensation'] as const
 const EXERCISED = ['equity_compensation', 'warrant'] as const
 const STOCK = ['stock'] as const
 const AWARDS = ['equity_compensation'] as const
-const SAFES = ['convertible'] as const
+const CONVERTIBLES = ['convertible'] as const
 const WARRANTS = ['warrant'] as const
 
 export const AGREEMENT_FIELDS: readonly AgreementField[] = [
@@ -118,23 +119,31 @@ export const AGREEMENT_FIELDS: readonly AgreementField[] = [
   },
   {
     name: 'investment_amount',
-    kinds: SAFES,
+    kinds: CONVERTIBLES,
   },
   {
     name: 'safe_type',
-    kinds: SAFES,
+    kinds: CONVERTIBLES,
   },
   {
     name: 'valuation_cap',
-    kinds: SAFES,
+    kinds: CONVERTIBLES,
   },
   {
     name: 'discount',
-    kinds: SAFES,
+    kinds: CONVERTIBLES,
   },
   {
     name: 'most_favored_nation',
-    kinds: SAFES,
+    kinds: CONVERTIBLES,
+  },
+  {
+    name: 'interest',
+    kinds: CONVERTIBLES,
+  },
+  {
+    name: 'maturity_date',
+    kinds: CONVERTIBLES,
   },
   {
     name: 'purchase_price',
@@ -317,6 +326,11 @@ function kindValues(
         mechanism?.conversion_discount &&
         `${quantity(dec(mechanism.conversion_discount).mul(100).toFixed())}%`,
       most_favored_nation: mechanism && yesNo(mechanism.conversion_mfn),
+      interest:
+        mechanism?.type === 'CONVERTIBLE_NOTE_CONVERSION'
+          ? describeInterest(mechanism)
+          : undefined,
+      maturity_date: date(maturityDate(issuance)),
     }
   }
   const classes = new Set(

@@ -810,8 +810,8 @@ as recorded in the report, not as a valid participation term on the class page.
 
 **R-BOARD-1.** A draft's board approval covers its listed terms: the holder, the
 kind and type of security, the plan and stock class, the quantity or amount, the
-price, a SAFE's cap, discount and most favored nation, a warrant's purchase
-price, what vests and from when, an option's early exercise, the issue date and
+price, a SAFE's or note's cap, discount and most favored nation, a note's
+interest and maturity date, a warrant's purchase price, what vests and from when, an option's early exercise, the issue date and
 the expiration. Holders, plans and classes count by identity, not name, and
 numbers by value. An award covers the stock class the ledger derives from its
 plan when none is set on the draft. (`grantTerms`, board-consent.ts)

@@ -18,6 +18,8 @@ import {
   isIsoDate,
   isOptionType,
   isTerminationType,
+  DAY_COUNTS,
+  isNoteDraft,
   suggestedCustomId,
   withTransactions,
   windowProblemText,
@@ -80,7 +82,9 @@ import { SigningService } from '../../services/signing.service'
 import { newEntityId } from '../../services/entity-id'
 import {
   COMPENSATION_TYPES,
-  DRAFT_KINDS,
+  CONVERTIBLE_TYPES,
+  draftKind,
+  uncapitalized,
   draftName,
   ISSUANCE_TYPES,
 } from './labels'
@@ -105,7 +109,7 @@ const label =
       <header tuiHeader="body-l">
         <tui-icon icon="@tui.file-pen" />
         <hgroup tuiTitle>
-          <h2>{{ saved ? 'Draft' : 'New' }} {{ title }}</h2>
+          <h2>{{ saved ? 'Draft' : 'New' }} {{ title() }}</h2>
           <p tuiSubtitle>A draft stays off the cap table until you issue it.</p>
         </hgroup>
       </header>
@@ -235,6 +239,25 @@ const label =
           }
         }
         @case ('convertible') {
+          <tui-textfield
+            tuiChevron
+            [stringify]="convertibleType"
+            [tuiTextfieldCleaner]="false"
+          >
+            <label tuiLabel>Type</label>
+            @if (isMobile) {
+              <select
+                tuiSelect
+                formControlName="convertible_type"
+                [items]="convertibleTypes"
+              ></select>
+            } @else {
+              <input tuiSelect formControlName="convertible_type" />
+            }
+            @if (!isMobile) {
+              <tui-data-list-wrapper *tuiDropdown [items]="convertibleTypes" />
+            }
+          </tui-textfield>
           <fieldset>
             <div tuiForm="m">
               <tui-textfield>
@@ -285,25 +308,40 @@ const label =
           </fieldset>
           <fieldset>
             <div tuiForm="m">
-              <tui-textfield
-                tuiChevron
-                [stringify]="timing"
-                [tuiTextfieldCleaner]="false"
-              >
-                <label tuiLabel>Cap is</label>
-                @if (isMobile) {
-                  <select
-                    tuiSelect
-                    formControlName="timing"
-                    [items]="timings"
-                  ></select>
-                } @else {
-                  <input tuiSelect formControlName="timing" />
-                }
-                @if (!isMobile) {
-                  <tui-data-list-wrapper *tuiDropdown [items]="timings" />
-                }
-              </tui-textfield>
+              @if (note()) {
+                <tui-textfield>
+                  <label tuiLabel>Maturity date</label>
+                  <input
+                    tuiInputDate
+                    formControlName="maturity_date"
+                    [tuiValidator]="
+                      problems().maturity_date | tuiMapper: validator
+                    "
+                  />
+                  <tui-calendar *tuiDropdown />
+                </tui-textfield>
+                <tui-error formControlName="maturity_date" />
+              } @else {
+                <tui-textfield
+                  tuiChevron
+                  [stringify]="timing"
+                  [tuiTextfieldCleaner]="false"
+                >
+                  <label tuiLabel>Cap is</label>
+                  @if (isMobile) {
+                    <select
+                      tuiSelect
+                      formControlName="timing"
+                      [items]="timings"
+                    ></select>
+                  } @else {
+                    <input tuiSelect formControlName="timing" />
+                  }
+                  @if (!isMobile) {
+                    <tui-data-list-wrapper *tuiDropdown [items]="timings" />
+                  }
+                </tui-textfield>
+              }
             </div>
             <div tuiForm="m">
               <tui-textfield>
@@ -317,6 +355,47 @@ const label =
               <tui-error formControlName="seniority" />
             </div>
           </fieldset>
+          @if (note()) {
+            <fieldset>
+              <div tuiForm="m">
+                <tui-textfield>
+                  <label tuiLabel>Interest rate (%)</label>
+                  <input
+                    tuiInput
+                    formControlName="interest_rate"
+                    [tuiValidator]="
+                      problems().interest_rate | tuiMapper: validator
+                    "
+                  />
+                  <tui-icon
+                    tuiTooltip="Simple interest, accrued daily from the issue date. Leave it empty for none."
+                  />
+                </tui-textfield>
+                <tui-error formControlName="interest_rate" />
+              </div>
+              <div tuiForm="m">
+                <tui-textfield
+                  tuiChevron
+                  [stringify]="dayCount"
+                  [tuiTextfieldCleaner]="false"
+                >
+                  <label tuiLabel>Interest accrues on</label>
+                  @if (isMobile) {
+                    <select
+                      tuiSelect
+                      formControlName="day_count"
+                      [items]="dayCounts"
+                    ></select>
+                  } @else {
+                    <input tuiSelect formControlName="day_count" />
+                  }
+                  @if (!isMobile) {
+                    <tui-data-list-wrapper *tuiDropdown [items]="dayCounts" />
+                  }
+                </tui-textfield>
+              </div>
+            </fieldset>
+          }
           <label tuiLabel>
             <input type="checkbox" tuiCheckbox formControlName="mfn" />
             Most favored nation
@@ -632,10 +711,10 @@ export class DraftForm {
   protected readonly isMobile = inject(WA_IS_MOBILE)
   protected readonly hasDistinctOptionLabels = hasDistinctOptionLabels
   protected readonly kind = this.initial.kind
-  protected readonly title = DRAFT_KINDS[this.kind].replace(
-    /^[A-Z](?=[a-z])/,
-    c => c.toLowerCase(),
+  protected readonly title = computed(() =>
+    uncapitalized(draftKind(this.fields())),
   )
+  protected readonly note = computed(() => isNoteDraft(this.fields()))
   protected readonly pending = signal<'saving' | 'issuing' | 'deleting' | null>(
     null,
   )
@@ -646,6 +725,10 @@ export class DraftForm {
   protected readonly compensationType = label(COMPENSATION_TYPES)
   protected readonly timings = Object.keys(TIMINGS)
   protected readonly timing = label(TIMINGS)
+  protected readonly convertibleTypes = Object.keys(CONVERTIBLE_TYPES)
+  protected readonly convertibleType = label(CONVERTIBLE_TYPES)
+  protected readonly dayCounts = Object.keys(DAY_COUNTS)
+  protected readonly dayCount = label(DAY_COUNTS)
   protected readonly windowHelp = EXERCISE_WINDOW_HELP
   protected readonly stakeholderIds = computed(() => [
     ...this.capTable.stakeholders().keys(),
@@ -697,14 +780,24 @@ export class DraftForm {
     timing: [this.initial.timing],
     mfn: [this.initial.mfn],
     seniority: [this.initial.seniority],
+    convertible_type: [this.initial.convertible_type ?? 'SAFE'],
+    interest_rate: [this.initial.interest_rate ?? ''],
+    day_count: [this.initial.day_count ?? 'ACTUAL_365'],
+    maturity_date: [day(this.initial.maturity_date ?? '')],
     agreement_template: [this.initial.agreement_template ?? ''],
   })
   protected readonly fields = toSignal(
     this.form.valueChanges.pipe(
       startWith(null),
       map(() => {
-        const { date, expiration_date, vesting_start, windows, ...fields } =
-          this.form.getRawValue()
+        const {
+          date,
+          expiration_date,
+          maturity_date,
+          vesting_start,
+          windows,
+          ...fields
+        } = this.form.getRawValue()
         return {
           ...fields,
           windows: filledWindows(windows),
@@ -712,6 +805,7 @@ export class DraftForm {
           stakeholder_id: fields.stakeholder_id ?? '',
           date: date?.toJSON() ?? '',
           expiration_date: expiration_date?.toJSON() ?? '',
+          maturity_date: maturity_date?.toJSON() ?? '',
           vesting_start: vesting_start?.toJSON() ?? '',
         }
       }),
@@ -801,7 +895,12 @@ export class DraftForm {
   protected readonly suggestedId = computed(() => {
     const pkg = this.capTable.package()
     return pkg
-      ? suggestedCustomId(pkg, this.kind, this.fields().stock_class_id)
+      ? suggestedCustomId(
+          pkg,
+          this.kind,
+          this.fields().stock_class_id,
+          this.fields().convertible_type,
+        )
       : ''
   })
   protected readonly option = computed(() =>

@@ -25,6 +25,12 @@ export {
   type PeriodType,
 } from './dates.ts'
 export {
+  DAY_COUNTS,
+  isMaturityComment,
+  unusualInterest,
+  type DayCount,
+} from './note.ts'
+export {
   emptyPackage,
   EngineError,
   issuanceOf,
@@ -73,6 +79,7 @@ export {
   emptyDraft,
   isDraftKind,
   isDraftValue,
+  isNoteDraft,
   suggestedCustomId,
   type DraftField,
   type DraftValue,

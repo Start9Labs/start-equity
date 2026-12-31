@@ -15,6 +15,10 @@ import {
   conversionTarget,
   dec,
   isIsoDisqualificationComment,
+  DAY_COUNTS,
+  isMaturityComment,
+  unusualInterest,
+  type DayCount,
   isReversible,
   isSar,
   issuanceFields,
@@ -808,6 +812,10 @@ export default class SecurityDetail {
         rows.push(this.issuanceRow(field, security))
       }
     }
+    const interest = unusualInterest(issuance)
+    if (interest) {
+      ;(groups.Terms ??= []).push({ label: 'Interest', value: interest })
+    }
     return groups
   }
 
@@ -897,6 +905,8 @@ export default class SecurityDetail {
         )
       case 'yesNo':
         return row(value === 'yes' ? 'Yes' : 'No')
+      case 'dayCount':
+        return row(DAY_COUNTS[value as DayCount] ?? value)
       case 'decimal':
         return {
           key,
@@ -1165,7 +1175,9 @@ function detailsOf(tx: SecurityTransaction): string {
     'vesting_condition_id' in tx
       ? `Condition ${tx.vesting_condition_id}`
       : undefined,
-    ...(tx.comments ?? []).filter(c => !isIsoDisqualificationComment(c)),
+    ...(tx.comments ?? []).filter(
+      c => !isIsoDisqualificationComment(c) && !isMaturityComment(c),
+    ),
   ]
     .filter(Boolean)
     .join(' · ')

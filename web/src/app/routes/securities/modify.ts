@@ -30,6 +30,8 @@ import {
   type ModificationContext,
   type ModificationReason,
   type SecurityIssuance,
+  DAY_COUNTS,
+  type DayCount,
 } from '@start-equity/engine'
 import {
   type AgreementChange,
@@ -500,6 +502,8 @@ class ModifyForm {
         return Object.keys(COMPENSATION_TYPES)
       case 'yesNo':
         return ['no', 'yes']
+      case 'dayCount':
+        return Object.keys(DAY_COUNTS)
       default:
         return optional ? [''] : []
     }
@@ -523,6 +527,8 @@ class ModifyForm {
           return COMPENSATION_TYPES[id as keyof typeof COMPENSATION_TYPES] ?? id
         case 'yesNo':
           return id === 'yes' ? 'Yes' : 'No'
+        case 'dayCount':
+          return DAY_COUNTS[id as DayCount] ?? id
         default:
           return id
       }

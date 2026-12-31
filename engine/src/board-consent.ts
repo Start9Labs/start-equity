@@ -3,6 +3,7 @@ import { dec, isUnsignedDecimal } from './decimal.ts'
 import {
   draftStartConditions,
   draftTransactions,
+  isNoteDraft,
   type DraftValue,
 } from './draft.ts'
 import { optionStockClass } from './ledger.ts'
@@ -58,8 +59,15 @@ export function grantTerms(pkg: Package, v: DraftValue): GrantTerms {
         ...common,
         cap: amount(v.cap),
         discount: amount(v.discount),
-        timing: v.timing,
         mfn: String(v.mfn),
+        ...(isNoteDraft(v)
+          ? {
+              convertible_type: 'NOTE',
+              interest_rate: amount(v.interest_rate ?? ''),
+              day_count: v.day_count ?? 'ACTUAL_365',
+              maturity_date: v.maturity_date ?? '',
+            }
+          : { timing: v.timing }),
       }
     case 'warrant':
       return {
@@ -148,6 +156,8 @@ export function describeGrant(pkg: Package, id: string, v: DraftValue): string {
     value('valuation_cap', 'valuation cap '),
     value('discount', 'discount '),
     v.mfn && v.kind === 'convertible' && 'most favored nation',
+    values.get('interest') !== 'None' && value('interest'),
+    value('maturity_date', 'matures '),
     value('purchase_price', 'purchase price '),
     vests && value('vesting_schedule', 'vesting: '),
     vests &&
@@ -193,6 +203,10 @@ const LISTED_LABELS: Record<string, string> = {
   discount: 'discount',
   timing: 'cap type',
   mfn: 'most favored nation',
+  convertible_type: 'type',
+  interest_rate: 'interest rate',
+  day_count: 'interest accrual',
+  maturity_date: 'maturity date',
   purchase_price: 'purchase price',
 }
 
