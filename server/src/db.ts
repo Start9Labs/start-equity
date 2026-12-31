@@ -241,29 +241,48 @@ const steps: Record<string, (db: DatabaseSync) => void> = {
   '029-link-termination-batches': db => {
     const latest = db
       .prepare(
-        `SELECT package, (SELECT MAX(seq) FROM package_version WHERE replaces = 1) AS lineage
-         FROM package_version ORDER BY seq DESC LIMIT 1`,
+        `WITH head AS (
+           SELECT package, (SELECT MAX(seq) FROM package_version WHERE replaces = 1) AS lineage
+           FROM package_version ORDER BY seq DESC LIMIT 1
+         )
+         SELECT package, lineage FROM head
+         WHERE EXISTS (SELECT 1 FROM termination WHERE lineage = head.lineage)`,
       )
-      .get() as { package: string; lineage: number | null } | undefined
-    if (!latest || latest.lineage === null) return
+      .get() as { package: string; lineage: number } | undefined
+    if (!latest) return
+    const lastReversal = new Map(
+      db
+        .prepare(
+          `SELECT json_extract(removed.value, '$.id') AS id, MAX(a.package_seq) AS seq
+           FROM audit_log a, json_each(a."before") removed
+           WHERE a.action = 'security.reversed' AND a.package_seq >= ? AND removed.type = 'object'
+           GROUP BY 1`,
+        )
+        .all(latest.lineage)
+        .flatMap(({ id, seq }) =>
+          typeof id === 'string' && typeof seq === 'number'
+            ? [[id, seq] as const]
+            : [],
+        ),
+    )
     const versions = db
       .prepare(
-        `SELECT t.id, t.stakeholder_id, t.date, t.type, p.package,
+        `SELECT t.id, t.stakeholder_id, t.date, t.type, t.package_seq, p.package,
            (SELECT previous.package FROM package_version previous
             WHERE previous.seq >= t.lineage AND previous.seq < p.seq
             ORDER BY previous.seq DESC LIMIT 1) AS previous
          FROM termination t JOIN package_version p ON p.seq = t.package_seq
          WHERE t.lineage = ?`,
       )
-      .all(latest.lineage) as unknown as {
+      .iterate(latest.lineage) as unknown as Iterable<{
       id: number
       stakeholder_id: string
       date: string
       type: string
+      package_seq: number
       package: string
       previous: string | null
-    }[]
-    if (!versions.length) return
+    }>
     const pkg = JSON.parse(latest.package) as Package
     const current = new Map(pkg.transactions.map(tx => [tx.id, tx] as const))
     const eventIds = new Map<number, string>()
@@ -281,6 +300,7 @@ const steps: Record<string, (db: DatabaseSync) => void> = {
       const status = current.get(recorded.id)
       if (status?.object_type !== 'CE_STAKEHOLDER_STATUS') continue
       const own = added.flatMap(tx => {
+        if ((lastReversal.get(tx.id) ?? 0) > version.package_seq) return []
         const remaining = current.get(tx.id)
         return remaining && remaining !== status ? [remaining] : []
       })
