@@ -3,8 +3,11 @@ import { FormsModule } from '@angular/forms'
 import { Router, RouterLink } from '@angular/router'
 import {
   documentArchivePath,
+  documentName,
+  fileMd5,
   isIssuance,
   matchDocument,
+  MAX_DOCUMENT_BYTES,
   objectName,
   referenceKey,
   referenceOf,
@@ -31,6 +34,7 @@ import {
 } from '@taiga-ui/kit'
 import { TuiCardLarge, TuiHeader } from '@taiga-ui/layout'
 import { formatQuantity } from '../../pipes/format'
+import { ApiService } from '../../services/api.service'
 import { CapTableService } from '../../services/cap-table.service'
 
 function targets(
@@ -89,6 +93,8 @@ interface Row {
   path: string
   include: boolean
   target: string | null
+  /** The listed document whose missing file this is; importing it attaches nothing. */
+  restores?: string
 }
 
 @Component({
@@ -113,7 +119,12 @@ interface Row {
           webkitdirectory
           (change)="pick(folder.files)"
         />
-        <button tuiButton type="button" (click)="folder.click()">
+        <button
+          tuiButton
+          type="button"
+          [loading]="reading()"
+          (click)="folder.click()"
+        >
           Choose a folder
         </button>
       } @else {
@@ -166,14 +177,18 @@ interface Row {
                     type="checkbox"
                     tuiCheckbox
                     [attr.aria-label]="'Include ' + row.path"
-                    [disabled]="progress() !== null || row.target === null"
+                    [disabled]="progress() !== null || !importable(row)"
                     [ngModel]="row.include"
                     (ngModelChange)="update(row, { include: $event })"
                   />
                 </td>
                 <td tuiTd data-label="File">
                   {{ row.path }}
-                  @if (row.target === null) {
+                  @if (row.restores) {
+                    <div class="note">
+                      The missing file of {{ row.restores }}
+                    </div>
+                  } @else if (row.target === null) {
                     <div class="note">Choose an attachment target</div>
                   } @else if (attached(row)) {
                     <div class="note">Already attached here</div>
@@ -183,33 +198,34 @@ interface Row {
                   {{ size(row.file.size) }}
                 </td>
                 <td tuiTd data-label="Attach to">
-                  <tui-textfield
-                    tuiChevron
-                    [stringify]="targetLabel"
-                    [tuiTextfieldCleaner]="false"
-                  >
-                    <input
-                      tuiComboBox
-                      [attr.aria-label]="'Attach ' + row.path + ' to'"
-                      [disabled]="progress() !== null"
-                      [ngModel]="row.target"
-                      (ngModelChange)="
-                        $event && update(row, { target: $event })
-                      "
-                    />
-                    <tui-data-list-wrapper
-                      *tuiDropdown
-                      [items]="targetKeys() | tuiFilterByInput"
-                    />
-                  </tui-textfield>
+                  @if (row.restores) {
+                    Already listed
+                  } @else {
+                    <tui-textfield
+                      tuiChevron
+                      [stringify]="targetLabel"
+                      [tuiTextfieldCleaner]="false"
+                    >
+                      <input
+                        tuiComboBox
+                        [attr.aria-label]="'Attach ' + row.path + ' to'"
+                        [disabled]="progress() !== null"
+                        [ngModel]="row.target"
+                        (ngModelChange)="
+                          $event && update(row, { target: $event })
+                        "
+                      />
+                      <tui-data-list-wrapper
+                        *tuiDropdown
+                        [items]="targetKeys() | tuiFilterByInput"
+                      />
+                    </tui-textfield>
+                  }
                 </td>
               </tr>
             }
           </tbody>
         </table>
-        @if (error(); as error) {
-          <div tuiNotification appearance="negative">{{ error }}</div>
-        }
         <footer>
           @if (progress() === null) {
             <a tuiButton appearance="flat" routerLink="/files">Cancel</a>
@@ -221,12 +237,15 @@ interface Row {
             [loading]="progress() !== null"
             (click)="import()"
           >
-            Attach {{ included().length }} files
+            Import {{ included().length }} files
           </button>
           @if (progress() !== null) {
             <span>Uploaded {{ progress() }} of {{ included().length }}</span>
           }
         </footer>
+      }
+      @if (error(); as error) {
+        <div tuiNotification appearance="negative">{{ error }}</div>
       }
     </div>
   `,
@@ -277,6 +296,7 @@ interface Row {
   ],
 })
 export default class ImportDocuments {
+  private readonly api = inject(ApiService)
   private readonly capTable = inject(CapTableService)
   private readonly router = inject(Router)
   private readonly destroyRef = inject(DestroyRef)
@@ -301,6 +321,7 @@ export default class ImportDocuments {
   )
 
   protected readonly rows = signal<Row[]>([])
+  protected readonly reading = signal(false)
   protected readonly query = signal('')
   protected readonly error = signal('')
   protected readonly progress = signal<number | null>(null)
@@ -312,6 +333,8 @@ export default class ImportDocuments {
     target,
   }: Pick<Row, 'path' | 'target'>) =>
     target !== null && this.existing().has(attachmentKey(path, target))
+  protected readonly importable = (row: Row) =>
+    !!row.restores || row.target !== null
   protected readonly shown = computed(() => {
     const query = this.query().trim().toLowerCase()
     return this.rows().filter(row => row.path.toLowerCase().includes(query))
@@ -322,22 +345,43 @@ export default class ImportDocuments {
   protected readonly size = (bytes: number) =>
     `${formatQuantity(String(Math.ceil(bytes / 1024)))} KB`
 
-  protected pick(picked: FileList | null) {
+  protected async pick(picked: FileList | null) {
     const pkg = this.capTable.package()
-    if (!pkg || !picked) return
-    this.rows.set(
-      Array.from(picked, file => {
+    if (!pkg || !picked || this.reading()) return
+    this.error.set('')
+    this.reading.set(true)
+    try {
+      const ids = new Set(await this.api.missingDocuments())
+      const missing = new Map(
+        pkg.documents
+          .filter(doc => ids.has(String(doc.id)))
+          .map(doc => [doc.md5.toLowerCase(), doc.path ?? documentName(doc)]),
+      )
+      const rows: Row[] = []
+      for (const file of picked) {
         const source = file.webkitRelativePath || file.name
         const path = source.split('/').slice(1).join('/') || file.name
+        const restores =
+          missing.size && file.size <= MAX_DOCUMENT_BYTES
+            ? missing.get(fileMd5(new Uint8Array(await file.arrayBuffer())))
+            : undefined
         const match = matchDocument(pkg, source)
         const ref = match && targetReference(pkg, match)
         const row = { file, path, target: ref ? referenceKey(ref) : null }
-        return {
+        rows.push({
           ...row,
-          include: !!ref && !this.attached(row) && !/\.zip$/i.test(path),
-        }
-      }).sort((a, b) => a.path.localeCompare(b.path)),
-    )
+          restores,
+          include:
+            !!restores ||
+            (!!ref && !this.attached(row) && !/\.zip$/i.test(path)),
+        })
+      }
+      this.rows.set(rows.sort((a, b) => a.path.localeCompare(b.path)))
+    } catch (error) {
+      this.error.set((error as Error).message)
+    } finally {
+      this.reading.set(false)
+    }
   }
 
   protected update(row: Row, change: Partial<Row>) {
@@ -350,7 +394,7 @@ export default class ImportDocuments {
     const shown = new Set(this.shown())
     this.rows.update(rows =>
       rows.map(r =>
-        shown.has(r) && r.target !== null ? { ...r, include } : r,
+        shown.has(r) && this.importable(r) ? { ...r, include } : r,
       ),
     )
   }
@@ -361,14 +405,22 @@ export default class ImportDocuments {
     this.error.set('')
     this.progress.set(0)
     try {
-      await this.capTable.attach(
-        this.included().map(({ file, path, target }) => {
-          const choice = target !== null && targets.get(target)
-          if (!choice) throw new Error(`Choose a target for ${path}`)
-          return { file, path, related: [choice.ref] }
-        }),
-        uploaded => this.progress.set(uploaded),
-      )
+      const included = this.included()
+      const restored = included.filter(row => row.restores)
+      for (const [i, { file }] of restored.entries()) {
+        await this.api.uploadFile(file)
+        this.progress.set(i + 1)
+      }
+      const added = included.filter(row => !row.restores)
+      if (added.length)
+        await this.capTable.attach(
+          added.map(({ file, path, target }) => {
+            const choice = target !== null && targets.get(target)
+            if (!choice) throw new Error(`Choose a target for ${path}`)
+            return { file, path, related: [choice.ref] }
+          }),
+          uploaded => this.progress.set(restored.length + uploaded),
+        )
       if (!this.destroyRef.destroyed) await this.router.navigate(['/files'])
     } catch (error) {
       this.error.set((error as Error).message)

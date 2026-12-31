@@ -3046,6 +3046,19 @@ export function createApp(
         }),
       })
     })
+    .get('/_api/documents/missing', authenticate, (req, res) => {
+      if ((req as Authed).user.role === 'holder') {
+        res
+          .status(403)
+          .json({ error: 'Holders can only read their own equity' })
+        return
+      }
+      res.json(
+        (latest()?.package.documents ?? [])
+          .filter(doc => doc.path !== undefined && !files?.find(doc.md5))
+          .map(doc => doc.id),
+      )
+    })
     .get('/_api/documents/:id/file', authenticate, (req, res) => {
       const { user } = req as Authed
       const id = String(req.params['id'])

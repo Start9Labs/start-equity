@@ -1,4 +1,11 @@
-import { Component, computed, inject, input, signal } from '@angular/core'
+import {
+  Component,
+  computed,
+  inject,
+  input,
+  resource,
+  signal,
+} from '@angular/core'
 import { FormsModule } from '@angular/forms'
 import { RouterLink } from '@angular/router'
 import {
@@ -148,6 +155,16 @@ type Row = ReturnType<Files['rows']>[number]
           }
         </aside>
       </header>
+      @if (missing().size; as count) {
+        <div tuiNotification appearance="warning">
+          {{ count === 1 ? '1 file isn’t' : count + ' files aren’t' }} on this
+          server.
+          @if (admin()) {
+            If they are on another install, use Download all there, unzip it,
+            and choose that folder under Import a folder here.
+          }
+        </div>
+      }
       <table tuiTable class="g-table" [tuiSkeleton]="loading()">
         <thead>
           <tr>
@@ -162,9 +179,14 @@ type Row = ReturnType<Files['rows']>[number]
           @for (row of rows() | tuiTableSort; track row.id) {
             <tr>
               <td tuiTd>
-                <a tuiFade tuiLink [href]="api.documentUrl(row.id)">
-                  {{ row.name }}
-                </a>
+                @if (missing().has(row.id)) {
+                  <span tuiFade>{{ row.name }}</span>
+                  <div class="missing">Not on this server</div>
+                } @else {
+                  <a tuiFade tuiLink [href]="api.documentUrl(row.id)">
+                    {{ row.name }}
+                  </a>
+                }
               </td>
               <td tuiTd data-label="Attached to">
                 <span tuiFade>
@@ -241,7 +263,18 @@ type Row = ReturnType<Files['rows']>[number]
       @if (error(); as error) {
         <div tuiNotification appearance="negative">{{ error }}</div>
       }
+      @if (left().length) {
+        <div tuiNotification appearance="warning">
+          The download leaves out files that aren’t on this server:
+          {{ left().join(', ') }}
+        </div>
+      }
     </div>
+  `,
+  styles: `
+    .missing {
+      color: var(--tui-text-secondary);
+    }
   `,
   providers: [DocumentActions],
   imports: [
@@ -277,7 +310,16 @@ export default class Files {
   protected readonly exporting = signal(false)
   protected readonly error = signal('')
 
+  protected readonly left = signal<readonly string[]>([])
+
   protected readonly api = inject(ApiService)
+  private readonly unstored = resource({
+    params: () => this.capTable.packageSeq() ?? undefined,
+    loader: ({ abortSignal }) => this.api.missingDocuments(abortSignal),
+  })
+  protected readonly missing = computed(
+    () => new Set(this.unstored.hasValue() ? this.unstored.value() : []),
+  )
   protected readonly actions = inject(DocumentActions)
   protected readonly maxDocumentBytes = MAX_DOCUMENT_BYTES
   protected readonly company: DocumentTarget = { kind: 'issuer' }
@@ -316,8 +358,9 @@ export default class Files {
   protected async exportAll() {
     this.exporting.set(true)
     this.error.set('')
+    this.left.set([])
     try {
-      await this.capTable.exportDocuments()
+      this.left.set(await this.capTable.exportDocuments())
     } catch (error) {
       this.error.set((error as Error).message)
     } finally {

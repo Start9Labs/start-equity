@@ -377,6 +377,8 @@ export abstract class ApiService {
   abstract activity(): Promise<ActivityLog>
   /** Stores a file on the server once, by its MD5. */
   abstract uploadFile(file: Blob): Promise<{ md5: string; size: number }>
+  /** The IDs of documents whose files this server doesn't have, as after an OCF import. */
+  abstract missingDocuments(signal?: AbortSignal): Promise<string[]>
   /** Attaches uploaded documents at `basedOn` and returns their saved paths. */
   abstract addDocuments(
     basedOn: number,
@@ -1158,6 +1160,10 @@ export class LiveApiService implements ApiService {
       body: file,
     })
     return res.json()
+  }
+
+  missingDocuments(signal?: AbortSignal): Promise<string[]> {
+    return this.call('GET', '/_api/documents/missing', undefined, signal)
   }
 
   addDocuments(

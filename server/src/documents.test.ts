@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -484,3 +485,41 @@ async function holder(
   })
   return signIn(email, 'a long holder password')
 }
+
+test('a document imported without its file is missing until the file is uploaded', async () => {
+  const admin = await signIn('admin')
+  const text = 'a grant kept on another server'
+  const md5 = createHash('md5').update(text).digest('hex')
+  const moved = document(
+    'doc-moved',
+    'ES-1/grant.pdf',
+    md5.toUpperCase(),
+    'ISSUER',
+    'issuer',
+  )
+  const imported = await call(
+    'PUT',
+    '/package',
+    {
+      package: {
+        ...referenceCompany,
+        documents: [
+          moved,
+          { ...moved, id: 'doc-link', path: undefined, uri: 'https://a.test' },
+        ],
+      },
+      note: 'Imported',
+    },
+    admin,
+  )
+  assert.equal(imported.status, 200)
+  const missing = async () =>
+    (await call('GET', '/documents/missing', undefined, admin)).json()
+  assert.deepEqual(await missing(), ['doc-moved'])
+  const { seq } = await latest(admin)
+  await upload(admin, text)
+  assert.deepEqual(await missing(), [])
+  assert.equal((await latest(admin)).seq, seq)
+  const file = await call('GET', '/documents/doc-moved/file', undefined, admin)
+  assert.equal(await file.text(), text)
+})

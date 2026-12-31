@@ -583,11 +583,11 @@ export class CapTableService {
     }
   }
 
-  /** Downloads the files named by OCF paths in the observed package. */
-  async exportDocuments(): Promise<void> {
+  /** Downloads the files named by OCF paths in the observed package; answers those not stored. */
+  async exportDocuments(): Promise<string[]> {
     const { package: pkg, seq } = this.loadedLedger()
     const archive = documentArchive(pkg.documents)
-    if (!archive.size) return
+    const missing: string[] = []
     const files: Record<string, Uint8Array> = Object.create(null)
     for (const [path, doc] of archive) {
       try {
@@ -595,16 +595,18 @@ export class CapTableService {
           await this.api.documentFile(String(doc.id), seq),
         )
       } catch (error) {
-        if (error instanceof ApiError && error.status === 404) {
-          throw new Error(`No file stored for ${path}`)
-        }
-        throw error
+        if (!(error instanceof ApiError) || error.status !== 404) throw error
+        missing.push(path)
       }
+    }
+    if (missing.length === archive.size) {
+      throw new Error('None of these files are on this server')
     }
     this.save(
       await zipFiles(files),
       `${pkg.issuer.legal_name} documents ${ledgerToday()}.zip`,
     )
+    return missing
   }
 
   private save(
