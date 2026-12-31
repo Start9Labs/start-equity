@@ -12,6 +12,7 @@ import {
   TUI_BREAKPOINT,
   TUI_DARK_MODE,
   TuiButton,
+  TuiDialogService,
   TuiIcon,
   TuiNotification,
   TuiTextfield,
@@ -203,13 +204,25 @@ const group = (
               Ask an admin to invite you to the current cap table.
             }
             @if (session.user()?.role === 'viewer') {
-              An admin has not imported one yet.
+              An admin has not set one up yet.
             }
             @if (session.user()?.role === 'admin') {
-              Import an OCF package to begin.
+              Create your company, or import its cap table from an OCF package.
             }
             @if (session.user()?.role === 'admin') {
-              <a tuiButton routerLink="import-ocf">Import OCF</a>
+              <button
+                tuiButton
+                type="button"
+                [loading]="actions.pending(['create-company'])"
+                (click)="createCompany()"
+              >
+                Create a company
+              </button>
+            }
+            @if (session.user()?.role === 'admin') {
+              <a tuiButton appearance="secondary" routerLink="import-ocf">
+                Import OCF
+              </a>
             }
           </tui-block-status>
         } @else {
@@ -343,6 +356,7 @@ export default class Shell {
   protected readonly version = version
   protected readonly actions = inject(ActionService)
   private readonly breakpoint = inject(TUI_BREAKPOINT)
+  private readonly dialogs = inject(TuiDialogService)
   protected readonly navigation = toSignal(
     inject(Router).events.pipe(filter(event => event instanceof NavigationEnd)),
   )
@@ -456,4 +470,11 @@ export default class Shell {
     computation: (source, previous) =>
       previous?.value !== false && source[0] !== 'mobile',
   })
+
+  protected createCompany() {
+    void this.actions.run(['create-company'], async () => {
+      const { OBJECT_FORM } = await import('./object-form')
+      this.dialogs.open(OBJECT_FORM, { data: { kind: 'issuer' } }).subscribe()
+    })
+  }
 }

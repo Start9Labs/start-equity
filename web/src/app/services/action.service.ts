@@ -2,7 +2,7 @@ import { inject, Service, signal } from '@angular/core'
 import { TuiNotificationService } from '@taiga-ui/core'
 
 type ActionKey =
-  | readonly ['sign-out']
+  | readonly ['sign-out' | 'create-company']
   | readonly ['user-actions' | 'stop-consent', id: number]
   | readonly [
       (

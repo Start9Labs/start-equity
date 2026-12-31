@@ -29,7 +29,7 @@ import {
   type Transaction,
   type VestingTerms,
 } from './ocf/index.ts'
-import { EngineError, type Package } from './package.ts'
+import { EngineError, NO_COMPANY, type Package } from './package.ts'
 import {
   buildVestingSchedule,
   describeVestingTerms,
@@ -727,7 +727,8 @@ function checkPlanDates(
 }
 
 /**
- * The package with one object added or edited, and what changed. The issuer ID must exist.
+ * The package with one object added or edited, and what changed. An issuer is added only to
+ * `NO_COMPANY`.
  * The caller validates OCF and folds the result.
  */
 export function saveObject(
@@ -742,7 +743,9 @@ export function saveObject(
   changes: FieldChange[]
 } {
   const before = findObject(pkg, kind, id) as Loose | undefined
-  if (kind === 'issuer' && !before) throw new EngineError(`No issuer ${id}`)
+  if (kind === 'issuer' && !before && pkg !== NO_COMPANY) {
+    throw new EngineError(`No issuer ${id}`)
+  }
   const lenses = lensesFor(pkg, kind, before)
   for (const key of Object.keys(values)) {
     if (!lenses.some(lens => lens.key === key)) {

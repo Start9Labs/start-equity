@@ -9,6 +9,7 @@ import { WA_IS_MOBILE } from '@ng-web-apis/platform'
 import {
   findObject,
   MAX_DOCUMENT_BYTES,
+  NO_COMPANY,
   objectFieldProblem,
   objectFields,
   objectName,
@@ -78,14 +79,14 @@ const ATTACHMENTS: Partial<
 }
 
 const NAMES: Record<FormKind, string> = {
-  issuer: 'the company',
+  issuer: 'your company',
   stakeholder: 'a stakeholder',
   stockClass: 'a stock class',
   stockPlan: 'an equity plan',
   valuation: 'a valuation',
 }
 
-/** Adds or edits the company, a stakeholder, class, plan or valuation. */
+/** Creates or edits the company, or adds or edits a stakeholder, class, plan or valuation. */
 @Component({
   template: `
     <header tuiHeader>
@@ -206,7 +207,7 @@ const NAMES: Record<FormKind, string> = {
           [loading]="saving()"
           [disabled]="!!savedId() && !files.value.length"
         >
-          {{ savedId() ? 'Retry attachment' : id ? 'Save' : 'Add' }}
+          {{ savedId() ? 'Retry attachment' : id ? 'Save' : verb }}
         </button>
       </footer>
     </form>
@@ -241,8 +242,8 @@ const NAMES: Record<FormKind, string> = {
 class ObjectForm {
   private readonly capTable = inject(CapTableService)
   private readonly fb = inject(NonNullableFormBuilder)
-  private readonly pkg = this.capTable.package()!
-  private readonly basedOn = this.capTable.packageSeq()!
+  private readonly pkg = this.capTable.package() ?? NO_COMPANY
+  private readonly basedOn = this.capTable.packageSeq() ?? null
 
   protected readonly context =
     injectContext<TuiDialogContext<void, ObjectFormData>>()
@@ -255,9 +256,10 @@ class ObjectForm {
     this.kind,
     this.id || undefined,
   ).map(field => ({ ...field, select: this.selectOptions(field) }))
+  protected readonly verb = this.kind === 'issuer' ? 'Create' : 'Add'
   protected readonly title = this.id
-    ? `Edit ${this.kind === 'issuer' ? NAMES.issuer : objectName(this.kind, findObject(this.pkg, this.kind, this.id)!)}`
-    : `Add ${NAMES[this.kind]}`
+    ? `Edit ${this.kind === 'issuer' ? 'the company' : objectName(this.kind, findObject(this.pkg, this.kind, this.id)!)}`
+    : `${this.verb} ${NAMES[this.kind]}`
 
   protected readonly values = new FormRecord(
     Object.fromEntries(

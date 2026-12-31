@@ -28,6 +28,7 @@ export {
   emptyPackage,
   EngineError,
   issuanceOf,
+  NO_COMPANY,
   withTransactions,
   type Package,
 } from './package.ts'

@@ -34,6 +34,7 @@ import {
   MAX_DOCUMENT_BYTES,
   MODIFICATION_REASONS,
   modifyIssuance,
+  NO_COMPANY,
   OCF_COLLECTIONS,
   objectName,
   reverseRemoval,
@@ -2748,12 +2749,13 @@ export function createApp(
           .json({ error: 'Expected an object kind and its values' })
         return
       }
-      const row = observedVersion(basedOn, res)
-      if (!row) return
+      const row = latest()
+      const creates = !row && kind === 'issuer' && basedOn === null
+      if (!creates && !observedVersion(basedOn, res, row)) return
       const id = String(req.params['id'])
       let saved: ReturnType<typeof saveObject>
       try {
-        saved = saveObject(row.package, kind, id, values)
+        saved = saveObject(row?.package ?? NO_COMPANY, kind, id, values)
       } catch (error) {
         if (!(error instanceof EngineError)) throw error
         res.status(422).json({ error: error.message })
@@ -2769,7 +2771,7 @@ export function createApp(
       const action = saved.before ? 'object.edited' : 'object.added'
       const note = `${saved.before ? 'Edited' : 'Added'} ${KIND_NAMES[kind]}${kind === 'issuer' ? '' : ` ${label}`}`
       const seq = audit.write(record => {
-        const seq = saveVersion(saved.package, note, user.id, false)
+        const seq = saveVersion(saved.package, note, user.id, creates)
         record(user, {
           action,
           subject: `${kind}:${id}`,

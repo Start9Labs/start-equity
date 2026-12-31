@@ -15,6 +15,7 @@ import {
   isIssuance,
   isIsoDate,
   MAX_DOCUMENT_BYTES,
+  NO_COMPANY,
   referenceKey,
   reverseRemoval,
   removeVestingSchedule,
@@ -301,13 +302,21 @@ export class CapTableService {
     this.observeAppend(ledger.package, seq, transactions)
   }
 
-  /** Saves against the version that supplied the form's fields. */
+  /** Saves against the version that supplied the form's fields; null creates the company. */
   async saveObject(
     kind: ObjectKind,
     id: string,
-    basedOn: number,
+    basedOn: number | null,
     values: Record<string, string>,
   ): Promise<void> {
+    if (basedOn === null) {
+      const { seq } = await this.api.saveObject(kind, id, basedOn, values)
+      this.acceptReplacement(
+        saveObject(NO_COMPANY, kind, id, values).package,
+        seq,
+      )
+      return
+    }
     const ledger = this.loadedLedger(basedOn)
     const { seq } = await this.api.saveObject(kind, id, basedOn, values)
     if (seq > (this.packageSeq() ?? 0))
