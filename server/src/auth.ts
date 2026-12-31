@@ -79,15 +79,22 @@ export const endSessions = (db: DatabaseSync, userId: number): void => {
   db.prepare('DELETE FROM session WHERE user_id = ?').run(userId)
 }
 
+const endAccess = (db: DatabaseSync, userId: number): void => {
+  db.prepare('DELETE FROM invitation WHERE user_id = ?').run(userId)
+  endSessions(db, userId)
+}
+
 /**
  * Sets a password and role, revoking all sessions and invitations and turning off single
- * sign-on. An email or single-sign-on name must name an active admin or viewer.
+ * sign-on. An email or single-sign-on name must name an active admin or viewer. With `first`,
+ * refused once there is an active admin; until then it also restores an account that lost the role.
  */
 export function setUser(
   db: DatabaseSync,
   username: string,
   password: string,
   role: 'admin' | 'viewer',
+  first = false,
 ): void {
   const email = emailAddress(username)
   const existing =
@@ -100,6 +107,9 @@ export function setUser(
   checkPassword(password)
   const hash = hashPassword(password)
   transact(db, () => {
+    if (first && activeAdmins(db).length) {
+      throw new Error('There is already an active admin')
+    }
     const user = db
       .prepare(
         existing
@@ -114,8 +124,32 @@ export function setUser(
       )
       .get(hash, role, existing ?? username) as { id: number } | undefined
     if (!user) throw new Error('No active admin or viewer uses that sign-in')
-    db.prepare('DELETE FROM invitation WHERE user_id = ?').run(user.id)
-    endSessions(db, user.id)
+    endAccess(db, user.id)
+  })
+}
+
+/**
+ * Sets the password of an account that is still an active admin, whatever its sign-in name is
+ * now, and returns that name. Revokes what `setUser` does.
+ */
+export function resetAdmin(
+  db: DatabaseSync,
+  id: number,
+  password: string,
+): string {
+  checkPassword(password)
+  const hash = hashPassword(password)
+  return transact(db, () => {
+    const user = db
+      .prepare(
+        `UPDATE user SET password_hash = ?, sso_issuer = NULL, sso_sub = NULL, passwordless = 0
+         WHERE id = ? AND role = 'admin' AND ${ACTIVE}
+         RETURNING username`,
+      )
+      .get(hash, id) as { username: string } | undefined
+    if (!user) throw new Error('That account is no longer an active admin')
+    endAccess(db, id)
+    return user.username
   })
 }
 
@@ -127,14 +161,17 @@ const ACTIVE = `(${LOCAL_ACTIVE} OR user.sso_sub IS NOT NULL)`
 /** SQL predicate for an account still waiting on its invitation. */
 export const INVITED = `NOT ${ACTIVE}`
 
-/** The sign-in names of the active admins, each of which `setUser` can reset. */
-export const adminNames = (db: DatabaseSync): string[] =>
+/** The active admins, each of which `resetAdmin` can reset. */
+export const activeAdmins = (db: DatabaseSync) =>
   db
     .prepare(
-      `SELECT username FROM user WHERE role = 'admin' AND ${ACTIVE} ORDER BY id`,
+      `SELECT id, username FROM user WHERE role = 'admin' AND ${ACTIVE} ORDER BY id`,
     )
     .all()
-    .map(({ username }) => String(username))
+    .map(({ id, username }) => ({
+      id: Number(id),
+      username: String(username),
+    }))
 
 export const USER_COLUMNS = `user.id, user.username, user.role, user.stakeholder_id AS stakeholderId,
   user.stakeholder_lineage AS stakeholderLineage, user.sso_sub AS ssoSub`

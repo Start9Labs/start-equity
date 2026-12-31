@@ -1,24 +1,34 @@
 import { text } from 'node:stream/consumers'
-import { adminNames, setUser } from './auth.ts'
+import { activeAdmins, emailAddress, resetAdmin, setUser } from './auth.ts'
 import { openDatabase } from './db.ts'
 
-// The list flag cannot also be a valid sign-in name.
-const LIST_ADMINS = '--list=admins'
-const [, , username, role = 'admin'] = process.argv
+const [, , target, role = 'admin'] = process.argv
 const database = () => openDatabase(process.env['DATA_DIR'] ?? 'data')
+const password = async () => (await text(process.stdin)).split('\n')[0] ?? ''
 
 try {
-  if (username === LIST_ADMINS) {
-    console.log(JSON.stringify(adminNames(database())))
-  } else if (!username || (role !== 'admin' && role !== 'viewer')) {
+  // Only an email sign-in name can also hold a flag's `=`.
+  const [, flag, value = ''] = emailAddress(target)
+    ? []
+    : (/^--(\w+)=(.*)$/.exec(target ?? '') ?? [])
+  if (flag === 'list' && value === 'admins') {
+    console.log(JSON.stringify(activeAdmins(database())))
+  } else if (flag === 'reset' && /^\d+$/.test(value)) {
+    console.log(resetAdmin(database(), Number(value), await password()))
+  } else if (flag === 'create' && value) {
+    setUser(database(), value, await password(), 'admin', true)
+    console.log(value)
+  } else if (flag || !target || (role !== 'admin' && role !== 'viewer')) {
     console.error(
-      `usage: node build/admin.js <username-or-email> [admin|viewer] < password\n       node build/admin.js ${LIST_ADMINS}`,
+      `usage: node build/admin.js <username-or-email> [admin|viewer] < password
+       node build/admin.js --list=admins
+       node build/admin.js --reset=<id> < password
+       node build/admin.js --create=<username> < password`,
     )
     process.exitCode = 1
   } else {
-    const password = (await text(process.stdin)).split('\n')[0] ?? ''
-    setUser(database(), username, password, role)
-    console.log(`Password set for ${username} (${role})`)
+    setUser(database(), target, await password(), role)
+    console.log(`Password set for ${target} (${role})`)
   }
 } catch (error) {
   console.error((error as Error).message)
