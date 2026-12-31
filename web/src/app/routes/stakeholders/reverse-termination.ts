@@ -2,6 +2,7 @@ import { Component, inject, signal } from '@angular/core'
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms'
 import {
   EngineError,
+  isAwardCancellation,
   issuanceOf,
   reverseTermination,
   type Stakeholder,
@@ -117,7 +118,7 @@ class ReverseTermination {
       )
       return {
         lines: removed.flatMap(tx =>
-          tx.object_type === 'TX_EQUITY_COMPENSATION_CANCELLATION'
+          isAwardCancellation(tx)
             ? [
                 {
                   id: tx.id,

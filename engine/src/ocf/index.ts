@@ -297,6 +297,13 @@ export const isIsoOption = (
     (issuance.compensation_type === 'OPTION' &&
       issuance.option_grant_type === 'ISO'))
 
+/** Whether this cancellation is for an award, including OCF's legacy tag. */
+export const isAwardCancellation = (
+  tx: Transaction,
+): tx is EquityCompensationCancellation =>
+  tx.object_type === 'TX_EQUITY_COMPENSATION_CANCELLATION' ||
+  tx.object_type === 'TX_PLAN_SECURITY_CANCELLATION'
+
 export const isEquityCompensationExercise = (
   tx: Transaction,
 ): tx is EquityCompensationExercise =>

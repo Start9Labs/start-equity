@@ -11,6 +11,8 @@ import {
   isOption,
   isTerminationType,
   knownLastDay,
+  linkTerminationBatch,
+  recordedTerminations,
   returnToPool,
   type EquityCompensationIssuance,
   type Package,
@@ -235,6 +237,71 @@ const steps: Record<string, (db: DatabaseSync) => void> = {
         seq,
       )
     }
+  },
+  '029-link-termination-batches': db => {
+    const latest = db
+      .prepare(
+        `SELECT package, (SELECT MAX(seq) FROM package_version WHERE replaces = 1) AS lineage
+         FROM package_version ORDER BY seq DESC LIMIT 1`,
+      )
+      .get() as { package: string; lineage: number | null } | undefined
+    if (!latest || latest.lineage === null) return
+    const versions = db
+      .prepare(
+        `SELECT t.id, t.stakeholder_id, t.date, t.type, p.package,
+           (SELECT previous.package FROM package_version previous
+            WHERE previous.seq >= t.lineage AND previous.seq < p.seq
+            ORDER BY previous.seq DESC LIMIT 1) AS previous
+         FROM termination t JOIN package_version p ON p.seq = t.package_seq
+         WHERE t.lineage = ?`,
+      )
+      .all(latest.lineage) as unknown as {
+      id: number
+      stakeholder_id: string
+      date: string
+      type: string
+      package: string
+      previous: string | null
+    }[]
+    if (!versions.length) return
+    const pkg = JSON.parse(latest.package) as Package
+    const current = new Map(pkg.transactions.map(tx => [tx.id, tx] as const))
+    const eventIds = new Map<number, string>()
+    let changed = false
+    for (const version of versions) {
+      if (version.previous === null) continue
+      const before = JSON.parse(version.previous) as Package
+      const after = JSON.parse(version.package) as Package
+      const existing = new Set(before.transactions.map(tx => tx.id))
+      const added = after.transactions.filter(tx => !existing.has(tx.id))
+      const recorded = recordedTerminations(added, version.stakeholder_id).find(
+        t => t.date === version.date && t.type === version.type,
+      )
+      if (!recorded) continue
+      const status = current.get(recorded.id)
+      if (status?.object_type !== 'CE_STAKEHOLDER_STATUS') continue
+      const own = added.flatMap(tx => {
+        const remaining = current.get(tx.id)
+        return remaining && remaining !== status ? [remaining] : []
+      })
+      for (const tx of linkTerminationBatch([status, ...own])) {
+        if (tx === current.get(tx.id)) continue
+        current.set(tx.id, tx)
+        changed = true
+      }
+      eventIds.set(version.id, status.id)
+    }
+    const update = db.prepare(
+      'UPDATE termination SET event_id = ? WHERE id = ?',
+    )
+    for (const [id, eventId] of eventIds) update.run(eventId, id)
+    if (!changed) return
+    db.prepare(
+      'INSERT INTO package_version (package, note, replaces) VALUES (?, ?, 0)',
+    ).run(
+      JSON.stringify({ ...pkg, transactions: [...current.values()] }),
+      'Linked recorded terminations to their cancellations',
+    )
   },
 }
 

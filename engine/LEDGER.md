@@ -504,14 +504,18 @@ alone. A recorded expiry stands until it is reversed (R-APPEND-9, R-APPEND-16).
 (`expireOptions`, termination.ts)
 
 **R-TERM-8.** Reversing a termination takes off its status change and the
-cancellations it recorded (R-TERM-3) with their pool returns (R-PLAN-6), so
-vesting and the last day to exercise are again what they were without it. The
-stakeholder's relationship goes back only if it is still the one the
-termination set. A reversal is refused while a termination of the same
-stakeholder recorded later stands, or a cancellation or repurchase of their
-stock or awards recorded after it and dated on or after it: each is reversed
-first (R-APPEND-9). It is refused, too, when the termination or anything it
-recorded has a document attached. (`reverseTermination`, termination.ts)
+cancellations it recorded (R-TERM-3) with their pool returns (R-PLAN-6). The
+status and its cancellations carry the status transaction ID in their OCF
+comments. A reversal never infers ownership from a cancellation's reason. It
+refuses an unlinked status with same-date award cancellations for that holder.
+Vesting and the last day to exercise follow the remaining ledger. A prior
+relationship is restored only if the termination still sets it; an independent
+edit supersedes it, even if it records the same value again. A reversal is
+refused while a termination of the same stakeholder recorded later stands, or
+a cancellation or repurchase of their stock or awards recorded after it and
+dated on or after it: each is reversed first (R-APPEND-9). It is refused, too,
+when the termination or anything it recorded has a document attached.
+(`reverseTermination`, termination.ts)
 
 ## 12. Repurchase rights (REPO)
 

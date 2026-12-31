@@ -3,7 +3,9 @@ import { describe, test } from 'node:test'
 import { exercisable, exercise } from './exercise.ts'
 import { referenceCompany } from './fixture/reference-company.ts'
 import { snapshot, validateLedger } from './ledger.ts'
+import { readOcf, writeOcf } from './ocf/files.ts'
 import {
+  isAwardCancellation,
   isIssuance,
   isOption,
   type EquityCompensationIssuance,
@@ -22,10 +24,10 @@ import {
   expiredOptions,
   expireOptions,
   formerRelationship,
-  recordedTerminations,
   reverseTermination,
   terminate,
 } from './termination.ts'
+import { recordedTerminations } from './windows.ts'
 
 const ids = () => {
   let n = 0
@@ -155,15 +157,15 @@ describe('terminating a stakeholder', () => {
         quantity: '50000',
       },
     ])
-    assert.deepEqual(done.transactions, [
-      {
-        id: 'new-1',
-        object_type: 'CE_STAKEHOLDER_STATUS',
-        date: '2024-06-01',
-        stakeholder_id: 'sh-cleo',
-        new_status: 'TERMINATION_VOLUNTARY_OTHER',
-      },
-    ])
+    const [status, ...removals] = done.transactions
+    assert.deepEqual(removals, [])
+    assert.partialDeepStrictEqual(status, {
+      id: 'new-1',
+      object_type: 'CE_STAKEHOLDER_STATUS',
+      date: '2024-06-01',
+      stakeholder_id: 'sh-cleo',
+      new_status: 'TERMINATION_VOLUNTARY_OTHER',
+    })
     assertValidOcf(done.package)
     assert.equal(
       snapshot(done.package, '2025-01-01')
@@ -402,7 +404,23 @@ describe('R-TERM-8: reversing a termination', () => {
     today,
     ids(),
   )
-  const [status] = terminated.transactions as [Transaction]
+  const [status] = terminated.transactions
+  const cancelled = terminated.transactions.find(isAwardCancellation)!
+  const sameDayCancellation = (pkg: Package, quantity: string) =>
+    withTransactions(
+      pkg,
+      cancellation(
+        pkg,
+        cancelled.security_id,
+        {
+          date: status.date,
+          quantity,
+          reason: cancelled.reason_text!,
+          returnToPool: true,
+        },
+        () => 'independent-cancellation',
+      ),
+    )
   const reverse = (pkg: Package, relationship = terminated.relationship) =>
     reverseTermination(pkg, 'sh-dev', status.id, relationship)
 
@@ -414,7 +432,58 @@ describe('R-TERM-8: reversing a termination', () => {
       new Set(terminated.transactions.map(tx => tx.id)),
     )
     assert.equal(relationship?.after, 'EMPLOYEE')
-    assert.deepEqual(recordedTerminations(pkg, 'sh-dev'), [])
+    assert.deepEqual(recordedTerminations(pkg.transactions, 'sh-dev'), [])
+  })
+
+  test('round-trips ownership through an OCF export', () => {
+    const imported = readOcf(
+      writeOcf(terminated.package, {
+        asOf: today,
+        generatedAt: `${today}T00:00:00Z`,
+      }),
+    ).package
+    const { package: pkg } = reverseTermination(imported, 'sh-dev', status.id)
+    assert.deepEqual(pkg.transactions, referenceCompany.transactions)
+    assert.deepEqual(pkg.stakeholders, imported.stakeholders)
+  })
+
+  test('keeps an earlier same-day cancellation with the same reason', () => {
+    const before = sameDayCancellation(referenceCompany, cancelled.quantity)
+    const done = terminate(
+      before,
+      'sh-dev',
+      { ...voluntary, relationship: '' },
+      today,
+      ids(),
+    )
+    assert.deepEqual(
+      reverseTermination(done.package, 'sh-dev', done.transactions[0].id)
+        .package,
+      before,
+    )
+  })
+
+  test('refuses a later same-day cancellation even with the same reason', () => {
+    refuses(
+      () => reverse(sameDayCancellation(terminated.package, '1')),
+      /Reverse the cancellation of OPT-1 on 2025-07-01 first/,
+    )
+  })
+
+  test('refuses to guess ownership for an unlinked imported status', () => {
+    const unlinked = {
+      ...terminated.package,
+      transactions: terminated.package.transactions.map(tx => {
+        if (tx.id !== status.id && tx.id !== cancelled.id) return tx
+        const copy = { ...tx }
+        delete copy.comments
+        return copy
+      }),
+    }
+    refuses(
+      () => reverse(unlinked),
+      /does not identify whether the cancellation/,
+    )
   })
 
   test('keeps a relationship changed since', () => {
@@ -433,9 +502,6 @@ describe('R-TERM-8: reversing a termination', () => {
   })
 
   test('restores vesting when its cancellation was already reversed', () => {
-    const cancelled = terminated.transactions.find(
-      tx => tx.object_type === 'TX_EQUITY_COMPENSATION_CANCELLATION',
-    )!
     const { package: pkg } = reverse(
       reverseRemoval(terminated.package, cancelled.id).package,
     )

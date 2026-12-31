@@ -15,6 +15,7 @@ import {
   conversionTarget,
   dec,
   isIsoDisqualificationComment,
+  isTerminationLink,
   isReversible,
   isSar,
   issuanceFields,
@@ -1165,7 +1166,9 @@ function detailsOf(tx: SecurityTransaction): string {
     'vesting_condition_id' in tx
       ? `Condition ${tx.vesting_condition_id}`
       : undefined,
-    ...(tx.comments ?? []).filter(c => !isIsoDisqualificationComment(c)),
+    ...(tx.comments ?? []).filter(
+      c => !isIsoDisqualificationComment(c) && !isTerminationLink(c),
+    ),
   ]
     .filter(Boolean)
     .join(' · ')

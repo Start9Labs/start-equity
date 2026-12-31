@@ -36,7 +36,6 @@ import {
   modifyIssuance,
   OCF_COLLECTIONS,
   objectName,
-  recordedTerminations,
   reverseRemoval,
   reverseTermination,
   removeVestingSchedule,
@@ -2829,20 +2828,19 @@ export function createApp(
         const name =
           row.package.stakeholders.find(s => s.id === id)?.name.legal_name ?? id
         const summary = `Terminated ${name} on ${date} (${TERMINATION_TYPES[type].toLowerCase()})`
+        const [status, ...removals] = done.transactions
         const { seq } = commitAppend(req, row.lineage, record => {
           const saved = saveAppend(
             done.package,
-            done.transactions.filter(
-              tx => tx.object_type !== 'CE_STAKEHOLDER_STATUS',
-            ),
+            removals,
             summary,
             user,
             record,
           )
           db.prepare(
-            `INSERT INTO termination (stakeholder_id, lineage, date, type, package_seq, recorded_by)
-             VALUES (?, ?, ?, ?, ?, ?)`,
-          ).run(id, row.lineage, date, type, saved.seq, user.id)
+            `INSERT INTO termination (stakeholder_id, lineage, date, type, package_seq, recorded_by, event_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          ).run(id, row.lineage, date, type, saved.seq, user.id, status.id)
           record(user, {
             action: 'stakeholder.terminated',
             subject: `stakeholder:${id}`,
@@ -2875,23 +2873,25 @@ export function createApp(
         const row = observedVersion(basedOn, res)
         if (!row) return
         const id = String(req.params['id'])
-        const recorded = recordedTerminations(row.package, id).find(
-          t => t.id === transactionId,
+        const stored = db
+          .prepare(
+            `SELECT t.id, CASE WHEN NOT EXISTS (
+               SELECT 1 FROM audit_log e, json_each(e.changes) field
+               WHERE e.subject = a.subject AND e.action = 'object.edited'
+                 AND e.package_seq > t.package_seq
+                 AND json_extract(field.value, '$.key') = 'current_relationship'
+             ) THEN a.changes END AS changes
+             FROM termination t LEFT JOIN audit_log a
+               ON a.package_seq = t.package_seq AND a.action = 'stakeholder.terminated'
+               AND a.subject = 'stakeholder:' || t.stakeholder_id
+             WHERE t.lineage = ? AND t.stakeholder_id = ? AND t.event_id = ?`,
+          )
+          .get(row.lineage, id, transactionId) as
+          { id: number; changes: string | null } | undefined
+        const changes = JSON.parse(stored?.changes ?? '[]') as FieldChange[]
+        const relationship = changes.find(
+          change => change.key === 'current_relationship',
         )
-        const stored =
-          recorded &&
-          (db
-            .prepare(
-              `SELECT t.id, a.changes FROM termination t LEFT JOIN audit_log a
-                 ON a.package_seq = t.package_seq AND a.action = 'stakeholder.terminated'
-               WHERE t.lineage = ? AND t.stakeholder_id = ? AND t.date = ? AND t.type = ?
-               ORDER BY t.id DESC LIMIT 1`,
-            )
-            .get(row.lineage, id, recorded.date, recorded.type) as
-            { id: number; changes: string | null } | undefined)
-        const [relationship] = JSON.parse(
-          stored?.changes ?? '[]',
-        ) as FieldChange[]
         let reversed: ReturnType<typeof reverseTermination>
         try {
           reversed = reverseTermination(
@@ -2920,7 +2920,6 @@ export function createApp(
         const note = `Reversed the termination of ${name} on ${reversed.termination.date}: ${reason.trim()}`
         const seq = audit.write(record => {
           const seq = saveVersion(reversed.package, note, user.id, false)
-          // An ISO's treatment would otherwise still end with it.
           if (stored) {
             db.prepare('DELETE FROM termination WHERE id = ?').run(stored.id)
           }

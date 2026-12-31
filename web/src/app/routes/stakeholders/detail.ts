@@ -234,11 +234,13 @@ export default class StakeholderDetail {
   protected readonly terminations = computed(() => {
     const pkg = this.service.package()
     return pkg
-      ? recordedTerminations(pkg, this.id()).map(({ id, date, type }) => ({
-          id,
-          date,
-          type: TERMINATION_TYPES[type].toLowerCase(),
-        }))
+      ? recordedTerminations(pkg.transactions, this.id()).map(
+          ({ id, date, type }) => ({
+            id,
+            date,
+            type: TERMINATION_TYPES[type].toLowerCase(),
+          }),
+        )
       : []
   })
   protected readonly securities = computed(() =>
