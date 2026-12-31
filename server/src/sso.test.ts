@@ -784,6 +784,49 @@ describe('connecting a signed-in account', () => {
     )
   })
 
+  test('ends when the CLI resets the account by its username', async t => {
+    const s = server(base)
+    t.after(() => s.app.close())
+    const old = (await s.signInPassword('admin'))!
+    const { session } = await finish(s, await connect(s, old, {}))
+    setUser(s.db, 'admin', PASSWORD, 'admin')
+    assert.equal(await s.me(session), 401)
+    assert.deepEqual(await s.me(await s.signInPassword('admin')), {
+      username: 'admin',
+      role: 'admin',
+      stakeholderId: null,
+      sso: false,
+    })
+  })
+
+  test('leaves no working invitation behind a CLI reset', async t => {
+    const s = server(base)
+    t.after(() => s.app.close())
+    const old = (await s.signInPassword('admin'))!
+    await finish(s, await connect(s, old, {}))
+    const other = await s.signInAs({
+      sub: 'u-other',
+      username: 'other',
+      groups,
+    })
+    const { id } = s.db
+      .prepare("SELECT id FROM user WHERE username = 'admin'")
+      .get() as { id: number }
+    const unlinked = await s.call(
+      'DELETE',
+      `/users/${id}/sso`,
+      undefined,
+      other.session,
+    )
+    const { inviteUrl } = (await unlinked.json()) as { inviteUrl: string }
+    setUser(s.db, 'admin', PASSWORD, 'admin')
+    assert.equal(
+      (await s.call('GET', `/invitations/${inviteUrl.split('/').pop()}`))
+        .status,
+      404,
+    )
+  })
+
   test('is refused, changing nothing, when it would cost access or cross accounts', async t => {
     const s = server(base)
     t.after(() => s.app.close())
