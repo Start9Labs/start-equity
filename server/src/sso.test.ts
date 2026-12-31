@@ -6,7 +6,13 @@ import { after, describe, test } from 'node:test'
 import { exercisable, exerciseTermsKey } from '@start-equity/engine'
 import { referenceCompany } from '@start-equity/engine/fixture/reference-company'
 import { createApp } from './app.ts'
-import { adminNames, setUser, tokenHash, userForToken } from './auth.ts'
+import {
+  activeAdmins,
+  resetAdmin,
+  setUser,
+  tokenHash,
+  userForToken,
+} from './auth.ts'
 import { openDatabase } from './db.ts'
 import type { Mailer } from './mail.ts'
 import {
@@ -801,7 +807,7 @@ describe('connecting a signed-in account', () => {
     })
   })
 
-  test('leaves every active admin listed under a name the CLI resets', async t => {
+  test('lists every active admin, each of which the CLI resets', async t => {
     const s = server(base)
     t.after(() => s.app.close())
     setUser(s.db, 'reader', PASSWORD, 'viewer')
@@ -815,9 +821,14 @@ describe('connecting a signed-in account', () => {
     s.db.exec(
       "UPDATE user SET username = 'me@example.com' WHERE username = 'admin'",
     )
-    assert.deepEqual(adminNames(s.db), ['me@example.com', 'sso:other'])
-    for (const name of adminNames(s.db)) setUser(s.db, name, PASSWORD, 'admin')
-    assert.deepEqual(adminNames(s.db), ['me@example.com', 'sso:other'])
+    const admins = activeAdmins(s.db)
+    assert.deepEqual(
+      admins.map(({ username }) => username),
+      ['me@example.com', 'sso:other'],
+    )
+    for (const { id, username } of admins)
+      assert.equal(resetAdmin(s.db, id, PASSWORD), username)
+    assert.deepEqual(activeAdmins(s.db), admins)
     assert.equal(await s.me(other.session), 401)
     assert.ok(await s.signInPassword('me@example.com'))
   })
