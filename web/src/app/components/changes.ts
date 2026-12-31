@@ -25,6 +25,7 @@ const ACTIONS: Record<string, string> = {
   'option_terms.changed': 'Changed the option terms of',
   'object.added': 'Added',
   'stakeholder.terminated': 'Terminated',
+  'stakeholder.termination_reversed': 'Reversed the termination of',
   'object.edited': 'Edited',
   'object.removed': 'Deleted',
   'ledger.appended': 'Recorded a transaction on',

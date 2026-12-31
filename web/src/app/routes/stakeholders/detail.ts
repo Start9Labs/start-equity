@@ -4,7 +4,9 @@ import { RouterLink } from '@angular/router'
 import {
   dec,
   objectFields,
+  recordedTerminations,
   relationshipLabel,
+  TERMINATION_TYPES,
   type DocumentTarget,
   type Stakeholder,
 } from '@start-equity/engine'
@@ -30,6 +32,7 @@ import { CapTableService } from '../../services/cap-table.service'
 import { SessionService } from '../../services/session.service'
 import { UsersService } from '../../services/users.service'
 import { OBJECT_FORM } from '../../components/object-form'
+import { REVERSE_TERMINATION } from './reverse-termination'
 import { TERMINATE } from './terminate'
 import { INVITE } from '../users/invite'
 
@@ -123,6 +126,24 @@ import { INVITE } from '../users/invite'
           </div>
         }
       }
+      @for (termination of terminations(); track termination.id) {
+        <div tuiNotification appearance="neutral" class="termination">
+          <span>
+            Terminated on {{ termination.date }} ({{ termination.type }})
+          </span>
+          @if (admin()) {
+            <button
+              tuiButton
+              appearance="secondary"
+              size="s"
+              type="button"
+              (click)="reverse(stakeholder, termination.id)"
+            >
+              Reverse
+            </button>
+          }
+        </div>
+      }
       <section [appInfoCard]="info()"></section>
       <div tuiCardLarge="compact" appearance="floating">
         <header tuiHeader="body-l">
@@ -148,6 +169,14 @@ import { INVITE } from '../users/invite'
   styles: `
     [tuiNotification] {
       margin-block-end: 1rem;
+    }
+
+    .termination {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem 1rem;
+      align-items: center;
+      justify-content: space-between;
     }
   `,
   imports: [
@@ -182,6 +211,12 @@ export default class StakeholderDetail {
     this.dialogs.open(TERMINATE, { data: stakeholder }).subscribe()
   }
 
+  protected reverse(stakeholder: Stakeholder, id: string) {
+    this.dialogs
+      .open(REVERSE_TERMINATION, { data: { stakeholder, id } })
+      .subscribe()
+  }
+
   protected edit(id: string) {
     this.dialogs
       .open(OBJECT_FORM, { data: { kind: 'stakeholder', id } })
@@ -196,6 +231,16 @@ export default class StakeholderDetail {
     this.service.stakeholders().get(this.id()),
   )
 
+  protected readonly terminations = computed(() => {
+    const pkg = this.service.package()
+    return pkg
+      ? recordedTerminations(pkg, this.id()).map(({ id, date, type }) => ({
+          id,
+          date,
+          type: TERMINATION_TYPES[type].toLowerCase(),
+        }))
+      : []
+  })
   protected readonly securities = computed(() =>
     [...(this.service.securities()?.values() ?? [])]
       .filter(security => security.stakeholderId === this.id())

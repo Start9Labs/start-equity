@@ -1,4 +1,5 @@
 import { addDays } from './dates.ts'
+import { documentsFor, referenceOf } from './documents.ts'
 import { checkExerciseDeadline, pastExpiration } from './exercise.ts'
 import {
   returnsToPoolByDefault,
@@ -18,8 +19,19 @@ import {
   type TerminationWindow,
   type Transaction,
 } from './ocf/index.ts'
-import { EngineError, withTransactions, type Package } from './package.ts'
-import { cancellation, dateOf, type NewId } from './record.ts'
+import {
+  EngineError,
+  issuanceOf,
+  withTransactions,
+  type Package,
+} from './package.ts'
+import {
+  cancellation,
+  dateOf,
+  isReversible,
+  reverseRemoval,
+  type NewId,
+} from './record.ts'
 import {
   holderTerminations,
   knownLastDay,
@@ -56,6 +68,10 @@ export interface TerminationInput {
   /** Empty keeps the current relationship. */
   relationship: string
 }
+
+/** The reason a termination records on the cancellations it makes, which a reversal finds them by. */
+const unvestedReason = (type: TerminationWindowType) =>
+  `Unvested at termination (${TERMINATION_TYPES[type].toLowerCase()})`
 
 /** What a termination does to one security. */
 export type TerminationEffect = { securityId: string; customId: string } & (
@@ -138,7 +154,6 @@ export function terminate(
     },
   ]
   let next = pkg
-  const label = TERMINATION_TYPES[input.type]
   for (const sec of snapshot(pkg, date).securities.values()) {
     if (sec.stakeholderId !== stakeholderId || sec.outstanding.isZero())
       continue
@@ -161,7 +176,7 @@ export function terminate(
           {
             date,
             quantity,
-            reason: `Unvested at termination (${label.toLowerCase()})`,
+            reason: unvestedReason(input.type),
             returnToPool: returnsOnCancellation(pkg, sec),
           },
           newId,
@@ -185,6 +200,98 @@ export function terminate(
   validateAppendedVesting(pkg, candidate, transactions)
   return { package: candidate, transactions, effects, relationship }
 }
+
+/** A stakeholder's terminations, latest recorded last, each with the entry a reversal names. */
+export const recordedTerminations = (
+  pkg: Package,
+  stakeholderId: string,
+): (HolderTermination & { id: string })[] =>
+  pkg.transactions.flatMap(tx => {
+    if (
+      tx.object_type !== 'CE_STAKEHOLDER_STATUS' ||
+      tx.stakeholder_id !== stakeholderId
+    ) {
+      return []
+    }
+    const type = terminationReason(tx.new_status)
+    return type ? [{ id: tx.id, date: tx.date, type }] : []
+  })
+
+/**
+ * Takes a termination off the ledger with the cancellations and pool returns it recorded. The
+ * relationship goes back if it is still the one the termination set.
+ */
+export function reverseTermination(
+  pkg: Package,
+  stakeholderId: string,
+  transactionId: string,
+  relationship?: Pick<FieldChange, 'before' | 'after'>,
+) {
+  const stakeholder = pkg.stakeholders.find(s => s.id === stakeholderId)
+  const recorded = recordedTerminations(pkg, stakeholderId)
+  const termination = recorded.find(t => t.id === transactionId)
+  if (!stakeholder || !termination) {
+    throw new EngineError('No such termination of this stakeholder')
+  }
+  const { date, type } = termination
+  const last = recorded.at(-1)!
+  if (last !== termination) {
+    throw new EngineError(
+      `Reverse the termination of ${last.date} first; it was recorded after this one`,
+    )
+  }
+  const at = pkg.transactions.findIndex(tx => tx.id === transactionId)
+  const status = pkg.transactions[at]!
+  if (documentsFor(pkg, referenceOf(status)).length) {
+    throw new EngineError('The termination has documents attached')
+  }
+  const own: Transaction[] = []
+  for (const [i, tx] of pkg.transactions.entries()) {
+    if (!isReversible(tx) || tx.date < date) continue
+    const issuance = issuanceOf(pkg, tx.security_id)
+    if (issuance?.stakeholder_id !== stakeholderId) continue
+    if (
+      tx.object_type === 'TX_EQUITY_COMPENSATION_CANCELLATION' &&
+      tx.date === date &&
+      tx.reason_text === unvestedReason(type)
+    ) {
+      own.push(tx)
+    } else if (i > at && VESTING_REMOVALS.has(tx.object_type)) {
+      throw new EngineError(
+        `Reverse the ${tx.object_type === 'TX_STOCK_REPURCHASE' ? 'repurchase' : 'cancellation'} of ${issuance.custom_id} on ${tx.date} first; it was recorded after the termination`,
+      )
+    }
+  }
+  const removed: Transaction[] = [status]
+  let next: Package = {
+    ...pkg,
+    transactions: pkg.transactions.filter(tx => tx !== status),
+  }
+  for (const { id } of own) {
+    const reversed = reverseRemoval(next, id)
+    removed.push(...reversed.removed)
+    next = reversed.package
+  }
+  let restored: FieldChange | undefined
+  if (
+    relationship &&
+    (stakeholder.current_relationship ?? '') === relationship.after
+  ) {
+    const saved = saveObject(next, 'stakeholder', stakeholderId, {
+      current_relationship: relationship.before,
+    })
+    next = saved.package
+    restored = saved.changes[0]
+  }
+  return { package: next, termination, removed, relationship: restored }
+}
+
+const VESTING_REMOVALS = new Set<string>([
+  'TX_STOCK_CANCELLATION',
+  'TX_STOCK_REPURCHASE',
+  'TX_EQUITY_COMPENSATION_CANCELLATION',
+  'TX_PLAN_SECURITY_CANCELLATION',
+])
 
 interface ExpiredOption {
   securityId: string

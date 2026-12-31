@@ -110,6 +110,8 @@ export {
   expiredOptions,
   expireOptions,
   formerRelationship,
+  recordedTerminations,
+  reverseTermination,
   terminate,
   type Termination,
   type TerminationEffect,

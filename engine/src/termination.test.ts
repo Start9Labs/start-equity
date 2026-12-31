@@ -16,11 +16,14 @@ import {
   withTransactions,
   type Package,
 } from './package.ts'
-import { cancellation, transferStock } from './record.ts'
+import { saveObject } from './objects.ts'
+import { cancellation, reverseRemoval, transferStock } from './record.ts'
 import {
   expiredOptions,
   expireOptions,
   formerRelationship,
+  recordedTerminations,
+  reverseTermination,
   terminate,
 } from './termination.ts'
 
@@ -388,5 +391,83 @@ describe('expired options', () => {
       '59000',
     )
     assert.equal(settled.securities.get('sec-opt-4')!.status, 'cancelled')
+  })
+})
+
+describe('R-TERM-8: reversing a termination', () => {
+  const terminated = terminate(
+    referenceCompany,
+    'sh-dev',
+    voluntary,
+    today,
+    ids(),
+  )
+  const [status] = terminated.transactions as [Transaction]
+  const reverse = (pkg: Package, relationship = terminated.relationship) =>
+    reverseTermination(pkg, 'sh-dev', status.id, relationship)
+
+  test('leaves the ledger as it was before', () => {
+    const { package: pkg, removed, relationship } = reverse(terminated.package)
+    assert.deepEqual(pkg, referenceCompany)
+    assert.deepEqual(
+      new Set(removed.map(tx => tx.id)),
+      new Set(terminated.transactions.map(tx => tx.id)),
+    )
+    assert.equal(relationship?.after, 'EMPLOYEE')
+    assert.deepEqual(recordedTerminations(pkg, 'sh-dev'), [])
+  })
+
+  test('keeps a relationship changed since', () => {
+    const { package: moved } = saveObject(
+      terminated.package,
+      'stakeholder',
+      'sh-dev',
+      { current_relationship: 'ADVISOR' },
+    )
+    const { package: pkg, relationship } = reverse(moved)
+    assert.equal(relationship, undefined)
+    assert.equal(
+      pkg.stakeholders.find(s => s.id === 'sh-dev')?.current_relationship,
+      'ADVISOR',
+    )
+  })
+
+  test('restores vesting when its cancellation was already reversed', () => {
+    const cancelled = terminated.transactions.find(
+      tx => tx.object_type === 'TX_EQUITY_COMPENSATION_CANCELLATION',
+    )!
+    const { package: pkg } = reverse(
+      reverseRemoval(terminated.package, cancelled.id).package,
+    )
+    assert.deepEqual(pkg, referenceCompany)
+  })
+
+  test('refuses until what was recorded after it is reversed', () => {
+    let n = 0
+    const [expiry] = expireOptions(
+      terminated.package,
+      today,
+      () => `expiry-${++n}`,
+    )
+    assert.ok(expiry && 'transactions' in expiry)
+    refuses(
+      () => reverse(withTransactions(terminated.package, expiry.transactions)),
+      /Reverse the cancellation of OPT-1 on 2025-09-30 first/,
+    )
+    const again = terminate(
+      terminated.package,
+      'sh-dev',
+      { ...voluntary, date: '2025-08-01', relationship: '' },
+      today,
+      () => 'later',
+    )
+    refuses(
+      () => reverse(again.package),
+      /Reverse the termination of 2025-08-01 first/,
+    )
+    refuses(
+      () => reverseTermination(terminated.package, 'sh-founder', status.id),
+      /No such termination/,
+    )
   })
 })

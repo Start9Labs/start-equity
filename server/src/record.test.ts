@@ -720,6 +720,39 @@ describe('recording against a security', () => {
     const restored = await (await report('2025-07-01')).json()
     assert.equal(restored.grants[0].isoUntil, '2025-10-01')
     assert.equal(restored.grants[0].iso, '72500')
+
+    const { seq, package: current } = await latest(admin)
+    const undo = (id: string, reason: string, auth = admin) =>
+      call(
+        'POST',
+        '/stakeholders/sh-dev/termination/reversal',
+        { basedOn: seq, transactionId: id, reason },
+        auth,
+      )
+    const status = current.transactions.find(
+      tx =>
+        tx.object_type === 'CE_STAKEHOLDER_STATUS' && tx.date === input.date,
+    )!
+    assert.equal((await undo(status.id, ' ')).status, 400)
+    assert.equal((await undo(cancellation.id, 'Wrong date')).status, 422)
+    assert.equal(
+      (await undo(status.id, 'Wrong date', await signIn('viewer'))).status,
+      403,
+    )
+    const undone = await undo(status.id, 'Wrong date')
+    assert.equal(undone.status, 200)
+    const back = await latest(admin)
+    assert.deepEqual(back.package, (await undone.json()).package)
+    assert.equal(
+      back.package.stakeholders.find(s => s.id === 'sh-dev')
+        ?.current_relationship,
+      'EMPLOYEE',
+    )
+    assert.equal(
+      (await (await report('2025-07-01')).json()).grants[0].isoUntil,
+      undefined,
+      'R-TERM-8: the ISO treatment no longer ends',
+    )
   })
   test('R-APPEND-17: an amended extension after termination disqualifies the ISO from its effective date', async () => {
     const admin = await signIn('admin')
