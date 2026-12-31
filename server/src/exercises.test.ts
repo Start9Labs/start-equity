@@ -73,7 +73,11 @@ const replace = async (admin: Session) => {
   const res = await call(
     'PUT',
     '/package',
-    { package: referenceCompany, note: 'Imported' },
+    {
+      package: referenceCompany,
+      note: 'Imported',
+      basedOn: (await latest(admin)).seq,
+    },
     admin,
   )
   assert.equal(res.status, 200)
@@ -384,7 +388,11 @@ describe('exercise requests', () => {
     const saved = await call(
       'PUT',
       '/package',
-      { package: early, note: 'Early exercisable grant' },
+      {
+        package: early,
+        note: 'Early exercisable grant',
+        basedOn: (await latest(admin)).seq,
+      },
       admin,
     )
     assert.equal(saved.status, 200)

@@ -224,11 +224,11 @@ describe('documents', () => {
     assert.equal(await grant.text(), 'the grant agreement')
     assert.equal((await previewFile('doc-consent')).status, 404)
 
-    const { package: pkg } = await latest(admin)
+    const { package: pkg, seq: basedOn } = await latest(admin)
     const replacement = await call(
       'PUT',
       '/package',
-      { package: pkg, note: 'Re-imported' },
+      { package: pkg, note: 'Re-imported', basedOn },
       admin,
     )
     assert.equal(replacement.status, 200)
@@ -274,7 +274,11 @@ describe('documents', () => {
     const imported = await call(
       'PUT',
       '/package',
-      { package: referenceCompany, note: 'Imported' },
+      {
+        package: referenceCompany,
+        note: 'Imported',
+        basedOn: (await latest(admin)).seq,
+      },
       admin,
     )
     assert.equal(imported.status, 200)
@@ -515,6 +519,7 @@ test('a document imported without its file is missing until the file is uploaded
           ],
         },
         note: 'Imported',
+        basedOn: (await latest(admin)).seq,
       },
       admin,
     )

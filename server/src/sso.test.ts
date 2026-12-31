@@ -138,10 +138,12 @@ function server(
       body: new URLSearchParams({ logout_token: token }),
     })
   const replaceCapTable = async (admin: string) => {
+    const current = await call('GET', '/package', undefined, admin)
+    const { seq: basedOn } = await current.json()
     const res = await call(
       'PUT',
       '/package',
-      { package: referenceCompany, note: 'Imported' },
+      { package: referenceCompany, note: 'Imported', basedOn },
       admin,
     )
     assert.equal(res.status, 200)

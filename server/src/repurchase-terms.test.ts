@@ -113,12 +113,15 @@ describe('repurchase terms', () => {
 
   test('a replaced cap table starts without terms', async () => {
     const admin = await signIn('admin')
-    await call(
+    const prior = await call('GET', '/package', undefined, admin)
+    const { seq: basedOn } = await prior.json()
+    const replaced = await call(
       'PUT',
       '/package',
-      { package: referenceCompany, note: 'Imported again' },
+      { package: referenceCompany, note: 'Imported again', basedOn },
       admin,
     )
+    assert.equal(replaced.status, 200)
     const read = await call('GET', '/package', undefined, admin)
     assert.deepEqual((await read.json()).repurchaseTerms, {
       plans: {},
