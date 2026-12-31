@@ -156,6 +156,7 @@ const day = (date: string) => (date ? TuiDay.jsonParse(date) : null)
           }
           @case ('text')
           @case ('decimal')
+          @case ('whole')
           @case ('percent') {
             <tui-textfield>
               <label tuiLabel>{{ field.label }}</label>

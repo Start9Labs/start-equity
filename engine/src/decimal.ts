@@ -46,6 +46,16 @@ export const sum = (values: Iterable<Decimal>): Decimal => {
 
 export const NUMERIC_DECIMAL_PLACES = 10
 
+/** Why a value in percent cannot be stored as an OCF Percentage. */
+export function percentageProblem(label: string, value: string) {
+  if (!isUnsignedDecimal(value)) return `${label} must be a number`
+  const percent = dec(value)
+  if (percent.gt(100)) return `${label} must be at most 100%`
+  const places = NUMERIC_DECIMAL_PLACES - 2
+  if (percent.decimalPlaces() > places)
+    return `${label} must have at most ${places} decimal places`
+}
+
 /** OCF `Numeric`: a decimal string with at most ten fractional digits. */
 export const numeric = (value: Decimal): Numeric =>
   value.toFixed(NUMERIC_DECIMAL_PLACES).replace(/\.?0+$/, '')

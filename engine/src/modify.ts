@@ -38,10 +38,10 @@ import {
   isOption,
   isOptionType,
   terminationReason,
+  type ConvertibleIssuance,
   type EquityCompensationIssuance,
   type IsoDate,
   type Monetary,
-  type NoteConversionMechanism,
   type SecurityIssuance,
   type TerminationWindow,
 } from './ocf/index.ts'
@@ -49,8 +49,13 @@ import {
   DAY_COUNTS,
   hasPlainInterest,
   isDayCount,
+  isNoteIssuance,
   maturityDate,
+  maturityDateProblem,
+  noteMechanism,
   setMaturityDate,
+  singleConversionMechanism,
+  type DayCount,
 } from './note.ts'
 import {
   EngineError,
@@ -114,6 +119,7 @@ export type FieldType =
   | 'text'
   | 'date'
   | 'decimal'
+  | 'whole'
   | 'percent'
   | 'stakeholder'
   | 'stockClass'
@@ -202,32 +208,16 @@ const money = (
   set: (tx, value) => setAmount(tx, key, value),
 })
 
-const termsMechanism = (tx: Loose) => {
-  const mechanisms = (
-    tx['conversion_triggers'] as
-      { conversion_right?: { conversion_mechanism?: Loose } }[] | undefined
-  )
-    ?.map(t => t.conversion_right?.conversion_mechanism)
-    .filter(
-      m =>
-        m?.['type'] === 'SAFE_CONVERSION' ||
-        m?.['type'] === 'CONVERTIBLE_NOTE_CONVERSION',
-    )
-  return mechanisms?.length === 1 ? mechanisms[0] : undefined
-}
+const termsMechanism = (tx: Loose) =>
+  tx['object_type'] === 'TX_CONVERTIBLE_ISSUANCE'
+    ? singleConversionMechanism(tx as unknown as ConvertibleIssuance)
+    : undefined
 
 const hasConversionTerms = (tx: Loose) => !!termsMechanism(tx)
 
-const isNote = (tx: Loose) => tx['convertible_type'] === 'NOTE'
-
-/** The note's terms when a form can edit its interest. */
 const plainNote = (tx: Loose) => {
-  const mechanism = termsMechanism(tx) as unknown as
-    NoteConversionMechanism | undefined
-  return mechanism?.type === 'CONVERTIBLE_NOTE_CONVERSION' &&
-    hasPlainInterest(mechanism)
-    ? mechanism
-    : undefined
+  const mechanism = isNoteIssuance(tx) ? noteMechanism(tx) : undefined
+  return mechanism && hasPlainInterest(mechanism) ? mechanism : undefined
 }
 
 const WINDOWS = 'termination_exercise_windows'
@@ -277,7 +267,6 @@ const LENSES: Lens[] = [
   {
     ...field('date', 'Issue date', 'date', ALL),
     set: (tx, value) => {
-      // Interest that starts with the note moves with it.
       const [rate] = plainNote(tx)?.interest_rates ?? []
       if (rate && rate.accrual_start_date === tx['date']) {
         rate.accrual_start_date = value
@@ -353,12 +342,32 @@ const LENSES: Lens[] = [
   money('investment_amount', 'Investment', ['convertible']),
   money('purchase_price', 'Purchase price', ['warrant']),
   {
-    ...money('cap', 'Valuation cap', ['convertible'], true, tx =>
-      monetary(termsMechanism(tx)!, 'conversion_valuation_cap'),
+    ...field('seniority', 'Seniority', 'whole', ['convertible']),
+    get: tx => String(tx['seniority']),
+    problem: value =>
+      !Number.isSafeInteger(Number(value))
+        ? `Seniority must be at most ${Number.MAX_SAFE_INTEGER}`
+        : undefined,
+    set: (tx, value) => {
+      tx['seniority'] = Number(value)
+    },
+  },
+  {
+    ...money(
+      'cap',
+      'Valuation cap',
+      ['convertible'],
+      true,
+      tx => termsMechanism(tx)?.conversion_valuation_cap,
     ),
     supports: hasConversionTerms,
     set: (tx, value) =>
-      setAmount(termsMechanism(tx)!, 'conversion_valuation_cap', value, tx),
+      setAmount(
+        termsMechanism(tx) as unknown as Loose,
+        'conversion_valuation_cap',
+        value,
+        tx,
+      ),
   },
   {
     key: 'discount',
@@ -368,14 +377,21 @@ const LENSES: Lens[] = [
     optional: true,
     supports: hasConversionTerms,
     get: tx => {
-      const discount = text(termsMechanism(tx)!['conversion_discount'])
+      const discount = termsMechanism(tx)!.conversion_discount
       return discount ? dec(discount).mul(100).toFixed() : ''
     },
     set: (tx, value) => {
       const mechanism = termsMechanism(tx)!
-      if (value)
-        mechanism['conversion_discount'] = dec(value).div(100).toFixed()
-      else delete mechanism['conversion_discount']
+      if (value) mechanism.conversion_discount = dec(value).div(100).toFixed()
+      else delete mechanism.conversion_discount
+    },
+  },
+  {
+    ...field('mfn', 'Most favored nation', 'yesNo', ['convertible']),
+    supports: hasConversionTerms,
+    get: tx => (termsMechanism(tx)!.conversion_mfn ? 'yes' : 'no'),
+    set: (tx, value) => {
+      termsMechanism(tx)!.conversion_mfn = value === 'yes'
     },
   },
   {
@@ -412,11 +428,12 @@ const LENSES: Lens[] = [
     supports: tx => !!plainNote(tx),
     get: tx => plainNote(tx)!.day_count_convention,
     describe: tx => DAY_COUNTS[plainNote(tx)!.day_count_convention],
+    problem: value =>
+      isDayCount(value)
+        ? undefined
+        : 'Interest accrues on must be one of its options',
     set: (tx, value) => {
-      if (!isDayCount(value)) {
-        throw new EngineError('Interest accrues on must be one of its options')
-      }
-      plainNote(tx)!.day_count_convention = value
+      plainNote(tx)!.day_count_convention = value as DayCount
     },
   },
   {
@@ -425,7 +442,7 @@ const LENSES: Lens[] = [
     type: 'date',
     kinds: ['convertible'],
     optional: true,
-    supports: isNote,
+    supports: isNoteIssuance,
     get: tx => maturityDate(tx) ?? '',
     set: setMaturityDate,
   },
@@ -622,17 +639,10 @@ export function modifyIssuance(
       i === index ? modified : tx,
     ),
   }
-  const matures =
-    modified.object_type === 'TX_CONVERTIBLE_ISSUANCE' && maturityDate(modified)
-  if (
-    matures &&
-    matures <= modified.date &&
-    (matures !== maturityDate(before) || modified.date !== before.date)
-  ) {
-    throw new ModificationFieldError(
-      'maturity_date',
-      'Maturity date must be after the issue date',
-    )
+  const matures = maturityDate(modified)
+  if (matures !== maturityDate(before) || modified.date !== before.date) {
+    const problem = maturityDateProblem(modified.date, matures ?? '')
+    if (problem) throw new ModificationFieldError('maturity_date', problem)
   }
   const review =
     isOption(before) && isOption(modified)

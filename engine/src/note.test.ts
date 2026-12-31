@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { agreementValues } from './agreement-fields.ts'
-import { changedTerms, describeGrant, grantTerms } from './board-consent.ts'
+import { agreementChanges, agreementValues } from './agreement-fields.ts'
+import {
+  approvalCovers,
+  changedTerms,
+  describeGrant,
+  grantTerms,
+} from './board-consent.ts'
 import { dec } from './decimal.ts'
 import {
   draftFieldProblems,
@@ -12,15 +17,21 @@ import {
   type DraftValue,
 } from './draft.ts'
 import { referenceCompany } from './fixture/reference-company.ts'
+import { holderEquity } from './holder.ts'
 import { issuanceFields, modifyIssuance } from './modify.ts'
-import { hasPlainInterest, maturityDate, unusualInterest } from './note.ts'
+import {
+  hasPlainInterest,
+  isMaturityComment,
+  maturityDate,
+  noteInterestDescription,
+} from './note.ts'
 import type {
   ConvertibleIssuance,
   NoteConversionMechanism,
 } from './ocf/index.ts'
 import { assertValidOcf } from './ocf/validate.testing.ts'
 import { issuanceOf, withTransactions, type Package } from './package.ts'
-import { capTableReport } from './report.ts'
+import { capTableReport, reportText } from './report.ts'
 import { noteInterest, roundTerms } from './round.ts'
 
 const draft: DraftValue = {
@@ -41,12 +52,13 @@ const issue = (fields: Partial<DraftValue> = {}): Package =>
 const noteOf = (pkg: Package) => issuanceOf(pkg, 'note') as ConvertibleIssuance
 const mechanismOf = (pkg: Package) =>
   roundTerms(noteOf(pkg))!.mechanism as NoteConversionMechanism
+const clerical = {
+  reason: 'clerical',
+  today: '2026-12-31',
+  effective: '',
+} as const
 const correct = (changes: Record<string, string>, pkg = issue()) =>
-  modifyIssuance(pkg, 'note', changes, {
-    reason: 'clerical',
-    today: '2026-12-31',
-    effective: '',
-  })
+  modifyIssuance(pkg, 'note', changes, clerical)
 const fields = (pkg: Package) =>
   Object.fromEntries(issuanceFields(noteOf(pkg)).map(f => [f.key, f.value]))
 
@@ -98,7 +110,7 @@ describe('a drafted note', () => {
     )
   })
 
-  test('reopens, as do drafts from before notes', () => {
+  test('R-NOTE-3: reopens, as do SAFEs from before notes', () => {
     assert.ok(isDraftValue(draft))
     const {
       convertible_type: _,
@@ -135,8 +147,36 @@ describe('a drafted note', () => {
     )
     assert.match(
       describeGrant(referenceCompany, 'note', draft),
-      /Convertible note; \$100,000\.00; valuation cap \$50,000,000\.00; discount 15%; 8% simple interest, accrued daily, actual days over 365; matures January 15, 2028/,
+      /Convertible note; \$100,000\.00; valuation cap \$50,000,000\.00; discount 15%; 8% simple interest, accrued daily, actual days over 365, from the issue date; matures January 15, 2028/,
     )
+  })
+
+  test('R-BOARD-1: day count alone cannot void an interest-free approval', () => {
+    const free = { ...draft, interest_rate: '' }
+    const approved = grantTerms(referenceCompany, free)
+    assert.ok(
+      approvalCovers(
+        approved,
+        grantTerms(referenceCompany, { ...free, day_count: 'ACTUAL_360' }),
+        draft.date,
+      ),
+    )
+  })
+
+  test('rejects unrepresentable interest in drafts and corrections', () => {
+    for (const [rate, problem] of [
+      ['100.01', 'Interest rate (%) must be at most 100%'],
+      ['8.000000001', 'Interest rate (%) must have at most 8 decimal places'],
+    ] as const) {
+      assert.equal(
+        draftFieldProblems(referenceCompany, { ...draft, interest_rate: rate })
+          .interest_rate,
+        problem,
+      )
+      assert.throws(() => correct({ interest_rate: rate }), {
+        message: problem,
+      })
+    }
   })
 })
 
@@ -165,7 +205,15 @@ describe('an issued note', () => {
       '2026-02-01',
     ).find(sheet => sheet.name === 'Convertibles ledger')!
     const row = ledger.rows.find(cells => cells.includes('NOTE-1'))!
-    assert.ok(row.includes('2028-01-15'))
+    const cell = (heading: string) =>
+      row[ledger.rows[0]!.indexOf(heading)] ?? null
+    assert.equal(cell('Maturity Date'), '2028-01-15')
+    assert.equal(reportText(cell('Seniority')), '1')
+    assert.equal(cell('Most Favored Nation'), 'No')
+    assert.match(
+      String(cell('Interest')),
+      /8% simple interest.*from 2026-01-15/,
+    )
   })
 
   test('is corrected in place', () => {
@@ -175,9 +223,11 @@ describe('an issued note', () => {
       interest_rate: '6.5',
       day_count: '30_360',
       maturity_date: '2027-07-15',
+      mfn: 'yes',
+      seniority: '2',
     })
     assertValidOcf(pkg)
-    assert.equal(changes.length, 5)
+    assert.equal(changes.length, 7)
     const mechanism = mechanismOf(pkg)
     assert.equal(mechanism.conversion_valuation_cap?.amount, '40000000')
     assert.equal(mechanism.conversion_discount, undefined)
@@ -185,14 +235,26 @@ describe('an issued note', () => {
       { rate: '0.065', accrual_start_date: '2026-01-15' },
     ])
     assert.equal(mechanism.day_count_convention, '30_360')
+    assert.equal(mechanism.conversion_mfn, true)
+    assert.equal(noteOf(pkg).seniority, 2)
     assert.equal(maturityDate(noteOf(pkg)), '2027-07-15')
   })
 
-  test('moves interest that starts on the issue date with it', () => {
-    const moved = correct({ date: '2026-02-01' }).package
+  test('R-NOTE-2: correcting the issue date moves an accrual tied to it', () => {
+    const pkg = issue()
+    const signed = {
+      interest: agreementValues(pkg, noteOf(pkg)).get('interest')!,
+    }
+    const moved = correct({ date: '2026-02-01' }, pkg).package
     assert.equal(
       mechanismOf(moved).interest_rates[0]!.accrual_start_date,
       '2026-02-01',
+    )
+    assert.deepEqual(
+      agreementChanges(signed, agreementValues(moved, noteOf(moved))).map(
+        c => c.name,
+      ),
+      ['interest'],
     )
     assert.throws(
       () => correct({ date: '2028-01-15' }),
@@ -207,8 +269,8 @@ describe('an issued note', () => {
     mechanism.interest_accrual_period = 'ANNUAL'
     assert.equal(hasPlainInterest(mechanism), false)
     assert.equal(
-      unusualInterest(noteOf(pkg)),
-      '8% compound interest, accrued yearly, actual days over 365',
+      noteInterestDescription(noteOf(pkg)),
+      '8% compound interest, accrued yearly, actual days over 365, from 2026-01-15',
     )
     const shown = fields(pkg)
     assert.equal('interest_rate' in shown, false)
@@ -217,5 +279,75 @@ describe('an issued note', () => {
       () => correct({ interest_rate: '1' }, pkg),
       /can't be modified/,
     )
+  })
+
+  test('R-NOTE-2: competing conversions keep their terms visible', () => {
+    const pkg = issue()
+    const note = noteOf(pkg)
+    note.comments!.push('A private ledger comment')
+    note.conversion_triggers.push({
+      type: 'AUTOMATIC_ON_DATE',
+      trigger_id: 'note-maturity',
+      trigger_date: '2028-01-15',
+      conversion_right: {
+        type: 'CONVERTIBLE_CONVERSION_RIGHT',
+        converts_to_future_round: false,
+        conversion_mechanism: {
+          ...mechanismOf(pkg),
+          conversion_discount: '0.2',
+          interest_rates: [
+            {
+              rate: '0.12',
+              accrual_start_date: '2026-02-01',
+              accrual_end_date: '2027-02-01',
+            },
+          ],
+        },
+      },
+    })
+    assertValidOcf(pkg)
+    assert.equal('interest_rate' in fields(pkg), false)
+    const view = holderEquity(pkg, draft.stakeholder_id, '2026-02-01')!
+    const { noteTerms } = view.securities.find(s => s.id === 'note')!
+    assert.equal(noteTerms?.maturityDate, '2028-01-15')
+    assert.deepEqual(
+      noteTerms?.conversions.map(c => c.discount),
+      ['15%', '20%'],
+    )
+    assert.match(
+      noteTerms!.conversions[0]!.interest,
+      /8% simple interest.*from 2026-01-15/,
+    )
+    assert.match(
+      noteTerms!.conversions[1]!.interest,
+      /12% simple interest.*from 2026-02-01 through 2027-02-01/,
+    )
+    assert.doesNotMatch(JSON.stringify(view), /A private ledger comment/)
+    assert.match(
+      agreementValues(pkg, note).get('interest')!,
+      /Conversion 1: 8%.*Conversion 2: 12%/,
+    )
+  })
+
+  test('discloses recorded terms even without a round trigger', () => {
+    const pkg = issue()
+    const note = noteOf(pkg)
+    const [trigger] = note.conversion_triggers
+    trigger.conversion_right.converts_to_future_round = false
+    assert.equal(roundTerms(note), undefined)
+    const values = agreementValues(pkg, note)
+    assert.equal(values.get('valuation_cap'), '$50,000,000.00')
+    assert.match(values.get('interest')!, /^8% simple interest/)
+  })
+
+  test('R-NOTE-1: a SAFE comment does not become a maturity term', () => {
+    const pkg = issue({ convertible_type: 'SAFE' })
+    const safe = noteOf(pkg)
+    const comment = 'Maturity date: 2026-01-15'
+    safe.comments = [comment]
+    assert.equal(isMaturityComment(safe, comment), false)
+    assert.equal(agreementValues(pkg, safe).has('maturity_date'), false)
+    const moved = correct({ date: '2026-02-01' }, pkg)
+    assert.deepEqual(moved.after.comments, [comment])
   })
 })

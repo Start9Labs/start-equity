@@ -7,6 +7,7 @@ import {
   type DraftValue,
 } from './draft.ts'
 import { optionStockClass } from './ledger.ts'
+import { DEFAULT_DAY_COUNT, noteInterestDescription } from './note.ts'
 import { isOptionType, type IsoDate } from './ocf/index.ts'
 import { withTransactions, type Package } from './package.ts'
 import { describeVestingTerms } from './terms.ts'
@@ -64,7 +65,9 @@ export function grantTerms(pkg: Package, v: DraftValue): GrantTerms {
           ? {
               convertible_type: 'NOTE',
               interest_rate: amount(v.interest_rate ?? ''),
-              day_count: v.day_count ?? 'ACTUAL_365',
+              ...(v.interest_rate && {
+                day_count: v.day_count ?? DEFAULT_DAY_COUNT,
+              }),
               maturity_date: v.maturity_date ?? '',
             }
           : { timing: v.timing }),
@@ -138,6 +141,7 @@ export function describeGrant(pkg: Package, id: string, v: DraftValue): string {
     warrant: 'Warrant',
   }
   const shares = value('quantity', '', ' shares')
+  const interest = noteInterestDescription(transactions[0], v.date)
   const vests = v.kind === 'stock' || v.kind === 'equity_compensation'
   return [
     value('holder_name'),
@@ -156,7 +160,7 @@ export function describeGrant(pkg: Package, id: string, v: DraftValue): string {
     value('valuation_cap', 'valuation cap '),
     value('discount', 'discount '),
     v.mfn && v.kind === 'convertible' && 'most favored nation',
-    values.get('interest') !== 'None' && value('interest'),
+    interest !== 'None' && interest,
     value('maturity_date', 'matures '),
     value('purchase_price', 'purchase price '),
     vests && value('vesting_schedule', 'vesting: '),

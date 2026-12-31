@@ -19,6 +19,7 @@ import {
   isOptionType,
   isTerminationType,
   DAY_COUNTS,
+  DEFAULT_DAY_COUNT,
   isNoteDraft,
   suggestedCustomId,
   withTransactions,
@@ -782,7 +783,7 @@ export class DraftForm {
     seniority: [this.initial.seniority],
     convertible_type: [this.initial.convertible_type ?? 'SAFE'],
     interest_rate: [this.initial.interest_rate ?? ''],
-    day_count: [this.initial.day_count ?? 'ACTUAL_365'],
+    day_count: [this.initial.day_count ?? DEFAULT_DAY_COUNT],
     maturity_date: [day(this.initial.maturity_date ?? '')],
     agreement_template: [this.initial.agreement_template ?? ''],
   })

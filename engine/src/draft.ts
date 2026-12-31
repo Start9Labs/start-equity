@@ -1,5 +1,5 @@
 import { isIsoDate, isPeriodType } from './dates.ts'
-import { dec, isUnsignedDecimal } from './decimal.ts'
+import { dec, isUnsignedDecimal, percentageProblem } from './decimal.ts'
 import {
   customIdTaken,
   draftDayWindows,
@@ -27,7 +27,9 @@ import {
   type VestingStart,
 } from './ocf/index.ts'
 import {
+  DEFAULT_DAY_COUNT,
   isDayCount,
+  maturityDateProblem,
   noteConversionTriggers,
   setMaturityDate,
   type DayCount,
@@ -127,7 +129,7 @@ export const emptyDraft = (
   seniority: '1',
   convertible_type: 'SAFE',
   interest_rate: '',
-  day_count: 'ACTUAL_365',
+  day_count: DEFAULT_DAY_COUNT,
   maturity_date: '',
   agreement_template: '',
   vesting_start: '',
@@ -157,7 +159,9 @@ export function isDraftValue(value: unknown): value is DraftValue {
       compensation_type === 'RSU' ||
       isSar(compensation_type)) &&
     (timing === 'PRE_MONEY' || timing === 'POST_MONEY') &&
-    [undefined, 'SAFE', 'NOTE'].includes(convertible_type as undefined) &&
+    (convertible_type === undefined ||
+      convertible_type === 'SAFE' ||
+      convertible_type === 'NOTE') &&
     (day_count === undefined || isDayCount(day_count)) &&
     Array.isArray(fields['windows']) &&
     fields['windows'].every(
@@ -333,25 +337,17 @@ export function draftFieldProblems(
     )
     check(
       'discount',
-      !!v.discount &&
-        !isUnsignedDecimal(v.discount) &&
-        'Discount (%) must be a number',
+      !!v.discount && (percentageProblem('Discount (%)', v.discount) ?? false),
     )
     if (isNoteDraft(v)) {
       check(
         'interest_rate',
         !!v.interest_rate &&
-          !isUnsignedDecimal(v.interest_rate) &&
-          'Interest rate (%) must be a number',
+          (percentageProblem('Interest rate (%)', v.interest_rate) ?? false),
       )
-      const matures = v.maturity_date ?? ''
       check(
         'maturity_date',
-        dateProblem('Maturity date', matures, false) ||
-          (!!matures &&
-            isIsoDate(v.date) &&
-            matures <= v.date &&
-            'Maturity date must be after the issue date'),
+        maturityDateProblem(v.date, v.maturity_date ?? '') ?? false,
       )
     }
   }
@@ -477,7 +473,7 @@ export function draftIssuance(
           ? noteConversionTriggers(securityId, {
               ...terms,
               from: v.date,
-              dayCount: v.day_count ?? 'ACTUAL_365',
+              dayCount: v.day_count ?? DEFAULT_DAY_COUNT,
               ...(v.interest_rate && {
                 rate: dec(v.interest_rate).div(100).toFixed(),
               }),

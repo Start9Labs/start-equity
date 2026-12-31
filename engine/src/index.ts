@@ -26,8 +26,8 @@ export {
 } from './dates.ts'
 export {
   DAY_COUNTS,
+  DEFAULT_DAY_COUNT,
   isMaturityComment,
-  unusualInterest,
   type DayCount,
 } from './note.ts'
 export {

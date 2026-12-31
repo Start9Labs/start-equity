@@ -180,6 +180,46 @@ describe('security lifecycle', () => {
     )
   })
 
+  test('R-NOTE-3: a form without note fields cannot replace or issue the reviewed note draft', async () => {
+    const admin = await signIn('admin')
+    const basedOn = await latestSeq(admin)
+    const draft: DraftValue = {
+      ...emptyDraft('convertible', 'USD'),
+      convertible_type: 'NOTE',
+      stakeholder_id: 'sh-dev',
+      date: '2025-07-01',
+      price: '100000',
+      interest_rate: '8',
+      maturity_date: '2028-07-01',
+    }
+    const save = (fields: DraftValue, revision: number | null) =>
+      call('PUT', '/drafts/note', { basedOn, fields, revision }, admin)
+    const issue = (fields: DraftValue, revision: number) =>
+      call('POST', '/drafts/note/issue', { basedOn, fields, revision }, admin)
+    assert.equal((await save(draft, null)).status, 204)
+    const [saved] = await listDrafts(admin)
+    assert.equal(saved.problem, null)
+    const {
+      convertible_type,
+      interest_rate: _,
+      day_count: __,
+      maturity_date: ___,
+      ...legacy
+    } = draft
+    for (const fields of [legacy, { ...legacy, convertible_type }]) {
+      for (const submit of [save, issue]) {
+        const result = await submit(fields, saved.revision)
+        assert.equal(result.status, 409)
+        assert.match((await result.json()).error, /Reload this draft/)
+      }
+    }
+    assert.deepEqual((await listDrafts(admin))[0], saved)
+    assert.equal(await latestSeq(admin), basedOn)
+    const issued = await issue(draft, saved.revision)
+    assert.equal(issued.status, 200)
+    assert.equal((await issued.json()).transactions[0].convertible_type, 'NOTE')
+  })
+
   test('an append the engine cannot fold is refused, and nothing is saved', async () => {
     const admin = await signIn('admin')
     const basedOn = await latestSeq(admin)

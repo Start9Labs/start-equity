@@ -17,7 +17,6 @@ import {
   isIsoDisqualificationComment,
   DAY_COUNTS,
   isMaturityComment,
-  unusualInterest,
   type DayCount,
   isReversible,
   isSar,
@@ -25,7 +24,6 @@ import {
   MODIFICATION_REASONS,
   recordedConditions,
   type DocumentTarget,
-  type SecurityIssuance,
   type SecurityTransaction,
   type SecurityView,
 } from '@start-equity/engine'
@@ -752,9 +750,14 @@ export default class SecurityDetail {
     const issuance = this.service
       .snapshot()
       ?.securities.get(security.id)?.issuance
+    const fields = issuance ? issuanceFields(issuance) : []
     const groups = issuance
-      ? this.issuanceRows(issuance, security)
+      ? this.issuanceRows(fields, security)
       : this.holderRows(security)
+    if (security.noteTerms) {
+      const terms = (groups.Terms ??= [])
+      terms.push(...noteRows(security.noteTerms, fields))
+    }
     const identity = (groups.Security ??= [])
     if (
       !identity.some(
@@ -785,10 +788,9 @@ export default class SecurityDetail {
   })
 
   private issuanceRows(
-    issuance: SecurityIssuance,
+    fields: readonly Field[],
     security: SecurityView,
   ): GroupRows {
-    const fields = issuanceFields(issuance)
     const groups: GroupRows = {}
     if (
       security.stockClassId &&
@@ -811,10 +813,6 @@ export default class SecurityDetail {
       } else {
         rows.push(this.issuanceRow(field, security))
       }
-    }
-    const interest = unusualInterest(issuance)
-    if (interest) {
-      ;(groups.Terms ??= []).push({ label: 'Interest', value: interest })
     }
     return groups
   }
@@ -1123,6 +1121,46 @@ export default class SecurityDetail {
   }
 }
 
+function noteRows(
+  {
+    maturityDate,
+    seniority,
+    conversions,
+  }: NonNullable<SecurityView['noteTerms']>,
+  fields: readonly Field[],
+): InfoRow[] {
+  const shown = new Set(fields.map(f => f.key))
+  const row = (
+    key: string,
+    label: string,
+    value: string | undefined,
+    suffix = '',
+  ) =>
+    shown.has(key) || value === undefined
+      ? []
+      : [{ key: key + suffix, label: label + suffix, value }]
+  return [
+    ...row('seniority', 'Seniority', String(seniority)),
+    ...row('maturity_date', 'Maturity date', maturityDate),
+    ...conversions.flatMap(c => {
+      const suffix = conversions.length > 1 ? ` (conversion ${c.position})` : ''
+      return [
+        ...row('cap', 'Valuation cap', c.cap && formatMoney(c.cap), suffix),
+        ...row('discount', 'Discount', c.discount, suffix),
+        ...row(
+          'mfn',
+          'Most favored nation',
+          c.mfn === undefined ? undefined : c.mfn ? 'Yes' : 'No',
+          suffix,
+        ),
+        ...(shown.has('interest_rate')
+          ? row('accrual_start', 'Accrual starts', c.accrualStart, suffix)
+          : row('interest', 'Interest', c.interest, suffix)),
+      ]
+    }),
+  ]
+}
+
 function figureRows(security: SecurityView): InfoRow[] {
   const { currency, exerciseTerms, price } = security
   const counters = [
@@ -1176,7 +1214,7 @@ function detailsOf(tx: SecurityTransaction): string {
       ? `Condition ${tx.vesting_condition_id}`
       : undefined,
     ...(tx.comments ?? []).filter(
-      c => !isIsoDisqualificationComment(c) && !isMaturityComment(c),
+      c => !isIsoDisqualificationComment(c) && !isMaturityComment(tx, c),
     ),
   ]
     .filter(Boolean)

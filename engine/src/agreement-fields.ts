@@ -20,9 +20,9 @@ import {
   type SecurityIssuance,
   type Stakeholder,
 } from './ocf/index.ts'
-import { describeInterest, maturityDate } from './note.ts'
+import { maturityDate, noteInterestDescription } from './note.ts'
 import type { Package } from './package.ts'
-import { roundTerms } from './round.ts'
+import { disclosedConversionTerms } from './round.ts'
 import { describeVestingTerms } from './terms.ts'
 import {
   securityVestingTransactions,
@@ -316,20 +316,16 @@ function kindValues(
     }
   }
   if (issuance.object_type === 'TX_CONVERTIBLE_ISSUANCE') {
-    const recorded = roundTerms(issuance)
-    const mechanism = recorded?.mechanism
+    const { mechanism, terms } = disclosedConversionTerms(issuance)
     return {
       investment_amount: money(issuance.investment_amount),
-      safe_type: recorded?.terms && CONVERTIBLE_TERM_LABELS[recorded.terms],
+      safe_type: terms && CONVERTIBLE_TERM_LABELS[terms],
       valuation_cap: money(mechanism?.conversion_valuation_cap),
       discount:
         mechanism?.conversion_discount &&
         `${quantity(dec(mechanism.conversion_discount).mul(100).toFixed())}%`,
       most_favored_nation: mechanism && yesNo(mechanism.conversion_mfn),
-      interest:
-        mechanism?.type === 'CONVERTIBLE_NOTE_CONVERSION'
-          ? describeInterest(mechanism)
-          : undefined,
+      interest: noteInterestDescription(issuance),
       maturity_date: date(maturityDate(issuance)),
     }
   }
