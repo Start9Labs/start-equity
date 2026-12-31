@@ -337,8 +337,12 @@ export abstract class ApiService {
     asOf: IsoDate,
     signal: AbortSignal,
   ): Promise<MyEquity | null>
-  /** Saves the package as the cap table's next version. */
-  abstract savePackage(pkg: Package, note: string): Promise<{ seq: number }>
+  /** Imports at the observed version; null requires no saved cap table. */
+  abstract savePackage(
+    pkg: Package,
+    note: string,
+    basedOn: number | null,
+  ): Promise<{ seq: number }>
   /** Saves transactions after the latest version; refuses a stale version. */
   abstract append(
     basedOn: number,
@@ -637,8 +641,12 @@ export class LiveApiService implements ApiService {
     )
   }
 
-  savePackage(pkg: Package, note: string): Promise<{ seq: number }> {
-    return this.call('PUT', '/_api/package', { package: pkg, note })
+  savePackage(
+    pkg: Package,
+    note: string,
+    basedOn: number | null,
+  ): Promise<{ seq: number }> {
+    return this.call('PUT', '/_api/package', { package: pkg, note, basedOn })
   }
 
   append(

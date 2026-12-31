@@ -80,8 +80,10 @@ async function fixture(t: TestContext) {
     const { seq } = (await saved.json()) as { seq: number }
     return seq
   }
-  const replace = (next: Package) =>
-    call('PUT', '/package', { package: next, note: 'Imported' }).then(seqOf)
+  const replace = (next: Package, basedOn: number | null) =>
+    call('PUT', '/package', { package: next, note: 'Imported', basedOn }).then(
+      seqOf,
+    )
   const link = async (packageSeq: number, email = HOLDER) => {
     const invited = await call('POST', '/users', {
       email,
@@ -100,7 +102,7 @@ async function fixture(t: TestContext) {
     }).then(seqOf)
   const remind = (securityId: string, basedOn: number) =>
     call('POST', `/securities/${securityId}/acceptance-reminder`, { basedOn })
-  const seq = await replace(pkg)
+  const seq = await replace(pkg, null)
   await link(seq)
   return { seq, mail, call, replace, link, append, remind }
 }
@@ -187,7 +189,7 @@ test('a stale reminder cannot address the replacement cap table', async t => {
   const { seq, mail, append, replace, link, remind } = await fixture(t)
   const { transactions, securityId } = transfer()
   const issued = await append(seq, transactions)
-  const replacement = await replace(withTransactions(pkg, transactions))
+  const replacement = await replace(withTransactions(pkg, transactions), issued)
   await link(replacement, 'new-holder@example.com')
 
   assert.equal((await remind(securityId, issued)).status, 409)

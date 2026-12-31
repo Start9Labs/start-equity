@@ -1207,6 +1207,7 @@ describe('signing agreements', () => {
     const replacement = await call('PUT', '/package', {
       package: referenceCompany,
       note: 'Reimported',
+      basedOn: prior,
     })
     await done(replacement)
     const { seq } = (await replacement.json()) as { seq: number }

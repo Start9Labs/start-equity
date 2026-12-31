@@ -150,10 +150,12 @@ describe('option terms', () => {
 
   test('R-PLAN-10: an apply needs a reviewed date and the same non-empty windows, even at the same ledger version', async () => {
     const admin = await signIn('admin')
+    const current = await call('GET', '/package', undefined, admin)
+    const { seq: basedOn } = await current.json()
     const imported = await call(
       'PUT',
       '/package',
-      { package: withoutWindows, note: 'Imported' },
+      { package: withoutWindows, note: 'Imported', basedOn },
       admin,
     )
     const { seq } = (await imported.json()) as { seq: number }

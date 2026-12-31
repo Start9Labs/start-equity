@@ -430,7 +430,7 @@ describe('accounts', () => {
     const saved = await call(
       'PUT',
       '/package',
-      { package: replacement, note: 'Reimported' },
+      { package: replacement, note: 'Reimported', basedOn: packageSeq },
       admin,
     )
     assert.equal(saved.status, 200)

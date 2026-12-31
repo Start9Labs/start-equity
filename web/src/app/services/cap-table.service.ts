@@ -309,21 +309,13 @@ export class CapTableService {
     basedOn: number | null,
     values: Record<string, string>,
   ): Promise<void> {
-    if (basedOn === null) {
-      const { seq } = await this.api.saveObject(kind, id, basedOn, values)
-      this.acceptReplacement(
-        saveObject(NO_COMPANY, kind, id, values).package,
-        seq,
-      )
-      return
-    }
-    const ledger = this.loadedLedger(basedOn)
+    const base =
+      basedOn === null ? NO_COMPANY : this.loadedLedger(basedOn).package
     const { seq } = await this.api.saveObject(kind, id, basedOn, values)
-    if (seq > (this.packageSeq() ?? 0))
-      this.acceptPackage(
-        saveObject(ledger.package, kind, id, values).package,
-        seq,
-      )
+    if (seq <= (this.packageSeq() ?? 0)) return
+    const next = saveObject(base, kind, id, values).package
+    if (basedOn === null) this.acceptReplacement(next, seq)
+    else this.acceptPackage(next, seq)
   }
 
   /** Reverses a removal only on the version where the admin opened it. */

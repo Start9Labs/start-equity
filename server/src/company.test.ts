@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import type { AddressInfo } from 'node:net'
 import { test } from 'node:test'
+import { referenceCompany } from '@start-equity/engine/fixture/reference-company'
 import { createApp } from './app.ts'
 import { setUser } from './auth.ts'
 import { openDatabase } from './db.ts'
@@ -36,11 +37,28 @@ test('an admin creates the company once, and builds on it', async t => {
       body: await res.json(),
     }
   }
-  const signIn = async (username: string) =>
-    (await call('POST', '/session', { username, password })).cookie
+  const signIn = async (username: string) => {
+    const { status, cookie } = await call('POST', '/session', {
+      username,
+      password,
+    })
+    assert.equal(status, 200)
+    assert.ok(cookie)
+    return cookie
+  }
   const admin = await signIn('admin')
+  const importer = await signIn('admin')
   const create = (kind: string, basedOn: unknown, cookie = admin) =>
     call('PUT', `/objects/${kind}/new-1`, { basedOn, values }, cookie)
+  const importFrom = (basedOn?: number | null) =>
+    call(
+      'PUT',
+      '/package',
+      { package: referenceCompany, note: 'Imported', basedOn },
+      importer,
+    )
+  const observed = await call('GET', '/package', undefined, importer)
+  assert.equal(observed.body.seq, null)
 
   assert.equal(
     (await create('issuer', null, await signIn('viewer'))).status,
@@ -51,8 +69,11 @@ test('an admin creates the company once, and builds on it', async t => {
   const created = await create('issuer', null)
   assert.equal(created.status, 200)
   assert.equal((await create('issuer', null)).status, 409)
+  assert.equal((await importFrom(observed.body.seq)).status, 409)
+  assert.equal((await importFrom()).status, 409)
 
   const { body } = await call('GET', '/package', undefined, admin)
+  assert.equal(body.seq, created.body.seq)
   assert.equal(body.lineage, created.body.seq)
   assert.equal(body.package.issuer.legal_name, 'New Co')
 
@@ -66,4 +87,6 @@ test('an admin creates the company once, and builds on it', async t => {
     admin,
   )
   assert.equal(added.status, 200)
+  assert.equal((await importFrom(created.body.seq)).status, 409)
+  assert.equal((await importFrom(added.body.seq)).status, 200)
 })

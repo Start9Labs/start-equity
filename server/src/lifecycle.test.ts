@@ -328,7 +328,11 @@ describe('security lifecycle', () => {
         await call(
           'PUT',
           '/package',
-          { package: referenceCompany, note: 'Imported again' },
+          {
+            package: referenceCompany,
+            note: 'Imported again',
+            basedOn: oldVersion,
+          },
           admin,
         )
       ).status,
@@ -373,7 +377,11 @@ describe('security lifecycle', () => {
     const imported = await call(
       'PUT',
       '/package',
-      { package: referenceCompany, note: 'Imported' },
+      {
+        package: referenceCompany,
+        note: 'Imported',
+        basedOn: await latestSeq(admin),
+      },
       admin,
     )
     assert.equal(imported.status, 200)
@@ -425,7 +433,11 @@ describe('security lifecycle', () => {
     const imported = await call(
       'PUT',
       '/package',
-      { package: referenceCompany, note: 'Imported' },
+      {
+        package: referenceCompany,
+        note: 'Imported',
+        basedOn: await latestSeq(admin),
+      },
       admin,
     )
     assert.equal(imported.status, 200)

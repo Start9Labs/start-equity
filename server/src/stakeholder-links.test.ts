@@ -276,7 +276,7 @@ describe('linking any account to a stakeholder', () => {
     const replacement = await call(
       'PUT',
       '/package',
-      { package: referenceCompany, note: 'Again' },
+      { package: referenceCompany, note: 'Again', basedOn: prior.seq },
       admin,
     )
     assert.equal(replacement.status, 200)

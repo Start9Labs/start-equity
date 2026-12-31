@@ -43,11 +43,16 @@ const signIn = async (username: string) => {
   return { cookie: res.headers.get('set-cookie')!.split(';')[0]! }
 }
 
-const replace = async (admin: { cookie: string }) => {
+const replace = async (
+  admin: { cookie: string },
+  pkg: Package = referenceCompany,
+) => {
+  const current = await call('GET', '/package', undefined, admin)
+  const { seq: basedOn } = await current.json()
   const response = await call(
     'PUT',
     '/package',
-    { package: referenceCompany, note: 'Imported' },
+    { package: pkg, note: 'Imported', basedOn },
     admin,
   )
   assert.equal(response.status, 200)
@@ -215,14 +220,7 @@ const seedModel: RoundModel = {
 describe('closing a pro forma', () => {
   test('records the round once, at the observed version, and takes later closings', async () => {
     const admin = await signIn('admin')
-    const imported = await call(
-      'PUT',
-      '/package',
-      { package: beforeSeed, note: 'Imported' },
-      admin,
-    )
-    assert.equal(imported.status, 200)
-    const basedOn = ((await imported.json()) as { seq: number }).seq
+    const basedOn = await replace(admin, beforeSeed)
     const created = await call(
       'POST',
       '/rounds',

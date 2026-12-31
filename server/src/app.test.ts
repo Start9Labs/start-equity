@@ -45,6 +45,12 @@ const signedIn = async (username: string) => {
   return { cookie: cookie.split(';')[0]! }
 }
 
+const packageSeq = async (auth: { cookie: string }): Promise<number | null> => {
+  const current = await call('GET', '/package', undefined, auth)
+  const { seq } = await current.json()
+  return seq
+}
+
 describe('api', () => {
   test('health needs no session; the package does', async () => {
     assert.equal((await call('GET', '/health')).status, 200)
@@ -87,13 +93,21 @@ describe('api', () => {
 
   test('an old Pulley tab cannot replace the current cap table', async () => {
     const auth = await signedIn('admin')
-    const replacement = { package: referenceCompany, note: 'Imported' }
+    const replacement = {
+      package: referenceCompany,
+      note: 'Imported',
+      basedOn: await packageSeq(auth),
+    }
     const save = (body: unknown) => call('PUT', '/package', body, auth)
     const saved = await save(replacement)
     assert.equal(saved.status, 200)
     const { seq } = await saved.json()
 
-    const legacy = await save({ ...replacement, importRevision: 1 })
+    const legacy = await save({
+      ...replacement,
+      basedOn: seq,
+      importRevision: 1,
+    })
     assert.equal(legacy.status, 400)
     const current = await call('GET', '/package', undefined, auth)
     assert.equal((await current.json()).seq, seq)
@@ -121,6 +135,7 @@ describe('api', () => {
       {
         package: { ...referenceCompany, stakeholders: [nameless, ...rest] },
         note: 'x',
+        basedOn: await packageSeq(auth),
       },
       auth,
     )
@@ -139,6 +154,7 @@ describe('api', () => {
       {
         package: { ...referenceCompany, documents: [referenceCompany.issuer] },
         note: 'x',
+        basedOn: await packageSeq(auth),
       },
       auth,
     )
@@ -151,7 +167,7 @@ describe('api', () => {
 
   test('an issuer authorized shares adjustment saves, and an object its file cannot hold does not', async () => {
     const auth = await signedIn('admin')
-    const save = (transactions: unknown[]) =>
+    const save = async (transactions: unknown[]) =>
       call(
         'PUT',
         '/package',
@@ -161,6 +177,7 @@ describe('api', () => {
             transactions: [...referenceCompany.transactions, ...transactions],
           },
           note: 'x',
+          basedOn: await packageSeq(auth),
         },
         auth,
       )
@@ -187,7 +204,11 @@ describe('api', () => {
     const saved = await call(
       'PUT',
       '/package',
-      { package: referenceCompany, note: 'Imported' },
+      {
+        package: referenceCompany,
+        note: 'Imported',
+        basedOn: await packageSeq(auth),
+      },
       auth,
     )
     assert.equal(saved.status, 200)
@@ -242,6 +263,7 @@ describe('api', () => {
           transactions: [...referenceCompany.transactions, transaction],
         },
         note: 'x',
+        basedOn: await packageSeq(auth),
       },
       auth,
     )
@@ -264,7 +286,7 @@ describe('api', () => {
     const res = await call(
       'PUT',
       '/package',
-      { package: broken, note: 'x' },
+      { package: broken, note: 'x', basedOn: await packageSeq(auth) },
       auth,
     )
     assert.equal(res.status, 422)

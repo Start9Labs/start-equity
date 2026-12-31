@@ -605,7 +605,12 @@ test('replacing the cap table ends an open consent', async t => {
   await f.save('a', option)
   await f.consent(['a'], f.byTemplate)
   await eventually(async () => assert.equal(f.sent.size, 1))
-  await f.call('PUT', '/package', { package: referenceCompany, note: 'again' })
+  const { seq: basedOn } = await f.call('GET', '/package')
+  await f.call('PUT', '/package', {
+    package: referenceCompany,
+    note: 'again',
+    basedOn,
+  })
   await eventually(async () =>
     assert.equal(f.sent.get('doc1')!.status.state, 'declined'),
   )
