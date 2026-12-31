@@ -39,6 +39,7 @@ import {
   OCF_COLLECTIONS,
   objectName,
   reverseRemoval,
+  reverseTermination,
   removeVestingSchedule,
   saveObject,
   snapshot,
@@ -48,6 +49,7 @@ import {
   type Document,
   type DraftValue,
   type IsoTermination,
+  type FieldChange,
   type Package,
   type SecurityIssuance,
   type Transaction,
@@ -2854,20 +2856,19 @@ export function createApp(
         const name =
           row.package.stakeholders.find(s => s.id === id)?.name.legal_name ?? id
         const summary = `Terminated ${name} on ${date} (${TERMINATION_TYPES[type].toLowerCase()})`
+        const [status, ...removals] = done.transactions
         const { seq } = commitAppend(req, row.lineage, record => {
           const saved = saveAppend(
             done.package,
-            done.transactions.filter(
-              tx => tx.object_type !== 'CE_STAKEHOLDER_STATUS',
-            ),
+            removals,
             summary,
             user,
             record,
           )
           db.prepare(
-            `INSERT INTO termination (stakeholder_id, lineage, date, type, package_seq, recorded_by)
-             VALUES (?, ?, ?, ?, ?, ?)`,
-          ).run(id, row.lineage, date, type, saved.seq, user.id)
+            `INSERT INTO termination (stakeholder_id, lineage, date, type, package_seq, recorded_by, event_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          ).run(id, row.lineage, date, type, saved.seq, user.id, status.id)
           record(user, {
             action: 'stakeholder.terminated',
             subject: `stakeholder:${id}`,
@@ -2879,6 +2880,89 @@ export function createApp(
           return saved
         })
         res.json({ seq, package: done.package })
+      },
+    )
+    .post(
+      '/_api/stakeholders/:id/termination/reversal',
+      authenticate,
+      admin,
+      (req, res) => {
+        const { basedOn, transactionId, reason } = req.body ?? {}
+        if (
+          typeof transactionId !== 'string' ||
+          typeof reason !== 'string' ||
+          !reason.trim()
+        ) {
+          res.status(400).json({
+            error: 'Expected the termination to reverse and a reason',
+          })
+          return
+        }
+        const row = observedVersion(basedOn, res)
+        if (!row) return
+        const id = String(req.params['id'])
+        const stored = db
+          .prepare(
+            `SELECT t.id, CASE WHEN NOT EXISTS (
+               SELECT 1 FROM audit_log e, json_each(e.changes) field
+               WHERE e.subject = a.subject AND e.action = 'object.edited'
+                 AND e.package_seq > t.package_seq
+                 AND json_extract(field.value, '$.key') = 'current_relationship'
+             ) THEN a.changes END AS changes
+             FROM termination t LEFT JOIN audit_log a
+               ON a.package_seq = t.package_seq AND a.action = 'stakeholder.terminated'
+               AND a.subject = 'stakeholder:' || t.stakeholder_id
+             WHERE t.lineage = ? AND t.stakeholder_id = ? AND t.event_id = ?`,
+          )
+          .get(row.lineage, id, transactionId) as
+          { id: number; changes: string | null } | undefined
+        const changes = JSON.parse(stored?.changes ?? '[]') as FieldChange[]
+        const relationship = changes.find(
+          change => change.key === 'current_relationship',
+        )
+        let reversed: ReturnType<typeof reverseTermination>
+        try {
+          reversed = reverseTermination(
+            row.package,
+            id,
+            transactionId,
+            relationship,
+          )
+        } catch (error) {
+          if (!(error instanceof EngineError)) throw error
+          res.status(422).json({ error: error.message })
+          return
+        }
+        const problem = ledgerChangeProblem(
+          row.package,
+          reversed.package,
+          utcToday(),
+        )
+        if (problem !== undefined) {
+          res.status(422).json({ error: problem })
+          return
+        }
+        const { user } = req as Authed
+        const name =
+          row.package.stakeholders.find(s => s.id === id)?.name.legal_name ?? id
+        const note = `Reversed the termination of ${name} on ${reversed.termination.date}: ${reason.trim()}`
+        const seq = audit.write(record => {
+          const seq = saveVersion(reversed.package, note, user.id, false)
+          if (stored) {
+            db.prepare('DELETE FROM termination WHERE id = ?').run(stored.id)
+          }
+          record(user, {
+            action: 'stakeholder.termination_reversed',
+            subject: `stakeholder:${id}`,
+            label: name,
+            note,
+            before: reversed.removed,
+            ...(reversed.relationship && { changes: [reversed.relationship] }),
+            packageSeq: seq,
+          })
+          return seq
+        })
+        res.json({ seq, package: reversed.package })
       },
     )
     .get('/_api/stakeholders/:id/iso', authenticate, (req, res) => {

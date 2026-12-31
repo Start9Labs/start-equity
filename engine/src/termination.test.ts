@@ -3,7 +3,9 @@ import { describe, test } from 'node:test'
 import { exercisable, exercise } from './exercise.ts'
 import { referenceCompany } from './fixture/reference-company.ts'
 import { snapshot, validateLedger } from './ledger.ts'
+import { readOcf, writeOcf } from './ocf/files.ts'
 import {
+  isAwardCancellation,
   isIssuance,
   isOption,
   type EquityCompensationIssuance,
@@ -16,13 +18,16 @@ import {
   withTransactions,
   type Package,
 } from './package.ts'
-import { cancellation, transferStock } from './record.ts'
+import { saveObject } from './objects.ts'
+import { cancellation, reverseRemoval, transferStock } from './record.ts'
 import {
   expiredOptions,
   expireOptions,
   formerRelationship,
+  reverseTermination,
   terminate,
 } from './termination.ts'
+import { recordedTerminations } from './windows.ts'
 
 const ids = () => {
   let n = 0
@@ -152,15 +157,15 @@ describe('terminating a stakeholder', () => {
         quantity: '50000',
       },
     ])
-    assert.deepEqual(done.transactions, [
-      {
-        id: 'new-1',
-        object_type: 'CE_STAKEHOLDER_STATUS',
-        date: '2024-06-01',
-        stakeholder_id: 'sh-cleo',
-        new_status: 'TERMINATION_VOLUNTARY_OTHER',
-      },
-    ])
+    const [status, ...removals] = done.transactions
+    assert.deepEqual(removals, [])
+    assert.partialDeepStrictEqual(status, {
+      id: 'new-1',
+      object_type: 'CE_STAKEHOLDER_STATUS',
+      date: '2024-06-01',
+      stakeholder_id: 'sh-cleo',
+      new_status: 'TERMINATION_VOLUNTARY_OTHER',
+    })
     assertValidOcf(done.package)
     assert.equal(
       snapshot(done.package, '2025-01-01')
@@ -388,5 +393,147 @@ describe('expired options', () => {
       '59000',
     )
     assert.equal(settled.securities.get('sec-opt-4')!.status, 'cancelled')
+  })
+})
+
+describe('R-TERM-8: reversing a termination', () => {
+  const terminated = terminate(
+    referenceCompany,
+    'sh-dev',
+    voluntary,
+    today,
+    ids(),
+  )
+  const [status] = terminated.transactions
+  const cancelled = terminated.transactions.find(isAwardCancellation)!
+  const sameDayCancellation = (pkg: Package, quantity: string) =>
+    withTransactions(
+      pkg,
+      cancellation(
+        pkg,
+        cancelled.security_id,
+        {
+          date: status.date,
+          quantity,
+          reason: cancelled.reason_text!,
+          returnToPool: true,
+        },
+        () => 'independent-cancellation',
+      ),
+    )
+  const reverse = (pkg: Package, relationship = terminated.relationship) =>
+    reverseTermination(pkg, 'sh-dev', status.id, relationship)
+
+  test('leaves the ledger as it was before', () => {
+    const { package: pkg, removed, relationship } = reverse(terminated.package)
+    assert.deepEqual(pkg, referenceCompany)
+    assert.deepEqual(
+      new Set(removed.map(tx => tx.id)),
+      new Set(terminated.transactions.map(tx => tx.id)),
+    )
+    assert.equal(relationship?.after, 'EMPLOYEE')
+    assert.deepEqual(recordedTerminations(pkg.transactions, 'sh-dev'), [])
+  })
+
+  test('round-trips ownership through an OCF export', () => {
+    const imported = readOcf(
+      writeOcf(terminated.package, {
+        asOf: today,
+        generatedAt: `${today}T00:00:00Z`,
+      }),
+    ).package
+    const { package: pkg } = reverseTermination(imported, 'sh-dev', status.id)
+    assert.deepEqual(pkg.transactions, referenceCompany.transactions)
+    assert.deepEqual(pkg.stakeholders, imported.stakeholders)
+  })
+
+  test('keeps an earlier same-day cancellation with the same reason', () => {
+    const before = sameDayCancellation(referenceCompany, cancelled.quantity)
+    const done = terminate(
+      before,
+      'sh-dev',
+      { ...voluntary, relationship: '' },
+      today,
+      ids(),
+    )
+    assert.deepEqual(
+      reverseTermination(done.package, 'sh-dev', done.transactions[0].id)
+        .package,
+      before,
+    )
+  })
+
+  test('refuses a later same-day cancellation even with the same reason', () => {
+    refuses(
+      () => reverse(sameDayCancellation(terminated.package, '1')),
+      /Reverse the cancellation of OPT-1 on 2025-07-01 first/,
+    )
+  })
+
+  test('refuses to guess ownership for an unlinked imported status', () => {
+    const unlinked = {
+      ...terminated.package,
+      transactions: terminated.package.transactions.map(tx => {
+        if (tx.id !== status.id && tx.id !== cancelled.id) return tx
+        const copy = { ...tx }
+        delete copy.comments
+        return copy
+      }),
+    }
+    refuses(
+      () => reverse(unlinked),
+      /does not identify whether the cancellation/,
+    )
+  })
+
+  test('keeps a relationship changed since', () => {
+    const { package: moved } = saveObject(
+      terminated.package,
+      'stakeholder',
+      'sh-dev',
+      { current_relationship: 'ADVISOR' },
+    )
+    const { package: pkg, relationship } = reverse(moved)
+    assert.equal(relationship, undefined)
+    assert.equal(
+      pkg.stakeholders.find(s => s.id === 'sh-dev')?.current_relationship,
+      'ADVISOR',
+    )
+  })
+
+  test('restores vesting when its cancellation was already reversed', () => {
+    const { package: pkg } = reverse(
+      reverseRemoval(terminated.package, cancelled.id).package,
+    )
+    assert.deepEqual(pkg, referenceCompany)
+  })
+
+  test('refuses until what was recorded after it is reversed', () => {
+    let n = 0
+    const [expiry] = expireOptions(
+      terminated.package,
+      today,
+      () => `expiry-${++n}`,
+    )
+    assert.ok(expiry && 'transactions' in expiry)
+    refuses(
+      () => reverse(withTransactions(terminated.package, expiry.transactions)),
+      /Reverse the cancellation of OPT-1 on 2025-09-30 first/,
+    )
+    const again = terminate(
+      terminated.package,
+      'sh-dev',
+      { ...voluntary, date: '2025-08-01', relationship: '' },
+      today,
+      () => 'later',
+    )
+    refuses(
+      () => reverse(again.package),
+      /Reverse the termination of 2025-08-01 first/,
+    )
+    refuses(
+      () => reverseTermination(terminated.package, 'sh-founder', status.id),
+      /No such termination/,
+    )
   })
 })

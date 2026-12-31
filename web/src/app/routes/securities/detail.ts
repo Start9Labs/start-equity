@@ -15,6 +15,7 @@ import {
   conversionTarget,
   dec,
   isIsoDisqualificationComment,
+  isTerminationLink,
   DAY_COUNTS,
   isMaturityComment,
   type DayCount,
@@ -1214,7 +1215,10 @@ function detailsOf(tx: SecurityTransaction): string {
       ? `Condition ${tx.vesting_condition_id}`
       : undefined,
     ...(tx.comments ?? []).filter(
-      c => !isIsoDisqualificationComment(c) && !isMaturityComment(tx, c),
+      c =>
+        !isIsoDisqualificationComment(c) &&
+        !isMaturityComment(tx, c) &&
+        !isTerminationLink(c),
     ),
   ]
     .filter(Boolean)

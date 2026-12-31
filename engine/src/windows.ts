@@ -123,25 +123,32 @@ export const windowsValue = (windows: readonly TerminationWindow[]): string =>
       .sort((a, b) => ORDER.indexOf(a.reason) - ORDER.indexOf(b.reason)),
   )
 
+/** A stakeholder's terminations in package order, named by status transaction ID. */
+export const recordedTerminations = (
+  transactions: readonly Transaction[],
+  stakeholderId: string,
+): (HolderTermination & { id: string })[] =>
+  transactions.flatMap(tx => {
+    if (
+      tx.object_type !== 'CE_STAKEHOLDER_STATUS' ||
+      tx.stakeholder_id !== stakeholderId
+    ) {
+      return []
+    }
+    const type = terminationReason(tx.new_status)
+    return type ? [{ id: tx.id, date: tx.date, type }] : []
+  })
+
 /** A stakeholder's recorded terminations in date order, optionally since a date. */
 export const holderTerminations = (
   transactions: readonly Transaction[],
   stakeholderId: string,
   from?: IsoDate,
 ): HolderTermination[] =>
-  transactions
-    .flatMap(tx => {
-      if (
-        tx.object_type !== 'CE_STAKEHOLDER_STATUS' ||
-        tx.stakeholder_id !== stakeholderId ||
-        (from !== undefined && tx.date < from)
-      ) {
-        return []
-      }
-      const type = terminationReason(tx.new_status)
-      return type ? [{ date: tx.date, type }] : []
-    })
+  recordedTerminations(transactions, stakeholderId)
+    .filter(t => from === undefined || t.date >= from)
     .sort((a, b) => a.date.localeCompare(b.date))
+    .map(({ date, type }) => ({ date, type }))
 
 /** The end of the window the grant gives one termination, if it gives one (R-TERM-4, R-TERM-5). */
 export function terminationWindowEnd(

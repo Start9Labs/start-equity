@@ -443,6 +443,13 @@ export abstract class ApiService {
     basedOn: number,
     input: TerminationInput,
   ): Promise<CapTableVersion>
+  /** Takes a termination, and the cancellations it recorded, off the ledger at `basedOn`. */
+  abstract reverseTermination(
+    stakeholderId: string,
+    basedOn: number,
+    transactionId: string,
+    reason: string,
+  ): Promise<CapTableVersion>
   abstract setRepurchaseTerms(
     subject: RepurchaseTermsSubject,
     id: string,
@@ -861,6 +868,19 @@ export class LiveApiService implements ApiService {
       'POST',
       `/_api/stakeholders/${encodeURIComponent(stakeholderId)}/termination`,
       { basedOn, ...input },
+    )
+  }
+
+  reverseTermination(
+    stakeholderId: string,
+    basedOn: number,
+    transactionId: string,
+    reason: string,
+  ): Promise<CapTableVersion> {
+    return this.call(
+      'POST',
+      `/_api/stakeholders/${encodeURIComponent(stakeholderId)}/termination/reversal`,
+      { basedOn, transactionId, reason },
     )
   }
 

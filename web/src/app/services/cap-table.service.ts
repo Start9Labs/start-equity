@@ -505,6 +505,23 @@ export class CapTableService {
     if (seq > (this.packageSeq() ?? 0)) this.acceptPackage(pkg, seq)
   }
 
+  /** Reverses a termination at the version its dialog opened on. */
+  async reverseTermination(
+    stakeholderId: string,
+    basedOn: number,
+    transactionId: string,
+    reason: string,
+  ): Promise<void> {
+    this.loadedLedger(basedOn)
+    const { package: pkg, seq } = await this.api.reverseTermination(
+      stakeholderId,
+      basedOn,
+      transactionId,
+      reason,
+    )
+    if (seq > (this.packageSeq() ?? 0)) this.acceptPackage(pkg, seq)
+  }
+
   async saveRepurchaseTerms(
     subject: RepurchaseTermsSubject,
     id: string,

@@ -503,6 +503,22 @@ cancellation that leaves the ledger invalid becomes a problem for that grant
 alone. A recorded expiry stands until it is reversed (R-APPEND-9, R-APPEND-16).
 (`expireOptions`, termination.ts)
 
+**R-TERM-8.** Reversing a termination takes off its status change and the
+cancellations it recorded (R-TERM-3) with their pool returns (R-PLAN-6). The
+status and its cancellations carry the status transaction ID in their OCF
+comments. A reversal never infers ownership from a cancellation's reason. A
+reversed cancellation's link is not restored on upgrade, even if another
+cancellation reuses its ID. A reversal refuses an unlinked status with same-date
+award cancellations for that holder. Vesting and the last day to exercise follow
+the remaining ledger. A prior relationship is restored only if the termination
+still sets it; an independent edit supersedes it, even if it records the same
+value again. A reversal is refused while a termination of the same stakeholder
+recorded later stands, or
+a cancellation or repurchase of their stock or awards recorded after it and
+dated on or after it: each is reversed first (R-APPEND-9). It is refused, too,
+when the termination or anything it recorded has a document attached.
+(`reverseTermination`, termination.ts; `029-link-termination-batches`, server/src/db.ts)
+
 ## 12. Repurchase rights (REPO)
 
 **R-REPO-1.** Repurchase terms travel beside the package, by plan and by

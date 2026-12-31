@@ -695,6 +695,109 @@ describe('recording against a security', () => {
     const restored = await (await report('2025-07-01')).json()
     assert.equal(restored.grants[0].isoUntil, '2025-10-01')
     assert.equal(restored.grants[0].iso, '72500')
+
+    const current = await latest(admin)
+    const undo = (basedOn: number, id: string, reason: string, auth = admin) =>
+      call(
+        'POST',
+        '/stakeholders/sh-dev/termination/reversal',
+        { basedOn, transactionId: id, reason },
+        auth,
+      )
+    const status = current.package.transactions.find(
+      tx =>
+        tx.object_type === 'CE_STAKEHOLDER_STATUS' && tx.date === input.date,
+    )!
+    const duplicate = { ...status, id: 'other-status', comments: undefined }
+    const recorded = await call(
+      'POST',
+      '/transactions',
+      {
+        basedOn: current.seq,
+        transactions: [duplicate],
+        note: 'Recorded a second status',
+      },
+      admin,
+    )
+    assert.equal(recorded.status, 200)
+    const { seq: duplicateSeq } = await recorded.json()
+    assert.equal(
+      (await undo(duplicateSeq, duplicate.id, 'Duplicate')).status,
+      200,
+    )
+    const ready = await latest(admin)
+    assert.deepEqual(ready.package, current.package)
+    assert.equal((await undo(ready.seq, status.id, ' ')).status, 400)
+    assert.equal(
+      (await undo(ready.seq, cancellation.id, 'Wrong date')).status,
+      422,
+    )
+    assert.equal(
+      (await undo(ready.seq, status.id, 'Wrong date', await signIn('viewer')))
+        .status,
+      403,
+    )
+    const undone = await undo(ready.seq, status.id, 'Wrong date')
+    assert.equal(undone.status, 200)
+    const back = await latest(admin)
+    assert.deepEqual(back.package, (await undone.json()).package)
+    assert.equal(
+      back.package.stakeholders.find(s => s.id === 'sh-dev')
+        ?.current_relationship,
+      'EMPLOYEE',
+    )
+    assert.equal(
+      (await (await report('2025-07-01')).json()).grants[0].isoUntil,
+      undefined,
+      'R-TERM-8: the ISO treatment no longer ends',
+    )
+  })
+  test('R-TERM-8: a reversal keeps a superseding relationship with the same value', async () => {
+    const admin = await signIn('admin')
+    const imported = await replace(admin, referenceCompany)
+    assert.equal(imported.status, 200)
+    const terminated = await call(
+      'POST',
+      '/stakeholders/sh-dev/termination',
+      {
+        basedOn: (await latest(admin)).seq,
+        date: '2025-07-01',
+        type: 'VOLUNTARY_OTHER',
+        relationship: 'EX_EMPLOYEE',
+      },
+      admin,
+    )
+    assert.equal(terminated.status, 200)
+    for (const relationship of ['ADVISOR', 'EX_EMPLOYEE']) {
+      const edited = await call(
+        'PUT',
+        '/objects/stakeholder/sh-dev',
+        {
+          basedOn: (await latest(admin)).seq,
+          values: { current_relationship: relationship },
+        },
+        admin,
+      )
+      assert.equal(edited.status, 200)
+    }
+    const { seq, package: pkg } = await latest(admin)
+    const status = pkg.transactions.find(
+      tx =>
+        tx.object_type === 'CE_STAKEHOLDER_STATUS' &&
+        tx.stakeholder_id === 'sh-dev',
+    )!
+    const reversed = await call(
+      'POST',
+      '/stakeholders/sh-dev/termination/reversal',
+      { basedOn: seq, transactionId: status.id, reason: 'Wrong date' },
+      admin,
+    )
+    assert.equal(reversed.status, 200)
+    assert.equal(
+      (await latest(admin)).package.stakeholders.find(s => s.id === 'sh-dev')
+        ?.current_relationship,
+      'EX_EMPLOYEE',
+    )
   })
   test('R-APPEND-17: an amended extension after termination disqualifies the ISO from its effective date', async () => {
     const admin = await signIn('admin')
