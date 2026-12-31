@@ -127,6 +127,15 @@ const ACTIVE = `(${LOCAL_ACTIVE} OR user.sso_sub IS NOT NULL)`
 /** SQL predicate for an account still waiting on its invitation. */
 export const INVITED = `NOT ${ACTIVE}`
 
+/** The sign-in names of the active admins, each of which `setUser` can reset. */
+export const adminNames = (db: DatabaseSync): string[] =>
+  db
+    .prepare(
+      `SELECT username FROM user WHERE role = 'admin' AND ${ACTIVE} ORDER BY id`,
+    )
+    .all()
+    .map(({ username }) => String(username))
+
 export const USER_COLUMNS = `user.id, user.username, user.role, user.stakeholder_id AS stakeholderId,
   user.stakeholder_lineage AS stakeholderLineage, user.sso_sub AS ssoSub`
 
