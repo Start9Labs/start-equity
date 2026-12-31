@@ -1722,6 +1722,11 @@ export function createApp(
           res.status(400).json({ error: 'Expected the file’s bytes' })
           return
         }
+        if (
+          req.query['basedOn'] !== undefined &&
+          !observedQueryVersion(req, res)
+        )
+          return
         res.json(files.put(req.body))
       },
     )
@@ -3061,19 +3066,31 @@ export function createApp(
         }),
       })
     })
+    .get('/_api/documents/missing', authenticate, (req, res) => {
+      if ((req as Authed).user.role === 'holder') {
+        res
+          .status(403)
+          .json({ error: 'Holders can only read their own equity' })
+        return
+      }
+      const row = observedQueryVersion(req, res)
+      if (!row) return
+      res.json(
+        row.package.documents
+          .filter(doc => doc.path !== undefined && !files?.find(doc.md5))
+          .map(doc => doc.id),
+      )
+    })
     .get('/_api/documents/:id/file', authenticate, (req, res) => {
       const { user } = req as Authed
       const id = String(req.params['id'])
       const row = latest()
-      const basedOn = req.query['basedOn']
       if (
         user.role !== 'holder' &&
-        basedOn !== undefined &&
-        (!row || typeof basedOn !== 'string' || row.seq !== Number(basedOn))
-      ) {
-        capTableConflict(res)
+        req.query['basedOn'] !== undefined &&
+        !observedQueryVersion(req, res, row)
+      )
         return
-      }
       const doc =
         user.role === 'holder'
           ? row && ownStakeholder(user, row.lineage) !== null
